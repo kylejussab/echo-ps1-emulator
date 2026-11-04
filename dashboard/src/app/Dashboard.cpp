@@ -504,6 +504,7 @@ void Dashboard::pauseGame() {
 	// runFrame() simply stops being called, and the audio stops with it
 	m_audio.pause();
 	m_state = AppState::GameIdle;
+	updateWindowTitle();
 	m_renderer.setClearColor(Renderer::defaultClearColor);
 
 	// Coming back from a game always lands on that game: the first tile of Recently Played
@@ -518,6 +519,7 @@ void Dashboard::resumeGame() {
 
 	m_audio.resume();
 	m_state = AppState::GameRunning;
+	updateWindowTitle();
 	m_renderer.setClearColor(gameClearColor);
 }
 
@@ -534,6 +536,8 @@ void Dashboard::stopGame() {
 	std::cout << "Echo: Game closed" << std::endl;
 
 	m_playingGameId.clear();
+	m_playingGameName.clear();
+	updateWindowTitle();
 	m_pendingPlaySeconds = 0.0;
 }
 
@@ -588,6 +592,7 @@ void Dashboard::drawLaunch(Renderer::Frame& frame) {
 
 void Dashboard::finishLaunch() {
 	const std::string gameId = m_launchTile->getInfo().id;
+	const std::string gameName = m_launchTile->getGameName();
 	// The screen is black, so the tile can go back where it belongs and the console can take its time starting
 	m_launchTile->setDriven(false);
 	m_launchTile->snapToTarget();
@@ -597,7 +602,11 @@ void Dashboard::finishLaunch() {
 	m_launchTile = nullptr;
 	m_launchDim.setDrawOpacity(0.0f);
 
-	if (startGame(m_launchCuePath)) recordPlayed(gameId);
+	if (startGame(m_launchCuePath)) {
+		m_playingGameName = gameName;
+		recordPlayed(gameId);
+		updateWindowTitle();
+	}
 	else m_state = AppState::Dashboard;
 }
 
@@ -800,4 +809,10 @@ void Dashboard::runOptionsAction(MenuAction action, int argument, GameTile* tile
 	default:
 		break; // the other rows come later
 	}
+}
+
+// The title shows the game's name only while the game owns the screen. On the dashboard (even with a game paused behind it) it is "Echo".
+void Dashboard::updateWindowTitle() {
+	const bool showGameName = m_state == AppState::GameRunning && !m_playingGameName.empty();
+	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_playingGameName.c_str() : "Echo");
 }

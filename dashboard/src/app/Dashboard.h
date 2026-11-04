@@ -151,4 +151,7 @@ class Dashboard {
 
 		std::string m_playingGameId;     // the game that is loaded, empty when none is
 		double m_pendingPlaySeconds = 0.0; // played, but not yet added to the saved total
+
+        std::string m_playingGameName;   // what the window title shows while the game is on screen
+	    void updateWindowTitle();
 };
