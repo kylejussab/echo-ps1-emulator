@@ -70,6 +70,7 @@ Dashboard::~Dashboard() {
 	m_widgetRow.clear();
 	m_collectionGrid.clear();
 	m_recentlyPlayedRow.clear();
+	m_crashScreen.clear();
 	m_emptyState.clear();
 	m_optionsMenu.reset();
 	m_background.reset();
@@ -113,6 +114,8 @@ bool Dashboard::initialize() {
 	m_userData.load();
 	m_library.scan(m_prefs.getString("gamesFolder"));
 
+	setEmulatorFatalThrows(true);
+
 	buildUI();
 
 	return true;
@@ -130,6 +133,7 @@ void Dashboard::run() {
 		}
 
 		if (m_state == AppState::GameRunning) stepGame();
+		else if (m_state == AppState::Crashed) stepCrash();
 		else stepDashboard();
 	}
 }
@@ -249,7 +253,13 @@ void Dashboard::stepGame() {
 
 	SDL_UpdateGamepads();
 
-	m_game->runFrame();
+	try {
+		m_game->runFrame();
+	}
+	catch (const EmulatorFatalError& error) {
+		showCrashScreen(error.what());
+		return;
+	}
 
 	m_game->drainAudio(m_audioScratch);
 	m_audio.queue(m_audioScratch);
@@ -331,6 +341,7 @@ void Dashboard::rebuildRasterTiles() {
 	m_widgetRow.setRasterScale(m_rasterScale);
 	m_collectionGrid.setRasterScale(m_rasterScale);
 	m_recentlyPlayedRow.setRasterScale(m_rasterScale);
+	m_crashScreen.setRasterScale(m_rasterScale);
 	m_emptyState.setRasterScale(m_rasterScale);
 	m_optionsMenu->setRasterScale(m_rasterScale);
 	m_background->setRasterScale(m_rasterScale);
@@ -340,6 +351,13 @@ void Dashboard::rebuildRasterTiles() {
 
 void Dashboard::navigate(NavInput nav) {
 	if (m_state == AppState::Launching || m_fadePhase != FadePhase::None) return; // no input while a transition runs
+
+	// On the crash screen the only thing to do is leave it
+	if (m_state == AppState::Crashed) {
+		if (nav == NavInput::Select) beginFade([this]() { leaveCrashScreen(); });
+		return;
+	}
+
 
 	// The options menu owns the controller while it is open
 	if (m_optionsMenuOpen) {
@@ -815,4 +833,55 @@ void Dashboard::runOptionsAction(MenuAction action, int argument, GameTile* tile
 void Dashboard::updateWindowTitle() {
 	const bool showGameName = m_state == AppState::GameRunning && !m_playingGameName.empty();
 	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_playingGameName.c_str() : "Echo");
+}
+
+void Dashboard::showCrashScreen(const std::string& message) {
+	std::cout << "FATAL: " << message << std::endl; // the console keeps the same line as before
+
+	const std::string gameName = m_playingGameName; // stopGame clears it
+
+	// Same teardown as closing the game: the play time up to the crash is saved, the audio closes, the console goes away
+	stopGame();
+
+	m_state = AppState::Crashed;
+	m_renderer.setClearColor(gameClearColor); // the black background
+
+	m_crashScreen.build(gameName, message, m_rasterScale);
+}
+
+
+void Dashboard::leaveCrashScreen() {
+	m_crashScreen.clear();
+
+	m_state = AppState::Dashboard;
+	m_renderer.setClearColor(Renderer::defaultClearColor);
+
+	// Same landing as coming back from a game: Recently Played, with the game that crashed first in the row
+	setActiveTab(Tab::RecentlyPlayed);
+	m_recentlyPlayedRow.jumpToFirst();
+	m_focus.focusRow(FocusManager::RowGames, false);
+}
+
+
+void Dashboard::stepCrash() {
+	if (m_rasterRebuildAt != 0 && SDL_GetTicks() >= m_rasterRebuildAt) {
+		m_rasterRebuildAt = 0;
+		rebuildRasterTiles();
+	}
+
+	const Uint64 nowNs = SDL_GetTicksNS();
+	const float deltaSeconds = std::min(static_cast<float>(nowNs - m_lastFrameNs) / 1.0e9f, 0.05f);
+	m_lastFrameNs = nowNs;
+
+	navigate(m_gamepad.update(deltaSeconds));
+	m_crashScreen.update(deltaSeconds);
+
+	Renderer::Frame frame;
+	if (m_renderer.beginFrame(frame, contentClipTop)) {
+		m_crashScreen.draw(frame);
+		if (m_fadePhase != FadePhase::None) frame.draw(m_fadeOverlay);
+		m_renderer.endFrame(frame);
+	}
+
+	updateFade(deltaSeconds);
 }

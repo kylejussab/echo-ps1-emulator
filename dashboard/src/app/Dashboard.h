@@ -23,6 +23,9 @@
 #include "app/UserData.h"
 #include "ui/MenuTile.h"
 #include "ui/GameBackground.h"
+#include "core/EmulatorFatal.h"
+#include "ui/CrashScreen.h"
+
 
 class PlayStation;
 
@@ -40,7 +43,8 @@ class Dashboard {
             Dashboard,   // no game loaded, the dashboard is on screen
             Launching,   // the picked tile is growing to the middle of the screen, then fading to black; the game starts when it is black
             GameRunning, // the game owns the screen, the emulator runs every frame
-            GameIdle     // a game is loaded but paused behind the dashboard: runFrame() isn't called and its audio is paused
+            GameIdle,     // a game is loaded but paused behind the dashboard: runFrame() isn't called and its audio is paused
+            Crashed     // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
         };
 
         ControllerInput m_gamepad;
@@ -101,6 +105,11 @@ class Dashboard {
         std::string m_gameCuePath;           // which disc m_game is running
         GameAudio m_audio;
         std::vector<int16_t> m_audioScratch;
+
+        CrashScreen m_crashScreen{ m_renderer };
+		void stepCrash();
+		void showCrashScreen(const std::string& message);
+		void leaveCrashScreen();
 
 
         // Options menu. Created in buildUI() because it needs the renderer's pipelines.

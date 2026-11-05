@@ -46,7 +46,9 @@ add_library(echo_core STATIC
 
     src/mdec/MDEC.cpp
 
-    src/spu/SPU.cpp)
+    src/spu/SPU.cpp
+    
+    src/core/EmulatorFatal.cpp)
 
 target_include_directories(echo_core PUBLIC src)
 target_link_libraries(echo_core PUBLIC SDL3::SDL3)

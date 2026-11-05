@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <iostream>
 #include "cpu/GTE.h"
+#include "core/EmulatorFatal.h"
 
 
 GTE::GTE() {
@@ -184,8 +185,7 @@ void GTE::executeCommand(uint32_t instruction) {
             break; 
         }
         default: {
-            std::cout << "FATAL: Unimplemented GTE Math Command: 0x" << std::hex << command << "\n";
-            exit(1);
+            emulatorFatal(FatalCategory::Gte, FatalMessage() << "Unimplemented GTE Math Command: 0x" << std::hex << command);
         }
     }
 }

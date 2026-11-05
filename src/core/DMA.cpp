@@ -3,6 +3,7 @@
 #include "Bus.h"
 #include "Constants.h"
 #include "DMA.h"
+#include "core/EmulatorFatal.h"
 
 DMA::DMA(Bus* bus) : bus(bus) {}
 
@@ -47,8 +48,7 @@ void DMA::write8(uint32_t address, uint8_t value) {
     }
 
 	/// @todo psx-spx (CPU spec, same as the 16-bit todo in Bus.cpp): byte stores to MADR/BCR/CHCR/DPCR should act as a 32-bit store of the full GPR value. Only DICR bytes are handled here, everything else hits this FATAL. Needs the CPU/Bus to pass the full value.
-    std::cout << "FATAL: Unhandled DMA write8 at: 0x" << std::hex << address << "\n";
-    exit(1);
+	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA write8 at: 0x" << std::hex << address);
 }
 
 
@@ -76,8 +76,7 @@ uint32_t DMA::read32(uint32_t address) {
 	}
 
 	/// @todo psx-spx: 1F8010F8h usually reads 7FFAC68Bh or 0BFAC688h (7FE358D1h after a DMA transfer) and 1F8010FCh reads 00FFFFF7h, both read-only. The doc says behaviour during a transfer is untested, so low priority. This (and read8 through it) hits the FATAL today.
-	std::cout << "FATAL: Unhandled DMA read32 at address: 0x" << std::hex << address << "\n";
-	exit(1);
+	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA read32 at: 0x" << std::hex << address);
 }
 
 
@@ -134,8 +133,7 @@ void DMA::write32(uint32_t address, uint32_t value) {
         }
     }
 
-    std::cout << "FATAL: Unhandled DMA write32 at: 0x" << std::hex << address << "\n";
-    exit(1);
+	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA write32 at: 0x" << std::hex << address);
 }
 
 
@@ -289,8 +287,7 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			break;
 		}
 		case 0x05: {
-			std::cout << "FATAL: PIO DMA (Channel 5) transfer started. CHCR 0x" << std::hex << channel.channelControl << "\n";
-			exit(1);
+			emulatorFatal(FatalCategory::Dma, FatalMessage() << "PIO DMA (Channel 5) transfer started. CHCR 0x" << std::hex << channel.channelControl);
 		}
 		case 0x06: {
 			channel.transferActive = true;
@@ -419,8 +416,7 @@ void DMA::performCDROMTransfer() {
 	uint32_t bytesRequested = totalWords * 4;
 
 	if (bytesRequested > bytesAvailable) {
-		std::cout << "FATAL: CD-ROM DMA requested 0x" << std::hex << bytesRequested << " bytes but the data FIFO only holds 0x" << bytesAvailable << "\n";
-		exit(1);
+		emulatorFatal(FatalCategory::Dma, FatalMessage() << "CD-ROM DMA requested 0x" << std::hex << bytesRequested << " bytes but the data FIFO only holds 0x" << bytesAvailable);
 	}
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
@@ -454,8 +450,7 @@ uint32_t DMA::performSPUTransfer() {
 	bool isAddressStepBackward = (channel.channelControl & 0x2) != 0;
 
 	if (syncMode == 2 || isAddressStepBackward) {
-		std::cout << "FATAL: SPU DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl << "\n";
-		exit(1);
+		emulatorFatal(FatalCategory::Dma, FatalMessage() << "SPU DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
 	/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer.
@@ -521,8 +516,7 @@ uint32_t DMA::performMDECOutTransfer() {
 	bool isAddressStepBackward = (channel.channelControl & 0x2) != 0;
 
 	if (syncMode == 0x02 || isAddressStepBackward || isFromRAM) {
-		std::cout << "FATAL: MDEC Out DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl << "\n";
-		exit(1);
+		emulatorFatal(FatalCategory::Dma, FatalMessage() << "MDEC Out DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
 	/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer. The `blockCount == 0` special case at the bottom of this function contradicts the doc too.

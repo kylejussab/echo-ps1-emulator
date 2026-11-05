@@ -1,6 +1,7 @@
 #include <iostream>
 #include "CPU.h"
 #include "../core/Constants.h"
+#include "core/EmulatorFatal.h"
 
 
 CPU::CPU(Bus* bus) : bus(bus) {
@@ -368,9 +369,7 @@ void CPU::execute(uint32_t instruction) {
                 default: {
                     /// @todo hardware raises RI (triggerException(0x0A)) for reserved opcodes; this prints and exit(1)s.
                     /// Switch reserved encodings to RI once missing-instruction debugging is no longer needed.
-
-                    std::cout << "Unimplemented R-Type function: 0x" << std::hex << function << " at PC: 0x" << (programCounter - Hardware::INSTRUCTION_SIZE) << std::endl;
-                    exit(1);
+                    emulatorFatal(FatalCategory::Cpu, FatalMessage() << "Unimplemented R-Type function: 0x" << std::hex << function << " at PC: 0x" << (programCounter - Hardware::INSTRUCTION_SIZE));
                 }
             }
             break;
@@ -630,8 +629,7 @@ void CPU::execute(uint32_t instruction) {
                     // Hardware-verified (ps1-tests cpu/cop): unknown COP0 "CO" commands (rs >= 0x10) do nothing
                     if (coprocessorOopcode >= 0x10) break;
 
-                    std::cout << "Unimplemented COP0 instruction: " << std::hex << coprocessorOopcode << " at PC: 0x" << std::hex << (programCounter - Hardware::INSTRUCTION_SIZE) << std::endl;
-                    exit(1);
+                    emulatorFatal(FatalCategory::Cpu, FatalMessage() << "Unimplemented COP0 instruction: " << std::hex << coprocessorOopcode << " at PC: 0x" << std::hex << (programCounter - Hardware::INSTRUCTION_SIZE));
                 }
             }
             break;
@@ -686,8 +684,7 @@ void CPU::execute(uint32_t instruction) {
                     break;
                 }
                 default: {
-                    std::cout << "Unimplemented COP2 instruction: 0x" << std::hex << coprocessor2Opcode << " at PC: 0x" << std::hex << (programCounter - Hardware::INSTRUCTION_SIZE) << std::endl;
-                    exit(1);
+                    emulatorFatal(FatalCategory::Cpu, FatalMessage() << "Unimplemented COP2 instruction: 0x" << std::hex << coprocessor2Opcode << " at PC: 0x" << std::hex << (programCounter - Hardware::INSTRUCTION_SIZE));
                 }  
             }
             break;
@@ -993,10 +990,10 @@ void CPU::execute(uint32_t instruction) {
             }
 
             if (isGarbage) {
-                std::cout << "FATAL: CPU executed garbage memory. Unknown opcode 0x" << std::hex << opcode << " in instruction 0x" << instruction << " at PC: 0x" << (programCounter - Hardware::INSTRUCTION_SIZE) << std::endl;
+                emulatorFatal(FatalCategory::Cpu, FatalMessage() << "CPU executed garbage memory. Unknown opcode 0x" << std::hex << opcode << " in instruction 0x" << instruction << " at PC: 0x" << (programCounter - Hardware::INSTRUCTION_SIZE));
             } 
             else {
-                std::cout << "Unimplemented valid instruction: 0x" << std::hex << instruction << " (Opcode 0x" << opcode << ") at PC: 0x" << (programCounter - Hardware::INSTRUCTION_SIZE) << std::endl;
+                emulatorFatal(FatalCategory::Cpu, FatalMessage() << "Unimplemented valid instruction: 0x" << std::hex << instruction << " (Opcode 0x" << opcode << ") at PC: 0x" << (programCounter - Hardware::INSTRUCTION_SIZE));
             }
 
             exit(1); 

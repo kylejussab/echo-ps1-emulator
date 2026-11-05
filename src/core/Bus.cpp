@@ -4,6 +4,7 @@
 #include <iostream>
 #include <string>
 #include "Bus.h"
+#include "core/EmulatorFatal.h"
 
 
 Bus::Bus() : dma(this) {
@@ -108,8 +109,7 @@ uint8_t Bus::read8(uint32_t address) {
     }
 
     /// @todo psx-spx: unused regions (including gaps in the I/O region) raise a Bus Error (DBE, ExcCode 07h); this prints and exit(1)s. Switch once crash-loud debugging is no longer needed (the CPU needs a way to receive the fault, see the CPU DBE todo). Per iomap.md the I/O gaps are 1F801024h-1F80103Fh, 1F801064h-1F80106Fh, 1F801078h-1F80107Fh, 1F801130h-1F8017FFh, 1F801804h-1F80180Fh, 1F801818h-1F80181Fh and 1F801828h-1F801BFFh (plus 1F8010F8h/FCh, listed as unknown).
-    std::cout << "FATAL: Unhandled read8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address << "\n";
-    exit(1);
+    emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
 }
 
 
@@ -181,8 +181,7 @@ void Bus::write8(uint32_t address, uint8_t value) {
     }
     else {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-        std::cout << "FATAL: Unhandled write8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address << "\n";
-        exit(1);
+        emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
     }
 }
 
@@ -246,8 +245,7 @@ uint16_t Bus::read16(uint32_t address) {
     }
 
     /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-    std::cout << "FATAL: Unhandled read16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address << "\n";
-    exit(1);
+    emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
 }
 
 
@@ -306,8 +304,7 @@ void Bus::write16(uint32_t address, uint16_t value) {
     }
     else {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-        std::cout << "FATAL: Unhandled write16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address << "\n";
-        exit(1);
+        emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
     }
 }
 
@@ -412,8 +409,7 @@ uint32_t Bus::read32(uint32_t address) {
     }
 
     /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-    std::cout << "FATAL: Unhandled read32 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address << "\n";
-    exit(1);
+    emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read32 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
 }
 
 
@@ -520,8 +516,7 @@ void Bus::write32(uint32_t address, uint32_t value) {
     }
     else {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-        std::cout << "FATAL: Unhandled write32 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address << "\n";
-        exit(1);
+        emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write32 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
     }
 }
 

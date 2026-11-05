@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <iostream>
 #include "MDEC.h"
+#include "core/EmulatorFatal.h"
 
 
 uint32_t MDEC::readData() {
@@ -76,8 +77,7 @@ void MDEC::writeCommand(uint32_t value) {
 			break;
 		}
 		default: {
-			std::cout << "FATAL: Unimplemented MDEC command 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << command << " (word 0x" << std::setw(8) << value << ")\n";
-			exit(1);
+			emulatorFatal(FatalCategory::Mdec, FatalMessage() << "Unimplemented MDEC command 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << command << " (word 0x" << std::setw(8) << value);
 		}	
 	}
 

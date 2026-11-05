@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 #include "GPU.h"
+#include "core/EmulatorFatal.h"
 
 
 GPU::GPU() : rasterizer(vram) {}
@@ -159,8 +160,7 @@ void GPU::writeGP1(uint32_t value) {
             break;
         }
         default: {
-            std::cout << "FATAL: Unhandled GP1 command header: 0x" << std::hex << static_cast<int>(commandType) << std::endl;
-            exit(1);
+            emulatorFatal(FatalCategory::Gpu, FatalMessage() << "Unhandled GP1 command header: 0x" << std::hex << static_cast<int>(commandType));
         }
     }
 }
@@ -242,8 +242,7 @@ void GPU::continuePendingCommand(uint32_t value) {
             break;
         }
         default: {
-            std::cout << "FATAL: Unhandled multi-word GPU command: 0x" << std::hex << static_cast<int>(commandType) << " (Params remaining: " << std::dec << parametersRemaining << ")" << std::endl;
-            exit(1);
+            emulatorFatal(FatalCategory::Gpu, FatalMessage() << "Unhandled multi-word GPU command: 0x" << std::hex << static_cast<int>(commandType) << " (Params remaining: " << std::dec << parametersRemaining << ")");
         }
     }
 }
