@@ -553,6 +553,15 @@ int main(int argumentCount, char* arguments[]) {
 		}
 	}
 
+	// Run on to the next VBlank so a test that redraws every frame is dumped between frames, not mid-draw.
+	if (sideloaded) {
+		auto frameBit = [&]() { return bus.getGPU().readGP1() & 0x80000000u; };
+		const uint32_t startBit = frameBit();
+		for (int stepIndex = 0; stepIndex < Hardware::CYCLES_PER_FRAME * 2 && frameBit() == startBit; stepIndex++) {
+			cpu.step();
+		}
+	}
+
 	tty.finish();
 
 	if (!vramPngPath.empty() && !writeVramPng(vramPngPath, bus.getGPU().getVRAMRawPointer())) {

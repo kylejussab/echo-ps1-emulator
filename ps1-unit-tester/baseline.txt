@@ -45,7 +45,7 @@ jaczekanski/gpu/rectangles/rectangles.exe | PASS | 0
 jaczekanski/gpu/texture-flip/texture-flip.exe | PASS | 0
 jaczekanski/gpu/texture-overflow/texture-overflow.exe | PASS | 0
 jaczekanski/gpu/transparency/transparency.exe | PASS | 0
-jaczekanski/gpu/triangle/triangle.exe | VRAM-DIFF | 24720
+jaczekanski/gpu/triangle/triangle.exe | PASS | 0
 jaczekanski/gpu/uv-interpolation/uv-interpolation.exe | PASS | 0
 jaczekanski/gpu/version-detect/version-detect.exe | INFO | 0
 jaczekanski/gpu/vram-to-vram-overlap/vram-to-vram-overlap.exe | PASS | 0
