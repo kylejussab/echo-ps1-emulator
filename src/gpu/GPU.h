@@ -84,6 +84,10 @@ public:
     /// @return True if 24-bit mode is enabled (Bit 21 of GPUSTAT), false for 15-bit.
     bool isDisplay24Bit() const { return (gpuStatusRegister & 0x00200000) != 0; }
 
+
+    /// @brief Checks if the display output is enabled (GPUSTAT bit 23 = 0, set through GP1(03h)).
+    bool isDisplayEnabled() const { return (gpuStatusRegister & 0x00800000) == 0; }
+
 private:
     VRAM vram;
     Rasterizer rasterizer;
@@ -98,7 +102,6 @@ private:
     bool forceSetMaskBit = false;
     bool preserveMaskedPixels = false;
 
-    /// @todo GPUSTAT must mirror GP0(E1) bits 0-10, and bit 15 when allowed.
     bool textureDisableAllowed = false;
     
     uint8_t DMADirection = 0;

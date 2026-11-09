@@ -4,7 +4,7 @@
 amidog/psxtest_cpu.exe | INFO | 0
 amidog/psxtest_gte.exe | INFO | 0
 echo-tests/bus_memory_map | PASS | 0
-echo-tests/bus_register_widths | FAIL | 1
+echo-tests/bus_register_widths | PASS | 0
 echo-tests/disc_cue_parsing | FAIL | 3
 echo-tests/disc_sector_reads | PASS | 0
 echo-tests/dma_interrupt_control | FAIL | 7
@@ -13,7 +13,7 @@ echo-tests/gpu_command_parsing | PASS | 0
 echo-tests/gpu_environment | FAIL | 9
 echo-tests/gpu_gp1_commands | FAIL | 10
 echo-tests/gpu_rectangles | PASS | 0
-echo-tests/gpu_vram_transfers | FAIL | 6
+echo-tests/gpu_vram_transfers | FAIL | 5
 echo-tests/memory_card_format | PASS | 0
 echo-tests/memory_card_protocol | PASS | 0
 echo-tests/sio1_registers | FAIL | 9
@@ -70,10 +70,10 @@ pcsx-redux/gpu-nop/gpu-nop.ps-exe | INFO | 0
 pcsx-redux/gpu-raster-phase1/gpu-raster-phase1.ps-exe | PASS | 0
 pcsx-redux/gpu-raster-phase10/gpu-raster-phase10.ps-exe | PASS | 0
 pcsx-redux/gpu-raster-phase11/gpu-raster-phase11.ps-exe | PASS | 0
-pcsx-redux/gpu-raster-phase12/gpu-raster-phase12.ps-exe | FAIL | 4
-pcsx-redux/gpu-raster-phase13/gpu-raster-phase13.ps-exe | FAIL | 4
+pcsx-redux/gpu-raster-phase12/gpu-raster-phase12.ps-exe | PASS | 0
+pcsx-redux/gpu-raster-phase13/gpu-raster-phase13.ps-exe | PASS | 0
 pcsx-redux/gpu-raster-phase14/gpu-raster-phase14.ps-exe | PASS | 0
-pcsx-redux/gpu-raster-phase15/gpu-raster-phase15.ps-exe | FAIL | 2
+pcsx-redux/gpu-raster-phase15/gpu-raster-phase15.ps-exe | PASS | 0
 pcsx-redux/gpu-raster-phase16/gpu-raster-phase16.ps-exe | PASS | 0
 pcsx-redux/gpu-raster-phase17/gpu-raster-phase17.ps-exe | PASS | 0
 pcsx-redux/gpu-raster-phase18/gpu-raster-phase18.ps-exe | PASS | 0

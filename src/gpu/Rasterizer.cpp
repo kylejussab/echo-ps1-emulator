@@ -148,8 +148,8 @@ void Rasterizer::drawRectangle(int16_t x, int16_t y, uint16_t width, uint16_t he
                 continue;
             }
             if (blendThisPixel) {
-                color = blendSemiTransparent(vram.readPixel(pixelX, pixelY), color);
-            }
+				color = blendSemiTransparent(vram.readPixel(pixelX, pixelY), color) | (color & 0x8000);
+			}
             if (maskForceSet) {
                 color |= 0x8000;
             }
@@ -167,10 +167,6 @@ void Rasterizer::fillRectangle(uint16_t x, uint16_t y, uint16_t width, uint16_t 
         for (uint16_t column = 0; column < width; column++) {
             uint16_t pixelX = (x + column) & (Hardware::VRAM_WIDTH - 1);
             uint16_t pixelY = (y + row) & (Hardware::VRAM_HEIGHT - 1);
-
-            if (maskPreserve && (vram.readPixel(pixelX, pixelY) & 0x8000)) {
-                continue;
-            }
 
             vram.writePixel(pixelX, pixelY, color);
         }
@@ -509,7 +505,7 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 				continue;
 			}
 			if (blendThisPixel) {
-				finalColor = blendSemiTransparent(vram.readPixel(pixelX, pixelY), finalColor);
+				finalColor = blendSemiTransparent(vram.readPixel(pixelX, pixelY), finalColor) | (finalColor & 0x8000);
 			}
 			if (maskForceSet) {
 				finalColor |= 0x8000;

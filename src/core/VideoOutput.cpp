@@ -12,6 +12,9 @@ VideoOutput::VideoOutput() {
 DisplayFrame VideoOutput::capture(GPU& gpu) {
     DisplayFrame frame;
 
+    // GP1(03h) disabled the display: hardware outputs black, not VRAM
+    if (!gpu.isDisplayEnabled()) return frame;
+
     uint16_t vramWidth = gpu.getDisplayWidth();
     uint16_t vramHeight = gpu.getDisplayHeight();
 
@@ -31,6 +34,17 @@ DisplayFrame VideoOutput::capture(GPU& gpu) {
     frame.sourceY = gpu.getDisplayAreaY() + cropTop - jitterOffset;
     frame.sourceWidth = vramWidth;
     frame.sourceHeight = vramHeight - cropTop - cropBottom;
+
+    // Window rows outside the GP1(07) vertical range are not scanned out on hardware, they are black.
+    // Without this, VRAM rows just above/below the display area leak into the picture.
+    const int rowsPerLine = (vramHeight == 480) ? 2 : 1;
+    const int topBlankRows = std::max(0, jitterOffset - static_cast<int>(cropTop));
+    const int windowEndLine = Hardware::DISPLAY_OFFSET_NTSC_V1 + (cropTop + frame.sourceHeight) / rowsPerLine;
+    const int bottomBlankRows = std::max(0, (windowEndLine - static_cast<int>(gpu.getVerticalDisplayEnd())) * rowsPerLine);
+    const int fullSourceHeight = frame.sourceHeight;
+
+    frame.sourceY += topBlankRows;
+    frame.sourceHeight = std::max(0, frame.sourceHeight - topBlankRows - bottomBlankRows);
 
     // Prevent negative Y if jitterOffset goes wild on boot
     if (frame.sourceY < 0) frame.sourceY = 0;
@@ -73,11 +87,8 @@ DisplayFrame VideoOutput::capture(GPU& gpu) {
     // Y Scale: 240p gets line-doubled (2x), 480i is rendered 1:1 (1x)
     int scaleY = (vramHeight == 480) ? 1 : 2;
 
-    // Scale the *cropped* height naturally to prevent stretching
     frame.destinationHeight = frame.sourceHeight * scaleY;
-
-    // Center the image vertically in the 640x480 space (creates clean letterbox bars)
-    frame.destinationY = (480 - frame.destinationHeight) / 2;
+    frame.destinationY = (480 - fullSourceHeight * scaleY) / 2 + topBlankRows * scaleY;
 
     return frame;
 }

@@ -89,6 +89,11 @@ uint8_t Bus::read8(uint32_t address) {
         return dma.read8(address);
     }
 
+    // Hardware Registers: Timers (0x1F801100 - 0x1F80113F), a byte read returns that byte lane of the 32-bit register
+    else if (address >= 0x1F801100 && address < 0x1F801140) {
+        return static_cast<uint8_t>(timers.read(address) >> ((address & 3) * 8));
+    }
+
     // Hardware Registers: CD-ROM (0x1F801800)
     else if (address >= Hardware::REG_CDROM_BASE && address <= Hardware::REG_CDROM_BASE + 3) {
         return cdrom.read8(address);
@@ -108,7 +113,7 @@ uint8_t Bus::read8(uint32_t address) {
         return 0xFF;
     }
 
-    /// @todo psx-spx: unused regions (including gaps in the I/O region) raise a Bus Error (DBE, ExcCode 07h); this prints and exit(1)s. Switch once crash-loud debugging is no longer needed (the CPU needs a way to receive the fault, see the CPU DBE todo). Per iomap.md the I/O gaps are 1F801024h-1F80103Fh, 1F801064h-1F80106Fh, 1F801078h-1F80107Fh, 1F801130h-1F8017FFh, 1F801804h-1F80180Fh, 1F801818h-1F80181Fh and 1F801828h-1F801BFFh (plus 1F8010F8h/FCh, listed as unknown).
+    /// @todo psx-spx: unused regions (including gaps in the I/O region) raise a Bus Error (DBE, ExcCode 07h); this prints and exit(1)s. Switch once crash-loud debugging is no longer needed (the CPU needs a way to receive the fault, see the CPU DBE todo). Per iomap.md the I/O gaps are 1F801024h-1F80103Fh, 1F801064h-1F80106Fh, 1F801078h-1F80107Fh, 1F801140h-1F8017FFh, 1F801804h-1F80180Fh, 1F801818h-1F80181Fh and 1F801828h-1F801BFFh (plus 1F8010F8h/FCh, listed as unknown). 1F801130h-1F80113Fh is the 4th timer slot (decoded as (A>>4)&3): it reads 0 and ignores writes instead of faulting, because Gran Turismo 2 reads 1F801130h.
     emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
 }
 
@@ -143,6 +148,12 @@ void Bus::write8(uint32_t address, uint8_t value) {
     // Hardware Registers: DMA (0x1F801080 - 0x1F8010FF)
     else if (address >= 0x1F801080 && address <= 0x1F8010FF) {
         dma.write8(address, value);
+    }
+
+    // Hardware Registers: Timers (0x1F801100 - 0x1F80113F)
+    /// @todo a byte store to a 32-bit I/O register behaves like a 32-bit store of the full GPR value (psx-spx, see the DMA todo in Bus::read16), but only the low byte reaches here, so the byte is written as the whole value whichever lane it targets.
+    else if (address >= 0x1F801100 && address < 0x1F801140) {
+        timers.write(address & ~3u, value);
     }
 
     // Hardware Registers: CD-ROM (0x1F801800)
@@ -223,7 +234,7 @@ uint16_t Bus::read16(uint32_t address) {
     }
 
     // Hardware Registers: Timers (0x1F801100)
-    else if (address >= 0x1F801100 && address < 0x1F801130) {
+    else if (address >= 0x1F801100 && address < 0x1F801140) {
         return timers.read(address);
     }
 
@@ -291,7 +302,7 @@ void Bus::write16(uint32_t address, uint16_t value) {
     /// @todo psx-spx (cdromdrive.md) doesn't document 16-bit writes to the CD-ROM registers, but there is no route here, so one hits the FATAL below. See the todo in Bus::read16.
 
     // Hardware Registers: Timers (0x1F801100)
-    else if (address >= 0x1F801100 && address < 0x1F801130) {
+    else if (address >= 0x1F801100 && address < 0x1F801140) {
         timers.write(address, value);
     }
 
@@ -354,6 +365,11 @@ uint32_t Bus::read32(uint32_t address) {
         return sio1.read32(address);
     }
 
+    // RAM Size Configuration (0x1F801060)
+    else if (address == 0x1F801060) {
+        return ramSizeRegister;
+    }
+
     // Hardware Registers: Interrupts (0x1F801070)
     /// @todo psx-spx: I_STAT/I_MASK bits 11-15 read as zero and 16-31 are garbage; the raw stored values are returned.
     else if (address == Hardware::REG_INTERRUPT_STATUS) {
@@ -371,7 +387,7 @@ uint32_t Bus::read32(uint32_t address) {
   	}
 
     // Hardware Registers: Timers (0x1F801100)
-    else if (address >= 0x1F801100 && address < 0x1F801130) {
+    else if (address >= 0x1F801100 && address < 0x1F801140) {
         return timers.read(address);
     }
 
@@ -454,9 +470,9 @@ void Bus::write32(uint32_t address, uint32_t value) {
     }
 
     // RAM Size Configuration (0x1F801060)
-    /// @todo (bug): 1F801060h (DRAM_CTRL/RAM_SIZE) is write-ignored and has NO read path, so a read hits the FATAL below (16-bit accesses also hit FATAL). psx-spx: R/W; bits 8-11 set the /RAS0 and /RAS1 bank sizes (1/2/4/8MB), bit 10 enables bank 1, and unmapped areas fault instead of mirroring. The 2MB-in-8MB mirrors exist only because the BIOS programs an 8MB bank (Wipeout shrinks it with SetMem). Bits 0-2 and 7 affect DMA/RAM timing.
+    /// @todo RAM_SIZE is stored and read back, but its fields have no effect. psx-spx: bits 8-11 set the /RAS0 and /RAS1 bank sizes (1/2/4/8MB), bit 10 enables bank 1, and unmapped areas fault instead of mirroring. The 2MB-in-8MB mirrors exist only because the BIOS programs an 8MB bank (Wipeout shrinks it with SetMem). Bits 0-2 and 7 affect DMA/RAM timing. 16-bit accesses still hit the FATAL.
     else if (address == 0x1F801060) {
-        // Emulators can safely ignore physical RAM size configuration
+        ramSizeRegister = value;
     }
 
     // Hardware Registers: Interrupts (0x1F801070)
@@ -477,7 +493,7 @@ void Bus::write32(uint32_t address, uint32_t value) {
   	}
 
     // Hardware Registers: Timers (0x1F801100)
-    else if (address >= 0x1F801100 && address < 0x1F801130) {
+    else if (address >= 0x1F801100 && address < 0x1F801140) {
         timers.write(address, value);
     }
 

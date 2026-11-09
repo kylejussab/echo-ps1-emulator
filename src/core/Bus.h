@@ -112,6 +112,7 @@ private:
 
     uint32_t memoryControlRegisters[9] = {};
     uint32_t cacheControlRegister = 0; // 0x1FFE0130
+        uint32_t ramSizeRegister = 0x00000B88; // 0x1F801060
 
     uint64_t totalFrames = 0;
 
