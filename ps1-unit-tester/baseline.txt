@@ -14,6 +14,8 @@ echo-tests/gpu_environment | FAIL | 9
 echo-tests/gpu_gp1_commands | FAIL | 10
 echo-tests/gpu_rectangles | PASS | 0
 echo-tests/gpu_vram_transfers | FAIL | 6
+echo-tests/memory_card_format | PASS | 0
+echo-tests/memory_card_protocol | PASS | 0
 echo-tests/sio1_registers | FAIL | 9
 echo-tests/sio1_transfer | FAIL | 8
 echo-tests/sio_pad_protocol | PASS | 0

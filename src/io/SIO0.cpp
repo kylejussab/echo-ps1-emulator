@@ -1,6 +1,5 @@
 #include "SIO0.h"
 
-
 uint8_t SIO0::read8(uint32_t address) {
     if (address == 0x1F801040) { // SIO_DATA
         statusRegister &= ~(1 << 1); // RX FIFO not empty (Receive Not Empty)
@@ -175,17 +174,25 @@ void SIO0::processTransmit(uint8_t data) {
     // Only a selected device on port 1 can answer (port 2 has no pad yet)
     if (selected && !port2) {
         if (activeDevice == Device::None) {
-            if (data == 0x01) {
-                // CPU is addressing a controller
-                activeDevice = Device::Pad;
-                controller.resetTransfer();
-                acknowledgeSignalPulled = true;
-            }
-            /// @todo 0x81 (Memory Card addressing). No device answers, so no ACK.
-        }
-        else if (activeDevice == Device::Pad) {
-            acknowledgeSignalPulled = controller.transfer(data, reply);
-        }
+			if (data == 0x01) {
+				// CPU is addressing a controller
+				activeDevice = Device::Pad;
+				controller.resetTransfer();
+				acknowledgeSignalPulled = true;
+			}
+			else if (data == 0x81 && memoryCard.isInserted()) {
+				// CPU is addressing a memory card. With no card inserted nothing answers, so no ACK.
+				activeDevice = Device::MemoryCard;
+				memoryCard.resetTransfer();
+				acknowledgeSignalPulled = true;
+			}
+		}
+		else if (activeDevice == Device::Pad) {
+			acknowledgeSignalPulled = controller.transfer(data, reply);
+		}
+		else if (activeDevice == Device::MemoryCard) {
+			acknowledgeSignalPulled = memoryCard.transfer(data, reply);
+		}
     }
 
     receiveFIFO = reply;
@@ -201,6 +208,7 @@ void SIO0::processTransmit(uint8_t data) {
 void SIO0::deselect() {
     activeDevice = Device::None;
     controller.resetTransfer();
+    memoryCard.resetTransfer();
     acknowledgePending = false;
     acknowledgeDelayCycles = 0;
     transferCyclesRemaining = 0;

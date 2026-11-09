@@ -39,6 +39,11 @@ public:
     /// @return The frame description. Its pixel pointer stays valid until the next call to this or to runFrame().
     DisplayFrame getDisplayFrame();
 
+
+    /// @brief The memory card in slot 1. The host loads a card image into it before the first runFrame() and watches it for unsaved changes.
+	/// @return A reference to the card. It stays valid for the life of the console.
+	MemoryCard& getMemoryCard();
+
 private:
     // Emulated Hardware
     Bus bus;

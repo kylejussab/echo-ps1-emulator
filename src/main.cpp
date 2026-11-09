@@ -156,21 +156,7 @@ void runWindowed(PlayStation& ps1) {
 
 int main(int argc, char* argv[]) {
     std::string biosPath = "assets/SCPH1001.BIN";
-    std::string cuePath = "games/CTR - Crash Team Racing (USA)/CTR - Crash Team Racing (USA).cue";
-
-    //Crash Bandicoot (USA)/Crash Bandicoot (USA).cue
-    //Crash Bandicoot 2 - Cortex Strikes Back (USA)/Crash Bandicoot 2 - Cortex Strikes Back (USA).cue
-    //CTR - Crash Team Racing (USA)/CTR - Crash Team Racing (USA).cue
-    //Rayman (USA)/Rayman (USA).cue
-    //Tetris Plus (USA)/Tetris Plus (USA).cue
-    //Silent Hill (USA)/Silent Hill (USA).cue
-    //Spyro the Dragon (USA)/Spyro the Dragon (USA).cue
-    //Tomb Raider (USA)/Tomb Raider (USA).cue
-    //Resident Evil 2 (USA) (Disc 1)/Resident Evil 2 (USA) (Disc 1).cue
-    //Resident Evil 2 (USA) (Disc 2)/Resident Evil 2 (USA) (Disc 2).cue
-
-    //Tekken 3 (USA)/Tekken 3 (USA).cue
-    //Gran Turismo 2 (USA) (Arcade Mode)/Gran Turismo 2 (USA) (Arcade Mode).cue
+    std::string cuePath = "";
 
     // Command line overrides, used by the dashboard to launch a game. With no arguments the defaults above are used.
     for (int i = 1; i < argc; i++) {
@@ -182,6 +168,9 @@ int main(int argc, char* argv[]) {
         else if (argument == "--bios" && i + 1 < argc) {
             biosPath = argv[++i];
         }
+        else if (argument == "--no-disc") {
+			cuePath.clear();
+		}
         else {
             std::cout << "Unknown or incomplete argument: " << argument << std::endl;
             return 1;

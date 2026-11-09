@@ -13,7 +13,7 @@ bool PlayStation::powerOn(const std::string& biosPath, const std::string& cuePat
     if (!cuePath.empty()) {
         bus.getCDROM().mount(cuePath);
     }
-
+    
     return true;
 }
 
@@ -39,4 +39,9 @@ void PlayStation::drainAudio(std::vector<int16_t>& output) {
 
 DisplayFrame PlayStation::getDisplayFrame() {
     return videoOutput.capture(bus.getGPU());
+}
+
+
+MemoryCard& PlayStation::getMemoryCard() {
+	return bus.getSIO0().getMemoryCard();
 }

@@ -43,6 +43,9 @@ add_library(echo_core STATIC
     src/io/DualShock.cpp
     src/io/SIO0.cpp
     src/io/SIO1.cpp
+    src/io/MemoryCard.cpp
+
+    src/savedata/MemoryCardFormat.cpp
 
     src/mdec/MDEC.cpp
 

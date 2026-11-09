@@ -31,6 +31,8 @@ static constexpr const char* playHistoryKeyPrefix = "lastPlayed.";
 static constexpr const char* playtimeKeyPrefix = "playtime.";
 static constexpr double longestCountedFrameSeconds = 0.25; // a longer gap between frames was a stall (like the console starting up), not play
 static constexpr double playtimeAutosaveSeconds = 60.0;
+static constexpr double cardSaveDelaySeconds = 2.0; // how long after a game first writes to its memory card the card is saved to disk
+
 
 static float interpolate(float from, float to, float progress) {
 	return from + (to - from) * progress;
@@ -58,6 +60,7 @@ Dashboard::Dashboard() {
 Dashboard::~Dashboard() {
 	// The console, its audio device and its controller all use SDL, so they have to go before SDL_Quit below
 	commitPlaytime();
+	commitSaves();
 	m_audio.close();
 	m_game.reset();
 
@@ -112,6 +115,12 @@ bool Dashboard::initialize() {
 
 	m_prefs.load();
 	m_userData.load();
+
+	if (char* preferencesPath = SDL_GetPrefPath(nullptr, "Echo")) {
+		m_saveStore.setRootFolder(std::string(preferencesPath) + "saves");
+		SDL_free(preferencesPath);
+	}
+
 	m_library.scan(m_prefs.getString("gamesFolder"));
 
 	setEmulatorFatalThrows(true);
@@ -259,6 +268,12 @@ void Dashboard::stepGame() {
 	catch (const EmulatorFatalError& error) {
 		showCrashScreen(error.what());
 		return;
+	}
+
+	// Save the memory card a moment after the game wrote to it, so a multi-sector save finishes first
+	if (m_game->getMemoryCard().hasUnsavedChanges()) {
+		m_cardUnsavedSeconds += deltaSeconds;
+		if (m_cardUnsavedSeconds >= cardSaveDelaySeconds) commitSaves();
 	}
 
 	m_game->drainAudio(m_audioScratch);
@@ -465,7 +480,7 @@ void Dashboard::rebuildLibrary() {
 }
 
 
-bool Dashboard::startGame(const std::string& cuePath) {
+bool Dashboard::startGame(const std::string& cuePath, const std::string& gameId) {
 	if (m_game) return false; // one game at a time
 
 	const char* basePath = SDL_GetBasePath();
@@ -479,6 +494,11 @@ bool Dashboard::startGame(const std::string& cuePath) {
 		std::cout << "Echo: Could not power on the console. Check the BIOS (" << biosPath << ") and the disc (" << cuePath << ")." << std::endl;
 		return false;
 	}
+
+	// Slot 1 holds this game's own memory card. A game with none yet gets a blank formatted one.
+	const std::vector<uint8_t> cardImage = m_saveStore.loadCard(gameId);
+	game->getMemoryCard().loadImage(cardImage.data(), cardImage.size());
+	m_cardUnsavedSeconds = 0.0;
 
 	// No sound is not fatal, the game just runs without it
 	m_audio.open();
@@ -518,6 +538,7 @@ void Dashboard::pauseGame() {
 	if (m_state != AppState::GameRunning) return;
 
 	commitPlaytime();
+	commitSaves();
 
 	// runFrame() simply stops being called, and the audio stops with it
 	m_audio.pause();
@@ -544,6 +565,7 @@ void Dashboard::resumeGame() {
 
 void Dashboard::stopGame() {
 	commitPlaytime();
+	commitSaves();
 	m_audio.close();
 	m_game.reset();
 	m_gameCuePath.clear();
@@ -620,7 +642,7 @@ void Dashboard::finishLaunch() {
 	m_launchTile = nullptr;
 	m_launchDim.setDrawOpacity(0.0f);
 
-	if (startGame(m_launchCuePath)) {
+	if (startGame(m_launchCuePath, gameId)) {
 		m_playingGameName = gameName;
 		recordPlayed(gameId);
 		updateWindowTitle();
@@ -699,6 +721,19 @@ void Dashboard::commitPlaytime() {
 	m_library.setTimePlayedSeconds(m_playingGameId, total);
 	m_recentlyPlayedRow.setTimePlayedSeconds(m_playingGameId, total);
 	m_collectionGrid.setTimePlayedSeconds(m_playingGameId, total);
+}
+
+
+// Writes the console's memory card to disk if the game changed it. Safe to call at any time.
+void Dashboard::commitSaves() {
+	m_cardUnsavedSeconds = 0.0;
+	if (!m_game || m_playingGameId.empty()) return;
+
+	MemoryCard& card = m_game->getMemoryCard();
+	if (!card.hasUnsavedChanges()) return;
+
+	if (m_saveStore.saveCard(m_playingGameId, card.getImage(), MemoryCard::kImageSize)) card.markSaved();
+	else std::cout << "Echo: Could not save the memory card for " << m_playingGameId << std::endl;
 }
 
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <cstdint>
 #include "io/DualShock.h"
+#include "io/MemoryCard.h"
 
 /// @brief Emulates the Serial Input/Output port 0 bus, managing communication between the console, controllers, and memory cards.
 class SIO0 {
@@ -52,6 +52,10 @@ public:
     /// @return A reference to the DualShock controller.
     DualShock& getController() { return controller; }
 
+
+    /// @brief Retrieves the memory card slot on port 1. Empty until a card is inserted.
+	MemoryCard& getMemoryCard() { return memoryCard; }
+
 private:
     // ~250-300 CPU cycles gives the hardware a realistic timeframe to pull /ACK low
     static constexpr int kAcknowledgeDelayCycles = 300;
@@ -60,6 +64,8 @@ private:
 
     /// @todo Instantiate a second DualShock object for Player 2 (port 2 currently reads as "no controller").
     DualShock controller;
+
+    MemoryCard memoryCard;
 
 
     // Hardware Registers (0x1F801040 - 0x1F80104E)
@@ -74,6 +80,7 @@ private:
     enum class Device {
         None,
         Pad,
+        MemoryCard,
     };
 
     Device activeDevice = Device::None;
@@ -109,7 +116,4 @@ private:
     /// @brief Calculates the number of Central Processing Unit cycles required to transmit or receive a single byte over the serial line.
     /// @return The calculated duration in CPU cycles.
     int calculateByteCycles() const;
-
-
-    /// @todo Add Memory Card (0x81) handling and state management.
 };

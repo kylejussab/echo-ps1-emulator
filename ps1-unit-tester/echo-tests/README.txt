@@ -91,3 +91,10 @@ Tests
                    cleared, DICR flag 28) plus bit 28 clearing when a transfer begins. Not covered yet because they need the GPU / MDEC / CD-ROM:
                    linked lists, GPU and MDEC transfers, chopping. Left out because the page gives no value: transfer times and the unused CHCR bits
                    of channels other than 6.
+  memory_card_format : MemoryCardFormat (the 128 KB card image builder/reader): a blank card is valid with 15 free blocks, inserting 1 and 3 block saves into the lowest
+                free blocks, listing (name, chain, title, icon frame count), extract equal to what was inserted, refusals (same name, too big, truncated
+                file) leaving the card untouched, delete freeing the whole chain, freed blocks reused.
+  memory_card_protocol : the memory card protocol byte for byte against the stable psx-spx page: Get ID, Read and Write transactions, /ACK after every byte
+                but the last, FLAG (08h on insert, bit 3 cleared by a good write), bad checksum (4Eh), bad sector (FFh), a Read of a sector beyond the card
+                (FFFFh and abort), an invalid command, a write cut short by a restart. Left out because the hardware behaviour is not confirmed: /ACK on the
+                aborted bytes of an invalid read, when the write error bit clears, the extra delay before Read data on Sony cards.

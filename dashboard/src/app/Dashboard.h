@@ -25,6 +25,7 @@
 #include "ui/GameBackground.h"
 #include "core/EmulatorFatal.h"
 #include "ui/CrashScreen.h"
+#include "app/SaveStore.h"
 
 
 class PlayStation;
@@ -90,7 +91,7 @@ class Dashboard {
         void handleDroppedPath(const char* dropped);
 
         // The game, in this process. Creates the console, powers it on and gives it the screen.
-        bool startGame(const std::string& cuePath);
+        bool startGame(const std::string& cuePath, const std::string& gameId);
 
         // PS button: game <-> dashboard
         void toggleGame();
@@ -157,6 +158,10 @@ class Dashboard {
 		void recordPlayed(const std::string& gameId);
 
         void commitPlaytime();
+
+        SaveStore m_saveStore;
+		double m_cardUnsavedSeconds = 0.0; // how long the console's memory card has held changes that aren't on disk yet
+		void commitSaves();
 
 		std::string m_playingGameId;     // the game that is loaded, empty when none is
 		double m_pendingPlaySeconds = 0.0; // played, but not yet added to the saved total
