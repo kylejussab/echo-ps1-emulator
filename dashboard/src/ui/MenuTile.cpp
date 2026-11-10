@@ -109,9 +109,14 @@ const MenuRowInfo* MenuTile::selectedRow() const {
 }
 
 
+float MenuTile::selectedRowTop() const {
+	return y + panelPaddingTop + static_cast<float>(m_selectedIndex) * (rowHeight + rowGap);
+}
+
+
 void MenuTile::applySelection() {
 	for (int index = 0; index < static_cast<int>(m_rows.size()); ++index) {
-		m_rows[index].highlight->setFocused(index == m_selectedIndex);
+		m_rows[index].highlight->setFocused(m_selectionVisible && index == m_selectedIndex);
 	}
 }
 
@@ -173,4 +178,9 @@ void MenuTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPa
 		row.icon->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 		row.label->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 	}
+}
+
+void MenuTile::setSelectionVisible(bool visible) {
+	m_selectionVisible = visible;
+	applySelection();
 }

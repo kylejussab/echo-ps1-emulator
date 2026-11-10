@@ -9,6 +9,10 @@
 #include "core/Constants.h"
 #include "core/PlayStation.h"
 #include "ui/Layout.h"
+#include "savedata/MemoryCardFormat.h"
+
+
+#include <cstdio>
 
 using namespace layout;
 
@@ -76,6 +80,7 @@ Dashboard::~Dashboard() {
 	m_crashScreen.clear();
 	m_emptyState.clear();
 	m_optionsMenu.reset();
+	m_savesMenu.reset();
 	m_background.reset();
 
 	m_renderer.shutdown();
@@ -229,6 +234,7 @@ void Dashboard::stepDashboard() {
 	m_emptyState.update(deltaSeconds);
 
 	if (m_optionsMenuOpen) m_optionsMenu->update(deltaSeconds);
+	if (m_savesMenuOpen) m_savesMenu->update(deltaSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
@@ -240,6 +246,7 @@ void Dashboard::stepDashboard() {
 		m_emptyState.draw(frame);
 
 		if (m_optionsMenuOpen) frame.draw(*m_optionsMenu);
+		if (m_savesMenuOpen) frame.draw(*m_savesMenu);
 		if (m_state == AppState::Launching) drawLaunch(frame);
 		if (m_fadePhase != FadePhase::None) frame.draw(m_fadeOverlay);
 
@@ -344,6 +351,10 @@ void Dashboard::buildUI() {
 	m_optionsMenu = std::make_unique<MenuTile>(m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
 	m_optionsMenu->setFont(fontRegular, 24);
 	m_optionsMenu->setRasterScale(m_rasterScale);
+
+	m_savesMenu = std::make_unique<SavesMenuTile>(m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.imagePipeline(), m_renderer.sampler(), m_renderer.pixelSampler());
+	m_savesMenu->setFont(fontRegular, 24);
+	m_savesMenu->setRasterScale(m_rasterScale);
 }
 
 
@@ -359,8 +370,10 @@ void Dashboard::rebuildRasterTiles() {
 	m_crashScreen.setRasterScale(m_rasterScale);
 	m_emptyState.setRasterScale(m_rasterScale);
 	m_optionsMenu->setRasterScale(m_rasterScale);
+	m_savesMenu->setRasterScale(m_rasterScale);
 	m_background->setRasterScale(m_rasterScale);
 	if (m_optionsMenuOpen) buildOptionsMenu();
+	if (m_savesMenuOpen) buildSavesMenu();
 }
 
 
@@ -373,6 +386,11 @@ void Dashboard::navigate(NavInput nav) {
 		return;
 	}
 
+	// The saves menu sits on top of the options menu, so it gets the controller first
+	if (m_savesMenuOpen) {
+		navigateSavesMenu(nav);
+		return;
+	}
 
 	// The options menu owns the controller while it is open
 	if (m_optionsMenuOpen) {
@@ -528,6 +546,12 @@ bool Dashboard::startGame(const std::string& cuePath, const std::string& gameId)
 
 void Dashboard::toggleGame() {
 	if (m_fadePhase != FadePhase::None) return; // already switching
+
+	// With no game to switch to, the PS button just closes the menus (the saves menu closes with the options menu)
+	if (m_state == AppState::Dashboard) {
+		closeOptionsMenu();
+		return;
+	}
 
 	if (m_state == AppState::GameRunning) beginFade([this]() { pauseGame(); });
 	else if (m_state == AppState::GameIdle) beginFade([this]() { closeOptionsMenu(); resumeGame(); });
@@ -765,8 +789,9 @@ std::vector<MenuRowInfo> Dashboard::optionsMenuRows(const GameInfo& info) const 
 		rows.push_back({ MenuAction::PlayDisc, playLabel, "icons/disc.svg", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, index });
 	}
 
-	// Your existing rows, unchanged
-	rows.push_back({ MenuAction::ManageSaves,     "Manage Saves",       "icons/memorycard.svg" });
+	// The loaded game's card is in the console, so its saves can't be edited from here until it is closed
+	if (!isLoadedGame) rows.push_back({ MenuAction::ManageSaves, "Manage Saves", "icons/memorycard.svg" });
+
 	rows.push_back({ MenuAction::ViewTrophies,    "View Echo Trophies", "icons/trophy.svg" });
 	rows.push_back({ MenuAction::GameInformation, "Game Information",   "icons/info.svg" });
 	rows.push_back({ MenuAction::ToggleFavorite,  "Add to Favorites",   "icons/bookmark.svg" });
@@ -789,6 +814,7 @@ void Dashboard::openOptionsMenu(GameTile* tile) {
 
 void Dashboard::closeOptionsMenu() {
 	if (!m_optionsMenuOpen) return;
+	closeSavesMenu();
 	m_optionsTile = nullptr;
 	m_optionsMenuOpen = false;
 
@@ -824,6 +850,12 @@ void Dashboard::navigateOptionsMenu(NavInput nav) {
 		const MenuRowInfo* row = m_optionsMenu->selectedRow();
 		if (!row) break;
 
+		// Manage Saves opens a sub menu next to this one instead of closing it
+		if (row->action == MenuAction::ManageSaves) {
+			openSavesMenu();
+			break;
+		}
+
 		// Closing clears the rows and the tile, so take what is needed before that
 		const MenuAction action = row->action;
 		const int argument = row->argument;
@@ -834,10 +866,21 @@ void Dashboard::navigateOptionsMenu(NavInput nav) {
 		break;
 	}
 
+	case NavInput::Left:
+	case NavInput::Right: {
+		// The saves menu opens towards whichever side has room, so that is the direction that opens it
+		const bool towardsSavesMenu = (nav == NavInput::Left) == m_savesMenu->wouldOpenLeftOf(*m_optionsMenu);
+
+		const MenuRowInfo* row = m_optionsMenu->selectedRow();
+		if (row && row->action == MenuAction::ManageSaves && towardsSavesMenu) openSavesMenu();
+		break;
+	}
+
 	default:
 		break; // everything else is locked out while the menu is open
 	}
 }
+
 
 void Dashboard::runOptionsAction(MenuAction action, int argument, GameTile* tile) {
 	switch (action) {
@@ -863,6 +906,100 @@ void Dashboard::runOptionsAction(MenuAction action, int argument, GameTile* tile
 		break; // the other rows come later
 	}
 }
+
+
+void Dashboard::openSavesMenu() {
+	const std::vector<uint8_t> image = m_saveStore.loadCard(m_optionsGameId);
+
+	m_savesMenu->setSaves(savesMenuEntries(image), false);
+	m_savesMenu->openBeside(*m_optionsMenu, m_optionsMenu->selectedRowTop());
+	buildSavesMenu();
+
+	m_optionsMenu->setSelectionVisible(false);
+
+	m_savesMenuOpen = true;
+}
+
+
+void Dashboard::closeSavesMenu() {
+	if (!m_savesMenuOpen) return;
+	m_optionsMenu->setSelectionVisible(true);
+	m_savesMenuOpen = false;
+
+	// No rows means the icon and text textures are released while the menu is closed
+	m_savesMenu->clear();
+}
+
+
+void Dashboard::buildSavesMenu() {
+	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
+	if (!uploadCmd) return;
+
+	m_savesMenu->build(m_renderer.device(), uploadCmd);
+	SDL_SubmitGPUCommandBuffer(uploadCmd);
+}
+
+
+void Dashboard::navigateSavesMenu(NavInput nav) {
+	switch (nav) {
+	case NavInput::Up:
+		m_savesMenu->moveRow(-1);
+		break;
+
+	case NavInput::Down:
+		m_savesMenu->moveRow(1);
+		break;
+
+	case NavInput::Left:
+	case NavInput::Right: {
+		const int step = (nav == NavInput::Right) ? 1 : -1;
+
+		// Pushing towards the options menu from the top row's edge cell closes this menu: Left when it is on the right, Right when it is on the left
+		const bool towardsOptionsMenu = (nav == NavInput::Left) != m_savesMenu->opensLeftOfAnchor();
+
+		if (!m_savesMenu->moveColumn(step) && towardsOptionsMenu && m_savesMenu->isAtTopRowEdgeNextToAnchor()) closeSavesMenu();
+		break;
+	} 
+
+	case NavInput::Back:
+		closeSavesMenu(); // the options menu is still open underneath, on the Manage Saves row
+		break;
+
+	case NavInput::Select: {
+		const SavesMenuChoice choice = m_savesMenu->activate();
+		if (choice.action == SavesMenuAction::DeleteSave) deleteSaveFromCard(choice.firstBlock);
+		// ImportExport comes with its own screen later
+		break;
+	}
+
+	default:
+		break;
+	}
+}
+
+
+void Dashboard::deleteSaveFromCard(int firstBlock) {
+	std::vector<uint8_t> image = m_saveStore.loadCard(m_optionsGameId);
+
+	if (MemoryCardFormat::deleteSave(image, firstBlock) && !m_saveStore.saveCard(m_optionsGameId, image.data(), image.size())) {
+		std::cout << "Echo: Could not save the memory card for " << m_optionsGameId << std::endl;
+		image = m_saveStore.loadCard(m_optionsGameId); // show what is really on disk
+	}
+
+	// Stay on the same row, so deleting several saves in a row doesn't send the cursor back to the top
+	m_savesMenu->setSaves(savesMenuEntries(image), true);
+	buildSavesMenu();
+}
+
+
+std::vector<SavesMenuEntry> Dashboard::savesMenuEntries(const std::vector<uint8_t>& image) const {
+	std::vector<SavesMenuEntry> entries;
+	for (const MemoryCardFormat::SaveEntry& save : MemoryCardFormat::listSaves(image)) {
+		entries.push_back({ save, m_saveStore.lastSavedSeconds(m_optionsGameId, save.filename) });
+	}
+	return entries;
+}
+
 
 // The title shows the game's name only while the game owns the screen. On the dashboard (even with a game paused behind it) it is "Echo".
 void Dashboard::updateWindowTitle() {

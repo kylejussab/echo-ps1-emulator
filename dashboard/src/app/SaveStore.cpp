@@ -7,6 +7,10 @@
 #include <iostream>
 #include <iterator>
 #include "savedata/MemoryCardFormat.h"
+#include <map>
+#include <cstdlib>
+#include <optional>
+#include <sstream>
 
 namespace fs = std::filesystem;
 
@@ -32,6 +36,108 @@ namespace {
 		if (!file) return false;
 		bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 		return !file.bad();
+	}
+
+
+	constexpr const char* saveTimesFileName = "card1.times";
+
+	struct SaveTime {
+		uint64_t contentHash = 0;
+		int64_t seconds = 0;
+	};
+
+	using SaveTimes = std::map<std::string, SaveTime>; // keyed by the save's file name on the card
+
+
+	int64_t secondsNow() {
+		return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+	}
+
+
+	// The file's modified time in Unix seconds. C++17 can't convert the file clock directly, so this measures its age against now.
+	std::optional<int64_t> modifiedSeconds(const fs::path& path) {
+		std::error_code error;
+		const fs::file_time_type fileTime = fs::last_write_time(path, error);
+		if (error) return std::nullopt;
+
+		const auto age = fs::file_time_type::clock::now() - fileTime;
+		return secondsNow() - std::chrono::duration_cast<std::chrono::seconds>(age).count();
+	}
+
+
+	// FNV-1a: fast, and plenty to notice that a save's bytes changed
+	uint64_t hashBytes(const std::vector<uint8_t>& bytes) {
+		uint64_t hash = 14695981039346656037ull;
+		for (const uint8_t byte : bytes) {
+			hash ^= byte;
+			hash *= 1099511628211ull;
+		}
+		return hash;
+	}
+
+
+	// One hash per save on the card, keyed by file name
+	std::map<std::string, uint64_t> hashSaves(const std::vector<uint8_t>& image) {
+		std::map<std::string, uint64_t> hashes;
+		for (const MemoryCardFormat::SaveEntry& save : MemoryCardFormat::listSaves(image)) {
+			hashes[save.filename] = hashBytes(MemoryCardFormat::extractSave(image, save.firstBlock));
+		}
+		return hashes;
+	}
+
+
+	SaveTimes readSaveTimes(const fs::path& path) {
+		SaveTimes times;
+		std::ifstream file(path);
+		std::string line;
+		while (std::getline(file, line)) {
+			std::istringstream fields(line);
+			std::string filename;
+			std::string hashText;
+			std::string secondsText;
+			if (!std::getline(fields, filename, '\t') || !std::getline(fields, hashText, '\t') || !std::getline(fields, secondsText)) continue;
+
+			times[filename] = { std::strtoull(hashText.c_str(), nullptr, 10), std::strtoll(secondsText.c_str(), nullptr, 10) };
+		}
+		return times;
+	}
+
+
+	void writeSaveTimes(const fs::path& path, const SaveTimes& times) {
+		std::ofstream file(path, std::ios::trunc);
+		for (const auto& [filename, saveTime] : times) {
+			file << filename << '\t' << saveTime.contentHash << '\t' << saveTime.seconds << '\n';
+		}
+	}
+
+
+	// The times the card's saves should have once newImage is written. Call before the card file is overwritten, because the old file is needed.
+	SaveTimes buildSaveTimes(const fs::path& cardPath, const fs::path& timesPath, const std::vector<uint8_t>& newImage) {
+		const SaveTimes recorded = readSaveTimes(timesPath);
+
+		// What the card file holds right now, for saves that have no record yet
+		std::vector<uint8_t> previousImage;
+		std::map<std::string, uint64_t> previousHashes;
+		if (readFile(cardPath, previousImage) && previousImage.size() == MemoryCardFormat::kImageSize) previousHashes = hashSaves(previousImage);
+		const std::optional<int64_t> previousFileSeconds = modifiedSeconds(cardPath);
+		const int64_t now = secondsNow();
+
+		SaveTimes times;
+		for (const auto& [filename, hash] : hashSaves(newImage)) {
+			const auto recordedEntry = recorded.find(filename);
+			const auto previousEntry = previousHashes.find(filename);
+
+			if (recordedEntry != recorded.end() && recordedEntry->second.contentHash == hash) {
+				times[filename] = recordedEntry->second; // unchanged since it was stamped
+			}
+			else if (previousEntry != previousHashes.end() && previousEntry->second == hash && previousFileSeconds) {
+				times[filename] = { hash, *previousFileSeconds }; // unchanged, but never stamped: the card file's old modified time is the best there is
+			}
+			else {
+				times[filename] = { hash, now }; // new or changed
+			}
+		}
+		return times;
 	}
 
 
@@ -120,7 +226,25 @@ bool SaveStore::saveCard(const std::string& gameId, const uint8_t* image, size_t
 	std::error_code error;
 	fs::create_directories(gameFolder, error);
 
+	const std::vector<uint8_t> newImage(image, image + size);
+	const fs::path timesPath = gameFolder / saveTimesFileName;
+	const SaveTimes times = buildSaveTimes(cardPath, timesPath, newImage); // before the card file is overwritten
+
 	if (m_backedUpThisSession.insert(gameId).second) backUpCard(gameFolder, cardPath);
 
-	return writeFileAtomically(cardPath, image, size);
+	if (!writeFileAtomically(cardPath, image, size)) return false;
+	writeSaveTimes(timesPath, times);
+	return true;
 }
+
+std::optional<int64_t> SaveStore::lastSavedSeconds(const std::string& gameId, const std::string& saveFilename) const {
+	const fs::path gameFolder = fs::path(m_rootFolder) / folderNameFor(gameId);
+
+	const SaveTimes times = readSaveTimes(gameFolder / saveTimesFileName);
+	const auto found = times.find(saveFilename);
+	if (found != times.end()) return found->second.seconds;
+
+	// A card from before dates were recorded: the card file's modified time is the best there is
+	return modifiedSeconds(gameFolder / cardFileName);
+}
+

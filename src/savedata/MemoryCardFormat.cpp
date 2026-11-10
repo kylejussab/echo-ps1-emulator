@@ -1,6 +1,7 @@
 #include "MemoryCardFormat.h"
 #include <algorithm>
 #include <cstring>
+#include <cctype>
 
 namespace {
 	constexpr uint32_t kStateFirstBlock = 0x51;
@@ -102,6 +103,40 @@ namespace {
 	}
 
 
+	/// The full-width punctuation that English titles use, as its ASCII look-alike. Anything else becomes '?'.
+	char fullWidthPunctuationToAscii(uint8_t second) {
+		switch (second) {
+			case 0x40: return ' ';
+			case 0x41: case 0x43: return ',';
+			case 0x42: case 0x44: case 0x45: return '.';
+			case 0x46: return ':';
+			case 0x47: return ';';
+			case 0x48: return '?';
+			case 0x49: return '!';
+			case 0x5B: case 0x5C: case 0x5D: case 0x7C: return '-';
+			case 0x5E: return '/';
+			case 0x60: return '~';
+			case 0x65: case 0x66: return '\'';
+			case 0x67: case 0x68: return '"';
+			case 0x69: return '(';
+			case 0x6A: return ')';
+			case 0x6D: return '[';
+			case 0x6E: return ']';
+			case 0x7B: return '+';
+			case 0x81: return '=';
+			case 0x83: return '<';
+			case 0x84: return '>';
+			case 0x90: return '$';
+			case 0x93: return '%';
+			case 0x94: return '#';
+			case 0x95: return '&';
+			case 0x96: return '*';
+			case 0x97: return '@';
+			default: return '?';
+		}
+	}
+
+
 	/// Shift-JIS to plain text, covering only what English titles use: ASCII, space, digits and letters. Anything else becomes '?'.
 	std::string shiftJisToText(const std::array<uint8_t, 64>& bytes) {
 		std::string text;
@@ -112,16 +147,104 @@ namespace {
 				continue;
 			}
 
+			// Anything that isn't a lead byte is a single byte character with no second byte
+			const bool isLeadByte = (first >= 0x81 && first <= 0x9F) || (first >= 0xE0 && first <= 0xFC);
+			if (!isLeadByte) {
+				text.push_back('?');
+				continue;
+			}
+
 			if (index + 1 >= bytes.size()) break;
 			const uint8_t second = bytes[++index];
 
-			if (first == 0x81 && second == 0x40) text.push_back(' ');
+			if (first == 0x81) text.push_back(fullWidthPunctuationToAscii(second));
 			else if (first == 0x82 && second >= 0x4F && second <= 0x58) text.push_back(static_cast<char>('0' + (second - 0x4F)));
 			else if (first == 0x82 && second >= 0x60 && second <= 0x79) text.push_back(static_cast<char>('A' + (second - 0x60)));
 			else if (first == 0x82 && second >= 0x81 && second <= 0x9A) text.push_back(static_cast<char>('a' + (second - 0x81)));
 			else text.push_back('?');
 		}
 		return text;
+	}
+
+	struct SlotMatch {
+		std::string word;   // "slot", "file" and so on, in lower case
+		int number = 0;
+		size_t start = 0;   // where the match begins in the text it was found in
+		size_t end = 0;     // one past its last digit
+	};
+
+
+	std::string toLowerCase(std::string text) {
+		std::transform(text.begin(), text.end(), text.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+		return text;
+	}
+
+
+	std::string trimSpaces(const std::string& text) {
+		const size_t first = text.find_first_not_of(' ');
+		if (first == std::string::npos) return "";
+		return text.substr(first, text.find_last_not_of(' ') - first + 1);
+	}
+
+
+	/// Finds "slot 1", "FILE2", "save #3" and the like: one of a few words that name a save slot, then a number.
+	bool findSlot(const std::string& text, SlotMatch& match) {
+		static const char* const slotWords[] = { "slot", "file", "save", "game", "data" };
+		const std::string lowerText = toLowerCase(text);
+
+		for (const char* slotWord : slotWords) {
+			const size_t wordLength = std::strlen(slotWord);
+			size_t position = lowerText.find(slotWord);
+
+			while (position != std::string::npos) {
+				size_t cursor = position + wordLength;
+				while (cursor < lowerText.size() && (lowerText[cursor] == ' ' || lowerText[cursor] == '#')) cursor++;
+
+				if (cursor < lowerText.size() && std::isdigit(static_cast<unsigned char>(lowerText[cursor]))) {
+					int number = 0;
+					size_t end = cursor;
+					while (end < lowerText.size() && std::isdigit(static_cast<unsigned char>(lowerText[end])) && end - cursor < 4) {
+						number = number * 10 + (lowerText[end] - '0');
+						end++;
+					}
+					match = { slotWord, number, position, end };
+					return true;
+				}
+				position = lowerText.find(slotWord, position + 1);
+			}
+		}
+		return false;
+	}
+
+
+	/// A title the game wrote in capitals becomes "Crash Bandicoot". Words of up to 3 letters (CTR, GT, FF7) and roman numerals (VIII) stay as they are.
+	/// A title that already has lower case letters is left alone.
+	std::string tidyCase(const std::string& text) {
+		const bool hasLowerCase = std::any_of(text.begin(), text.end(), [](unsigned char character) { return std::islower(character) != 0; });
+		if (hasLowerCase) return text;
+
+		std::string result;
+		size_t index = 0;
+		while (index < text.size()) {
+			if (text[index] == ' ') {
+				result.push_back(' ');
+				index++;
+				continue;
+			}
+
+			size_t wordEnd = index;
+			while (wordEnd < text.size() && text[wordEnd] != ' ') wordEnd++;
+			std::string word = text.substr(index, wordEnd - index);
+			index = wordEnd;
+
+			const auto letterCount = std::count_if(word.begin(), word.end(), [](unsigned char character) { return std::isalpha(character) != 0; });
+			const bool isRomanNumeral = word.find_first_not_of("IVX") == std::string::npos;
+			if (letterCount > 3 && !isRomanNumeral) {
+				std::transform(word.begin() + 1, word.end(), word.begin() + 1, [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+			}
+			result += word;
+		}
+		return result;
 	}
 }
 
@@ -310,3 +433,32 @@ bool MemoryCardFormat::deleteSave(std::vector<uint8_t>& image, int firstBlock) {
 	}
 	return true;
 }
+
+std::string MemoryCardFormat::displayName(const SaveEntry& save, size_t number) {
+	const std::string title = save.title.empty() ? save.filename : save.title;
+
+	SlotMatch slot;
+	const bool slotInTitle = findSlot(title, slot);
+	const bool foundSlot = slotInTitle || findSlot(save.filename, slot);
+
+	// The game's name is what comes before the colon. With no colon, it is the whole title minus any slot text.
+	std::string gameName = title;
+	const size_t colon = gameName.find(':');
+	if (colon != std::string::npos) gameName.erase(colon);
+	else if (slotInTitle) gameName.erase(slot.start, slot.end - slot.start);
+	gameName = trimSpaces(gameName);
+	if (gameName.empty()) gameName = title;
+
+	std::string slotText;
+	if (foundSlot) {
+		std::string slotWord = slot.word;
+		slotWord[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(slotWord[0])));
+		slotText = slotWord + " " + std::to_string(slot.number);
+	}
+	else {
+		slotText = "Echo " + std::to_string(number);
+	}
+
+	return tidyCase(gameName) + ": " + slotText;
+}
+

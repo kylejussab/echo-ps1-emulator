@@ -61,4 +61,9 @@ public:
 	/// @brief Deletes a save the way the BIOS does: its directory entries are marked free, and the data stays until something overwrites it.
 	/// @return False if firstBlock is not the start of a save.
 	static bool deleteSave(std::vector<uint8_t>& image, int firstBlock);
+
+
+	/// @brief A readable name for a save row: "<game>: Slot 2" when the save's title or file name says which slot it is, otherwise "<game>: Echo <number>".
+	/// @param number The save's position on the card, starting at 1. Only used when no slot can be found.
+	static std::string displayName(const SaveEntry& save, size_t number);
 };

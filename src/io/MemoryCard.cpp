@@ -69,12 +69,6 @@ void MemoryCard::insertBlankCard() {
 }
 
 
-void MemoryCard::eject() {
-	inserted = false;
-	resetTransfer();
-}
-
-
 // Privates
 bool MemoryCard::handleCommandByte(uint8_t data, uint8_t& reply) {
 	switch (data) {

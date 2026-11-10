@@ -46,6 +46,12 @@ public:
 	// The row that is selected, or nullptr when there are no rows
 	const MenuRowInfo* selectedRow() const;
 
+	// The top edge of the selected row, in design units. Used to line a sub menu up with it.
+	float selectedRowTop() const;
+
+	// Hides or shows the highlight on the selected row. The selection stays where it is. Used while a sub menu has the controller.
+	void setSelectionVisible(bool visible);
+
 	void build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) override;
 	void setRasterScale(float scale) override;
 	void update(float deltaSeconds) override;
@@ -72,4 +78,6 @@ private:
 
 	std::vector<Row> m_rows;
 	int m_selectedIndex = 0;
+
+	bool m_selectionVisible = true;
 };

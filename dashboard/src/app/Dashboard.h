@@ -26,6 +26,7 @@
 #include "core/EmulatorFatal.h"
 #include "ui/CrashScreen.h"
 #include "app/SaveStore.h"
+#include "ui/SavesMenuTile.h"
 
 
 class PlayStation;
@@ -126,6 +127,16 @@ class Dashboard {
 		void navigateOptionsMenu(NavInput nav);
 		void buildOptionsMenu();
 
+
+        // Manage Saves sub menu, opened from the options menu. Created in buildUI() like the options menu.
+		std::unique_ptr<SavesMenuTile> m_savesMenu;
+		bool m_savesMenuOpen = false;
+		void openSavesMenu();
+		void closeSavesMenu();
+		void buildSavesMenu();
+		void navigateSavesMenu(NavInput nav);
+		void deleteSaveFromCard(int firstBlock);
+        std::vector<SavesMenuEntry> savesMenuEntries(const std::vector<uint8_t>& image) const;
 
 
         // Launch animation

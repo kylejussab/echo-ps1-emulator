@@ -37,7 +37,9 @@ add_executable(Echo
     src/ui/MenuTile.cpp
     src/ui/GameBackground.cpp
     src/ui/CrashScreen.cpp
-    src/app/SaveStore.cpp)
+    src/app/SaveStore.cpp
+    src/ui/SaveIconTile.cpp
+    src/ui/SavesMenuTile.cpp)
 
 # CMAKE_CURRENT_SOURCE_DIR, not CMAKE_SOURCE_DIR: the latter points at the repo root (the emulator's src).
 # Linking echo_core also puts the emulator's src on the include path, so emulator headers are included as "core/PlayStation.h" and so on.
