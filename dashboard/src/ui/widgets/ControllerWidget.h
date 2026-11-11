@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ui/widgets/WidgetTile.h"
+#include "ui/tiles/WidgetTile.h"
 #include <functional>
 #include <vector>
 

@@ -1,4 +1,4 @@
-DMAPRIO-START dpcr=07777777
+DMAPRIO-START dpcr=07654321
 CPU burst6      cpuHi  cpu=0 dma=7 dpcr=0f654321 alone=2049 stall=11 loop=2049 done=2094
 CPU burst6      dmaHi  cpu=7 dma=0 dpcr=78654321 alone=2049 stall=11 loop=2049 done=2094
 CPU burst6      tie3   cpu=3 dma=3 dpcr=3b654321 alone=2049 stall=11 loop=2049 done=2094

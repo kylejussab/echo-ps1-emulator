@@ -16,7 +16,9 @@ uint8_t SPU::read8(uint32_t address) {
 
 
 void SPU::write8(uint32_t address, uint8_t value) {
-	write16(address & ~1u, static_cast<uint16_t>(value | (value << 8)));
+	// 8-bit writes to odd addresses are ignored; even addresses mirror the byte into both halves.
+	if (address & 1) return;
+	write16(address, static_cast<uint16_t>(value | (value << 8)));
 }
 
 
@@ -30,6 +32,11 @@ uint16_t SPU::read16(uint32_t address) {
 		if (offset < VOICE_COUNT * 4) {
 			const Voice& voice = voices[offset >> 2];
 			return static_cast<uint16_t>((offset & 2) ? voice.volumeRight.level : voice.volumeLeft.level);
+		}
+
+		// The 32 "unused" bytes at 0x1F801E60-0x1F801E7F behave as plain read/write registers.
+		if (address >= UNUSED_REGISTERS_BASE && address < UNUSED_REGISTERS_BASE + UNUSED_REGISTER_COUNT * 2) {
+			return unusedRegisters[(address - UNUSED_REGISTERS_BASE) >> 1];
 		}
 
 		return 0;
@@ -72,7 +79,7 @@ uint16_t SPU::read16(uint32_t address) {
 			if (readRequest) status |= 0x0200;
 
 			if (isTransferBusy()) status |= 0x0400;
-			if (captureOffset & 0x100) status |= 0x0800;
+			if (captureOffset & 0x200) status |= 0x0800;
 			return status;
 		}
 		default: {
@@ -84,6 +91,12 @@ uint16_t SPU::read16(uint32_t address) {
 
 void SPU::write16(uint32_t address, uint16_t value) {
 	address &= ~1u;
+
+	// The 32 "unused" bytes at 0x1F801E60-0x1F801E7F hold whatever is written.
+	if (address >= UNUSED_REGISTERS_BASE && address < UNUSED_REGISTERS_BASE + UNUSED_REGISTER_COUNT * 2) {
+		unusedRegisters[(address - UNUSED_REGISTERS_BASE) >> 1] = value;
+		return;
+	}
 
 	// Current Volume is read-only (0x1F801E00+)
 	if (address >= 0x1F801E00) return;
@@ -279,13 +292,13 @@ void SPU::runSamples() {
 		const int16_t captured[4] = { cdInputLeft, cdInputRight, voices[1].lastOutput, voices[3].lastOutput };
 
 		for (uint32_t buffer = 0; buffer < 4; buffer++) {
-			uint32_t address = buffer * 0x200 + captureOffset;
+			uint32_t address = buffer * 0x400 + captureOffset;
 			soundRam[address] = static_cast<uint8_t>(captured[buffer] & 0xFF);
 			soundRam[address + 1] = static_cast<uint8_t>((captured[buffer] >> 8) & 0xFF);
 			checkIRQ(address);
 		}
 
-		captureOffset = (captureOffset + 2) & 0x1FF;
+		captureOffset = (captureOffset + 2) & 0x3FF;
 	}
 }
 
@@ -296,6 +309,8 @@ void SPU::generateSample() {
 	const uint32_t reverbEnable = readMask(0x1F801D98);
 	const uint16_t control = registers[registerIndex(0x1F801DAA)];
 	updateNoise();
+
+	envelopeClock++;
 
 	int32_t mixLeft = 0;
 	int32_t mixRight = 0;
@@ -310,7 +325,20 @@ void SPU::generateSample() {
 
 		int32_t output = 0;
 
-		if (voice.phase != ADSRPhase::Off) {
+		if (voice.keyOnDelay > 0) {
+			voice.keyOnDelay--;
+		}
+		else if (voice.phase == ADSRPhase::Off && voice.reading) {
+			// A voice that has finished (muted or released) still reads its blocks, so it can still raise the SPU interrupt.
+			voice.pitchCounter += static_cast<uint32_t>(std::min<int32_t>(voiceRegister(voiceIndex, 0x4), 0x4000));
+
+			if ((voice.pitchCounter >> 12) >= 28) {
+				voice.pitchCounter -= 28u << 12;
+				finishBlock(voiceIndex);
+				decodeBlock(voice);
+			}
+		}
+		else if (voice.phase != ADSRPhase::Off) {
 			uint32_t index = voice.pitchCounter >> 12;
 			uint32_t fraction = (voice.pitchCounter >> 4) & 0xFF;
 
@@ -332,7 +360,7 @@ void SPU::generateSample() {
 				step = (step * factor) >> 15;
 			}
 
-			if (step > 0x3FFF) step = 0x3FFF;
+			if (step > 0x4000) step = 0x4000; // Anything above 4000h (176.4 kHz) is clipped to 4000h.
 
 			voice.pitchCounter += static_cast<uint32_t>(step);
 
@@ -368,14 +396,18 @@ void SPU::generateSample() {
 	cdInputLeft = cdLeft;
 	cdInputRight = cdRight;
 
+	// SPU enable and mute silence the voices and the reverb, but they are "don't care" for CD audio.
+	int32_t cdMixLeft = 0;
+	int32_t cdMixRight = 0;
+
 	if (control & 0x0001) {
 		const int32_t volumeLeft = static_cast<int16_t>(registers[registerIndex(0x1F801DB0)]);
 		const int32_t volumeRight = static_cast<int16_t>(registers[registerIndex(0x1F801DB2)]);
 		const int32_t scaledLeft = multiplyQ15(cdLeft, volumeLeft);
 		const int32_t scaledRight = multiplyQ15(cdRight, volumeRight);
 
-		mixLeft += scaledLeft;
-		mixRight += scaledRight;
+		cdMixLeft = scaledLeft;
+		cdMixRight = scaledRight;
 
 		if (control & 0x0004) {
 			reverbInLeft += scaledLeft;
@@ -391,17 +423,18 @@ void SPU::generateSample() {
 	mixLeft += reverbOutLeft;
 	mixRight += reverbOutRight;
 
+	if ((control & 0x8000) == 0 || (control & 0x4000) == 0) {
+		mixLeft = 0;
+		mixRight = 0;
+	}
+
+	mixLeft += cdMixLeft;
+	mixRight += cdMixRight;
+
 	mainVolumeLeft.step();
 	mainVolumeRight.step();
 	int32_t left = (std::clamp(mixLeft, -0x8000, 0x7FFF) * mainVolumeLeft.level) >> 15;
 	int32_t right = (std::clamp(mixRight, -0x8000, 0x7FFF) * mainVolumeRight.level) >> 15;
-
-	bool audible = (control & 0x8000) != 0 && (control & 0x4000) != 0;
-
-	if (!audible) {
-		left = 0;
-		right = 0;
-	}
 
 	if (outputSamples.size() + 2 <= MAX_BUFFERED_SAMPLES) {
 		outputSamples.push_back(static_cast<int16_t>(std::clamp(left, -0x8000, 0x7FFF)));
@@ -422,7 +455,9 @@ void SPU::keyOn(uint32_t voiceIndex) {
 
 	voice.phase = ADSRPhase::Attack;
 	voice.adsrLevel = 0;
-	voice.adsrCounter = 0;
+	voice.adsrCounter = -1; // First step is applied immediately (no initial wait).
+	voice.keyOnDelay = KEY_ON_DELAY_SAMPLES;
+	voice.reading = true;
 
 	endx &= ~(1u << voiceIndex);
 
@@ -436,7 +471,7 @@ void SPU::keyOff(uint32_t voiceIndex) {
 	if (voice.phase == ADSRPhase::Off) return;
 
 	voice.phase = ADSRPhase::Release;
-	voice.adsrCounter = 0;
+	voice.adsrCounter = -1; // First release step is applied immediately.
 }
 
 
@@ -514,18 +549,20 @@ void SPU::updateEnvelope(Voice& voice, uint32_t voiceIndex) {
 		if (voice.adsrLevel >= 0x7FFF) {
 			voice.adsrLevel = 0x7FFF;
 			voice.phase = ADSRPhase::Decay;
-			voice.adsrCounter = 0;
+			voice.adsrCounter = -1; // The first decay step is applied immediately.
 		}
 		break;
 	}
 	case ADSRPhase::Decay: {
 		uint32_t shift = (adsr1 >> 4) & 0xF;
-		int32_t sustainLevel = std::min(static_cast<int32_t>(((adsr1 & 0xF) + 1) * 0x800), 0x7FFF);
+		const int32_t sustainIndex = adsr1 & 0xF;
 
+		const int32_t levelBefore = voice.adsrLevel;
 		voice.adsrLevel = stepEnvelope(voice.adsrCounter, voice.adsrLevel, shift, -8, true, false);
 		voice.adsrLevel = std::max(voice.adsrLevel, 0);
-		
-		if (voice.adsrLevel <= sustainLevel) {
+
+		// The sustain comparison only happens when a decay step has actually been applied.
+		if (voice.adsrLevel != levelBefore && (voice.adsrLevel >> 11) <= sustainIndex) {
 			voice.phase = ADSRPhase::Sustain;
 			voice.adsrCounter = 0;
 		}
@@ -538,7 +575,8 @@ void SPU::updateEnvelope(Voice& voice, uint32_t voiceIndex) {
 		bool exponential = (adsr2 & 0x8000) != 0;
 		int32_t step = decreasing ? -(8 - stepBits) : (7 - stepBits);
 
-		voice.adsrLevel = stepEnvelope(voice.adsrCounter, voice.adsrLevel, shift, step, exponential, false);
+		int32_t clock = static_cast<int32_t>(envelopeClock);
+		voice.adsrLevel = stepEnvelope(clock, voice.adsrLevel, shift, step, exponential, false, true);
 		voice.adsrLevel = std::max(0, std::min(0x7FFF, voice.adsrLevel));
 		break;
 	}
@@ -803,17 +841,30 @@ void SPU::reverbWrite(uint32_t byteAddress, int32_t value) {
 
 
 //Private: Helpers
-int32_t SPU::stepEnvelope(int32_t& counter, int32_t level, uint32_t shift, int32_t magnitudeStep, bool exponential, bool negativePhase) {
+int32_t SPU::stepEnvelope(int32_t& counter, int32_t level, uint32_t shift, int32_t magnitudeStep, bool exponential, bool negativePhase, bool freeRunning) {
 	int32_t cycles = 1 << (shift > 11 ? shift - 11 : 0);
 	int32_t step = magnitudeStep * (1 << (shift < 11 ? 11 - shift : 0));
 	int32_t magnitude = (level < 0) ? -level : level;
 
 	if (exponential) {
-		if (magnitudeStep > 0 && magnitude > 0x6000) cycles *= 4;
+		// Exponential increase above 6000h: a quarter of the step for shifts below 10, a quarter of the speed otherwise.
+		if (magnitudeStep > 0 && magnitude > 0x6000) {
+			if (shift < 10) step >>= 2;
+			else cycles *= 4;
+		}
 		if (magnitudeStep < 0) step = (step * magnitude) >> 15;
 	}
 
 	if (negativePhase) step = -step;
+
+	// Free running: `counter` is the global clock and a step happens when it is a multiple of the period.
+	if (freeRunning) {
+		if ((static_cast<uint32_t>(counter) & static_cast<uint32_t>(cycles - 1)) != 0) return level;
+		return level + step;
+	}
+
+	// A counter of 0 marks a freshly entered phase: the hardware waits the full period before the first step.
+	if (counter == 0) counter = cycles;
 
 	counter--;
 
@@ -825,12 +876,10 @@ int32_t SPU::stepEnvelope(int32_t& counter, int32_t level, uint32_t shift, int32
 
 
 int32_t SPU::interpolate(int32_t point0, int32_t point1, int32_t point2, int32_t point3, uint32_t fraction) {
-	float time = static_cast<float>(fraction) / 256.0f;
-	float result = 0.5f * ((2.0f * point1)
-		+ (-point0 + point2) * time
-		+ (2.0f * point0 - 5.0f * point1 + 4.0f * point2 - point3) * time * time
-		+ (-point0 + 3.0f * point1 - 3.0f * point2 + point3) * time * time * time);
-		
-	return std::clamp(static_cast<int32_t>(result), -0x8000, 0x7FFF);
+	// Taps are summed first and shifted once (DuckStation formulation).
+	int32_t result = GAUSS_TABLE[0x0FF - fraction] * point0;
+	result += GAUSS_TABLE[0x1FF - fraction] * point1;
+	result += GAUSS_TABLE[0x100 + fraction] * point2;
+	result += GAUSS_TABLE[0x000 + fraction] * point3;
+	return result >> 15;
 }
-

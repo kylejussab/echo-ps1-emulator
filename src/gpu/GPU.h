@@ -103,6 +103,12 @@ private:
     bool preserveMaskedPixels = false;
 
     bool textureDisableAllowed = false;
+
+    // Raw register values latched for GP1(10h) reads
+    uint32_t textureWindowLatch = 0;          // GP0(E2h), 20 bits
+    uint32_t drawingAreaTopLeftLatch = 0;     // GP0(E3h), 20 bits
+    uint32_t drawingAreaBottomRightLatch = 0; // GP0(E4h), 20 bits
+    uint32_t drawingOffsetLatch = 0;          // GP0(E5h), 22 bits
     
     uint8_t DMADirection = 0;
     uint32_t gpuReadLatch = 0;

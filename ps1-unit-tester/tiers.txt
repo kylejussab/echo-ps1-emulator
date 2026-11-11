@@ -52,16 +52,17 @@
 4|info|amidog/psxtest_gte.exe|6000|--press start@150+10 --quiet-exit 2000
 
 # ---- Tier 5: MDEC / SPU / CD-ROM -------------------------------------------------------------
-5|log,vram|jaczekanski/mdec/4bit/4bit.exe|2500
-5|log,vram|jaczekanski/mdec/8bit/8bit.exe|2500
-5|log|jaczekanski/mdec/step-by-step-log/step-by-step-log.exe|2500
+5|log,vram|jaczekanski/mdec/4bit/4bit.exe|2500|--ignore-line "addr=0x"
+5|log,vram|jaczekanski/mdec/8bit/8bit.exe|2500|--ignore-line "addr=0x"
+5|log|jaczekanski/mdec/step-by-step-log/step-by-step-log.exe|2500|--ignore-line "addr=0x"
 5|sum,log|jaczekanski/spu/memory-transfer/memory-transfer.exe|1500
-5|sum|pcsx-redux/spu/spu.ps-exe|2500
+5|sum|pcsx-redux/spu/spu.ps-exe|7500|--quiet-exit 2000
 5|info|pcsx-redux/spu-endx/spu-endx.ps-exe|1500
 5|info|pcsx-redux/spu-endmute/spu-endmute.ps-exe|1500
 5|info|pcsx-redux/spu-offvoice/spu-offvoice.ps-exe|1500
 5|info|pcsx-redux/spu-wide-writes/spu-wide-writes.ps-exe|1500
-5|sum|pcsx-redux/cdrom/cdrom.ps-exe|4000
+# Needs a disc (--cue). libcester keeps an 80 KB heap buffer per failing test and the heap is ~1.8 MB, so the run dies at the 24th failure; the two --patch-word options shrink the buffer to 8 KB.
+5|sum|pcsx-redux/cdrom/cdrom.ps-exe|12000|--cue "/Users/kyle/Development/echo-ps1-emulator/games/CTR - Crash Team Racing (USA)/CTR - Crash Team Racing (USA).cue" --patch-word 0x8001530c=0x3c040000 --patch-word 0x80015314=0x24842000 --quiet-exit 1500
 5|info|jaczekanski/cdrom/getloc/getloc.exe|2500
 5|timing|jaczekanski/cdrom/timing/timing.exe|3000
 

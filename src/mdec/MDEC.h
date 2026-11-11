@@ -8,9 +8,14 @@
 /// @brief Macroblock Decoder (MDEC) handling image and video decompression.
 class MDEC {
 public:
-	/// @brief Reads from Data/Command Register (0x1F801820). Also targeted by DMA channel 1 (MDEC -> RAM).
+	/// @brief DMA1 read (MDEC -> RAM). Colored macroblocks come out already re-ordered into 16x16 raster order, which is what the real DMA controller does.
 	/// @return The next 32-bit word of decoded output.
 	uint32_t readData();
+
+
+	/// @brief CPU read of the Data/Command Register (0x1F801820). Colored macroblocks come out as four separate 8x8 blocks (Y1..Y4), exactly like the hardware FIFO.
+	/// @return The next 32-bit word of decoded output.
+	uint32_t readDataCpu();
 
 
 	/// @brief Writes to Data/Command Register (0x1F801820). Submits either a new command word, or a parameter word for the command in flight.
@@ -93,8 +98,32 @@ private:
 
 	// Compressed input (two halfwords per received word) and decoded output
 	std::vector<uint16_t> inputHalfwords;
-	std::vector<uint8_t> outputBytes;
-	size_t outputReadPosition = 0;
+	std::vector<uint8_t> outputBytes;      // DMA order: complete macroblocks, 16x16 raster
+	std::vector<uint8_t> outputBlockBytes; // CPU order: 8x8 blocks, appended as soon as each Y block is decoded
+	size_t outputReadPosition = 0;         // byte position, shared by both buffers (they have the same layout, only the order inside a macroblock differs)
+
+	// Bits 0-15 of MDEC(0) / MDEC(4..7) are reflected into the status register
+	bool statusLowIsReflected = false;
+	uint16_t statusLowReflected = 0;
+
+
+	// ---- Pipeline model (status register only) ----
+	// The decoding above is instantaneous. Real hardware is a small pipeline: a 32-word input FIFO that only hands out whole 32-word chunks,
+	// a stage that run-length decodes one block ahead (A), a stage that holds one decoded block waiting for room in the output FIFO (B), and
+	// an output FIFO that takes a block only when enough room is free. Programs that single-step the status register see all of that,
+	// so the status bits (empty/full/busy/DREQ/current block) are derived from this model. The decoded DATA never waits on it.
+	bool pipelineActive = false;
+	bool pipelineColor = true;
+	uint32_t pipelineTotalWords = 0;
+	uint32_t pipelineWordsWritten = 0;
+	uint32_t pipelineBlockWords = 32;     // Output words produced per Y block (8x8 pixels)
+	size_t pipelineConsumedHalfwords = 0; // Halfwords stage A has taken from the FIFO
+	size_t pipelineBlockStart = 0;        // First halfword of the block stage A is working on (the block is re-scanned from here as more data arrives)
+	uint32_t pipelineBlockA = 0;          // Index of the block stage A is working on (or holding, see below)
+	bool pipelineAHolds = false;          // Stage A finished block (pipelineBlockA - 1) and is waiting for stage B to take it
+	int32_t pipelineBlockB = -1;          // Block stage B is working on, -1 when idle
+	int32_t pipelineOutputWords = 0;      // Words currently sitting in the (modelled) output FIFO
+	std::vector<uint16_t> pipelineHalfwords;
 
 
 	/// @brief Sign-extends a 10-bit value to a 32-bit integer.
@@ -140,6 +169,51 @@ private:
 	/// @brief Converts Y block data to monochrome output format.
 	/// @param block Pointer to the 8x8 Y (luminance) block.
 	void outputMonochromeBlock(const int16_t* block);
+
+
+	/// @brief Reads one output word out of the given buffer and tells the pipeline model a word left the output FIFO.
+	uint32_t readOutputWord(const std::vector<uint8_t>& source);
+
+
+	/// @brief Converts one YCbCr sample to RGB and appends it in the current output depth (2 or 3 bytes).
+	void appendColorPixel(std::vector<uint8_t>& destination, int32_t luma, int32_t chromaRed, int32_t chromaBlue) const;
+
+
+	/// @brief Converts one 8x8 luma block (with the Cr/Cb of the current macroblock) and appends it to the CPU-order output.
+	/// @param lumaIndex 0..3 for Y1..Y4.
+	void outputColorBlock(int lumaIndex);
+
+
+	/// @brief Starts the pipeline model for a Decode Macroblock command.
+	void pipelineStart(uint32_t parameterWords);
+
+
+	/// @brief The pipeline model sees one more input word.
+	void pipelineOnWord(uint32_t word);
+
+
+	/// @brief The pipeline model sees one word leave the output FIFO.
+	void pipelineOnRead();
+
+
+	/// @brief Lets the pipeline stages advance as far as they can.
+	void pipelineSettle();
+
+
+	/// @brief Scans one block's run-length data without decoding it.
+	/// @param start First halfword of the block (leading padding included).
+	/// @param limit Halfwords that are available to the decoder.
+	/// @param end Receives the position after the last halfword the block took (== limit when the block is incomplete).
+	/// @return True if the block is complete inside [start, limit).
+	bool pipelineScanBlock(size_t start, size_t limit, size_t& end) const;
+
+
+	/// @brief Can stage B finish its block with the output FIFO as it is?
+	bool pipelineCanFinish(int32_t block) const;
+
+
+	/// @brief Is this block index a luma block (it produces output)?
+	bool pipelineIsLuma(int32_t block) const { return !pipelineColor || (block % 6) >= 2; }
 
 
 	/// @brief Resets decoder state machine and flushes FIFOs.

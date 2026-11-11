@@ -7,7 +7,7 @@
 #include "core/EmulatorFatal.h"
 
 
-GPU::GPU() : rasterizer(vram) {}
+GPU::GPU() : rasterizer(vram) { writeGP1(0x00000000); }
 
 
 uint32_t GPU::readGP0() {
@@ -52,8 +52,6 @@ void GPU::writeGP0(uint32_t value) {
 
 
 uint32_t GPU::readGP1() {
-    gpuStatusRegister |= 0x08000000; // bit 27 stays high (BIOS polling)
-
     if (busyCycles > 0) gpuStatusRegister &= ~0x14000000u; // bits 26 and 28: not ready while drawing
     else gpuStatusRegister |= 0x14000000u;
     
@@ -63,12 +61,10 @@ uint32_t GPU::readGP1() {
 
 
 void GPU::writeGP1(uint32_t value) {
-    uint8_t commandType = value >> 24;
+    uint8_t commandType = (value >> 24) & 0x3F; // GP1 only decodes 6 bits: 40h..FFh mirror 00h..3Fh
 
     switch (commandType) {
         case 0x00: { // Reset GPU
-            vram.setDisplayArea(0, 0);
-
             // Hardware reset clears all drawing bounds and windows
             rasterizer.setTextureWindow(0, 0, 0, 0);
             rasterizer.setTexturePage(0, 0, 0, 0);
@@ -77,12 +73,31 @@ void GPU::writeGP1(uint32_t value) {
             rasterizer.setMaskSettings(false, false);
             rasterizer.setTextureFlip(false, false);
             rasterizer.setDither(false);
-
             rasterizer.invalidateCache();
+
+            forceSetMaskBit = false;
+            preserveMaskedPixels = false;
+            textureWindowLatch = 0;
+            drawingAreaTopLeftLatch = 0;
+            drawingAreaBottomRightLatch = 0;
+            drawingOffsetLatch = 0;
 
             wordsRemaining = 0;
             parametersRemaining = 0;
-            gpuStatusRegister = Hardware::GPU_DEFAULT_STATUS;
+            vramReadWordsRemaining = 0;
+            busyCycles = 0;
+
+            // GPUSTAT after reset = 14802000h (note GP1(09h) is NOT affected by reset)
+            gpuStatusRegister = 0x14802000u;
+
+            // The rest of the reset is just the GP1 commands listed in the docs
+            writeGP1(0x02000000); // ack irq
+            writeGP1(0x03000001); // display off
+            writeGP1(0x04000000); // dma off
+            writeGP1(0x05000000); // display address (0,0)
+            writeGP1(0x06000000 | 0x200 | ((0x200 + 256 * 10) << 12)); // display x1,x2
+            writeGP1(0x07000000 | 0x010 | ((0x010 + 240) << 10));      // display y1,y2
+            writeGP1(0x08000000); // display mode 256x240 NTSC
             break;
         }
         case 0x01: { // Reset Command Buffer
@@ -125,8 +140,12 @@ void GPU::writeGP1(uint32_t value) {
         }
         case 0x08: { // Display Mode
             uint32_t displayBits = value & 0x3F;
-            gpuStatusRegister &= ~0x007E0000; // Clear Bits 17-22 
-            gpuStatusRegister |= (displayBits << 17);
+            uint32_t horizontalResolution2 = (value >> 6) & 0x01;
+            gpuStatusRegister &= ~0x007F0000u; // Clear Bits 16-22
+            gpuStatusRegister |= (displayBits << 17) | (horizontalResolution2 << 16);
+
+            // GPUSTAT bit 13 reads as 1 while interlace is off (v2 GPU)
+            if (!(value & 0x20)) gpuStatusRegister |= 0x00002000u;
 
             bool is480Lines = (value >> 2) & 0x1;
             uint16_t height = is480Lines ? 480 : 240;
@@ -151,11 +170,16 @@ void GPU::writeGP1(uint32_t value) {
             textureDisableAllowed = value & 1;
             break;
         }
-        case 0x10: { // Get GPU Info
-            switch (value & 0x0F) {
+        case 0x10: case 0x11: case 0x12: case 0x13: case 0x14: case 0x15: case 0x16: case 0x17:
+        case 0x18: case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: case 0x1F: { // Get GPU Info (10h..1Fh mirror)
+            switch (value & 0x0F) { // index 10h..FFFFFFh mirror 00h..0Fh on a v2 GPU
+                case 2: gpuReadLatch = textureWindowLatch; break;
+                case 3: gpuReadLatch = drawingAreaTopLeftLatch; break;
+                case 4: gpuReadLatch = drawingAreaBottomRightLatch; break;
+                case 5: gpuReadLatch = drawingOffsetLatch; break;
                 case 7: gpuReadLatch = 2; break; // GPU version
                 case 8: gpuReadLatch = 0; break;
-                default: break;                  // unimplemented queries leave the latch unchanged
+                default: break;                  // "Returns nothing": latch unchanged
             }
             break;
         }
@@ -423,7 +447,8 @@ void GPU::beginNewCommand(uint32_t value) {
 			wordsRemaining = 0;
 			break;
 		}
-		case 0xE2: { // Texture window — stored nowhere yet, safe to no-op for now
+		case 0xE2: { // Texture window
+            textureWindowLatch = value & 0xFFFFF;
             uint8_t maskX = value & 0x1F;
             uint8_t maskY = (value >> 5) & 0x1F;
             uint8_t offsetX = (value >> 10) & 0x1F;
@@ -436,6 +461,7 @@ void GPU::beginNewCommand(uint32_t value) {
             break;
         }
         case 0xE3: { // Drawing area top-left
+            drawingAreaTopLeftLatch = value & 0xFFFFF;
 			uint16_t left = value & 0x3FF;
             uint16_t top = (value >> 10) & 0x1FF;
             rasterizer.setDrawingAreaTopLeft(left, top);
@@ -444,6 +470,7 @@ void GPU::beginNewCommand(uint32_t value) {
             break;
 		}
 		case 0xE4: { // Drawing area bottom-right
+            drawingAreaBottomRightLatch = value & 0xFFFFF;
 			uint16_t right = value & 0x3FF;
             uint16_t bottom = (value >> 10) & 0x1FF;
             rasterizer.setDrawingAreaBottomRight(right, bottom);
@@ -452,6 +479,7 @@ void GPU::beginNewCommand(uint32_t value) {
             break;
 		}
 		case 0xE5: { // Drawing offset
+            drawingOffsetLatch = value & 0x3FFFFF;
 			int16_t offsetX = value & 0x7FF;
 			if (offsetX & 0x400) offsetX |= 0xF800; // sign-extend 11-bit
 			int16_t offsetY = (value >> 11) & 0x7FF;
@@ -462,9 +490,12 @@ void GPU::beginNewCommand(uint32_t value) {
 			wordsRemaining = 0;
 			break;
 		}
-		case 0xE6: { // Mask bit setting, not implemented yet, safe to no-op for now
+		case 0xE6: { // Mask bit setting
 			forceSetMaskBit = value & 0x01;
             preserveMaskedPixels = (value >> 1) & 0x01;
+
+            // GPUSTAT bits 11-12 mirror GP0(E6h) bits 0-1
+            gpuStatusRegister = (gpuStatusRegister & ~0x00001800u) | ((value & 0x3u) << 11);
             rasterizer.setMaskSettings(forceSetMaskBit, preserveMaskedPixels);
 
             parametersRemaining = 0;
@@ -583,8 +614,8 @@ void GPU::handleMonotonePolygonWord(uint32_t value) {
 
 void GPU::handleCopyCPUToVRAMWord(uint32_t value) {
 	if (parametersRemaining == 2) {
-		transferX = value & 0xFFFF;
-		transferY = (value >> 16) & 0xFFFF;
+		transferX = value & 0x3FF;
+		transferY = (value >> 16) & 0x1FF;
 		transferXCursor = transferX;
 		transferYCursor = transferY;
 		parametersRemaining--;
@@ -592,8 +623,9 @@ void GPU::handleCopyCPUToVRAMWord(uint32_t value) {
 	}
 
 	if (parametersRemaining == 1) {
-		transferWidth = value & 0xFFFF;
-		transferHeight = (value >> 16) & 0xFFFF;
+		// Copy size masking: 0 means max, and sizes wrap (1025 -> 1, 513 -> 1)
+		transferWidth = (((static_cast<int>(value & 0xFFFF) - 1) & 0x3FF) + 1);
+		transferHeight = (((static_cast<int>((value >> 16) & 0xFFFF) - 1) & 0x1FF) + 1);
 		uint32_t totalPixels = static_cast<uint32_t>(transferWidth) * static_cast<uint32_t>(transferHeight);
 		wordsRemaining = (totalPixels + 1) / 2;
 		parametersRemaining--;
@@ -635,8 +667,8 @@ void GPU::handleCopyCPUToVRAMWord(uint32_t value) {
 
 void GPU::handleCopyVRAMToCPUParameters(uint32_t value) {
 	if (parametersRemaining == 2) {
-		readTransferX = value & 0xFFFF;
-		readTransferY = (value >> 16) & 0xFFFF;
+		readTransferX = value & 0x3FF;
+		readTransferY = (value >> 16) & 0x1FF;
 		readTransferXCursor = readTransferX;
 		readTransferYCursor = readTransferY;
 		parametersRemaining--;
@@ -644,8 +676,8 @@ void GPU::handleCopyVRAMToCPUParameters(uint32_t value) {
 	}
 
 	if (parametersRemaining == 1) {
-		readTransferWidth = value & 0xFFFF;
-		readTransferHeight = (value >> 16) & 0xFFFF;
+		readTransferWidth = (((static_cast<int>(value & 0xFFFF) - 1) & 0x3FF) + 1);
+		readTransferHeight = (((static_cast<int>((value >> 16) & 0xFFFF) - 1) & 0x1FF) + 1);
 
 		uint32_t totalPixels = static_cast<uint32_t>(readTransferWidth) * static_cast<uint32_t>(readTransferHeight);
 		vramReadWordsRemaining = (totalPixels + 1) / 2;
@@ -893,4 +925,3 @@ void GPU::chargeDrawCost() {
     busyCycles += cycles;
     if (busyCycles > Hardware::GPU_MAX_BACKLOG_CYCLES) busyCycles = Hardware::GPU_MAX_BACKLOG_CYCLES;
 }
-

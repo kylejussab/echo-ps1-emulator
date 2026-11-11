@@ -5,7 +5,7 @@
 #include <iostream>
 #include <string>
 #include "gfx/GameView.h"
-#include "ui/Tile.h"
+#include "ui/tiles/Tile.h"
 
 Renderer::~Renderer() {
 	shutdown();

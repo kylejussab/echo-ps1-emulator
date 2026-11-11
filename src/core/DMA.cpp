@@ -23,9 +23,8 @@ void DMA::write8(uint32_t address, uint8_t value) {
 
         switch (byteIndex) {
             case 0x00:
-				/// @todo (bug): bits 0-6 are writable per psx-spx, see the DICR mask todo in write32. This 0x3F mask drops bit 6.
-                // Bits 0-5 are writable, bits 6-7 are always 0
-                interruptControlRegister = (interruptControlRegister & ~0x0000003Fu) | (value & 0x3Fu);
+				// Bits 0-6 are writable, bit 7 is always 0
+                interruptControlRegister = (interruptControlRegister & ~0x0000007Fu) | (value & 0x7Fu);
                 break;
             case 0x01:
                 // Only bit 15 (force IRQ) is writable, bits 8-14 are always 0
@@ -52,6 +51,13 @@ void DMA::write8(uint32_t address, uint8_t value) {
 }
 
 
+uint16_t DMA::read16(uint32_t address) {
+	uint32_t alignedAddress = address & ~0x3u;
+	uint32_t halfwordShift = (address & 0x02) * 8;
+	return (read32(alignedAddress) >> halfwordShift) & 0xFFFF;
+}
+
+
 uint32_t DMA::read32(uint32_t address) {
 	if (address == Hardware::REGISTER_DMA_CONTROL) {
 		return controlRegister;
@@ -61,8 +67,7 @@ uint32_t DMA::read32(uint32_t address) {
 		return interruptControlRegister;
 	}
 
-	/// @todo (bug): psx-spx (memorymap.md): the seven channel CHCR registers at 1F8010x8h are mirrored at 1F8010xCh (e.g. 1F80108Ch is channel 0's CHCR). `(address & 0xF) <= 0x8` rejects xC, so those accesses hit the FATAL below. (iomap.md lists 1F8010F8h/FCh as unknown, so crashing there is fine.)
-	bool isChannelRegister = address >= Hardware::REGISTER_DMA_BASE && address < Hardware::REGISTER_DMA_CONTROL && (address & 0x3) == 0 && (address & 0xF) <= 0x8;
+	bool isChannelRegister = address >= Hardware::REGISTER_DMA_BASE && address < Hardware::REGISTER_DMA_CONTROL && (address & 0x3) == 0;
 
 	if (isChannelRegister) {
 		uint32_t channelIndex = (address - Hardware::REGISTER_DMA_BASE) >> 4;
@@ -71,11 +76,17 @@ uint32_t DMA::read32(uint32_t address) {
 		switch (address & 0xF) {
 			case 0x00: return channel.memoryAddress;
 			case 0x04: return channel.blockControl;
-			case 0x08: return channel.channelControl;
+			case 0x08: // CHCR is mirrored at xCh
+			case 0x0C: return channel.channelControl;
 		}
 	}
 
-	/// @todo psx-spx: 1F8010F8h usually reads 7FFAC68Bh or 0BFAC688h (7FE358D1h after a DMA transfer) and 1F8010FCh reads 00FFFFF7h, both read-only. The doc says behaviour during a transfer is untested, so low priority. This (and read8 through it) hits the FATAL today.
+	// 1F8010FCh is read-only and always reads 00FFFFF7h
+	if (address == 0x1F8010FC) {
+		return 0x00FFFFF7;
+	}
+
+	/// @todo psx-spx: 1F8010F8h usually reads 7FFAC68Bh or 0BFAC688h (7FE358D1h after a DMA transfer), read-only. The doc says behaviour during a transfer is untested, so low priority. This (and read8 through it) hits the FATAL today.
 	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA read32 at: 0x" << std::hex << address);
 }
 
@@ -102,34 +113,32 @@ void DMA::write32(uint32_t address, uint32_t value) {
         uint32_t flagsToClear = value & 0x7F000000;
         interruptControlRegister &= ~flagsToClear;
         
-        // Bits 6-14 are hardwired to 0
-		/// @todo (bug): psx-spx: DICR bits 0-6 are the per-channel "interrupt on every slice / list node" controls for channels 0-6, and only 7-14 are unused. The 0x3F / 0x00FF803F masks drop bit 6 (channel 6). I believe older write-ups listed only bits 0-5, so if a test made you pick 0x3F, keep it and note that here.
-        interruptControlRegister = (interruptControlRegister & 0xFF000000) | (value & 0x00FF803F); 
+        // Bits 0-6 (per-channel slice/node controls), 15 (force IRQ) and 16-23 (enables) are writable, bits 7-14 are hardwired to 0
+        interruptControlRegister = (interruptControlRegister & 0xFF000000) | (value & 0x00FF807F);
         updateInterruptLine();
         return;
     }
 
-    // Per-Channel Registers (0x1F801080 - 0x1F8010E8)
-	/// @todo (bug): same mirror gap as in read32.
-    bool isChannelRegister = address >= Hardware::REGISTER_DMA_BASE && address < Hardware::REGISTER_DMA_CONTROL
-        && (address & 0x3) == 0 && (address & 0xF) <= 0x8;
+    // Per-Channel Registers (0x1F801080 - 0x1F8010EC)
+    bool isChannelRegister = address >= Hardware::REGISTER_DMA_BASE && address < Hardware::REGISTER_DMA_CONTROL && (address & 0x3) == 0;
 
     if (isChannelRegister) {
         uint32_t channelIndex = (address - Hardware::REGISTER_DMA_BASE) >> 4;
 
         switch (address & 0x0F) {
             case 0x00: { // MADR: Base Address Register (24-bit)
-                channels[channelIndex].memoryAddress = value & 0x00FFFFFF; 
+                channels[channelIndex].memoryAddress = value & 0x00FFFFFF;
                 return;
-			} 
+            }
             case 0x04: { // BCR: Block Control Register (Word count / Block size)
-				channels[channelIndex].blockControl = value; 
+                channels[channelIndex].blockControl = value;
                 return;
-			} 
-            case 0x08: { // CHCR: Channel Control Register (Direction, Sync Mode, Start Trigger)
-				writeChannelControl(channelIndex, value); 
+            }
+            case 0x08: // CHCR: Channel Control Register (Direction, Sync Mode, Start Trigger)
+            case 0x0C: { // CHCR is mirrored at xCh
+                writeChannelControl(channelIndex, value);
                 return;
-			}  
+            }
         }
     }
 
@@ -222,21 +231,25 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 		channel.channelControl = requestedControl; // keep the new request
 	}
 
-	/// @todo psx-spx: SyncMode 3 is reserved. It isn't rejected, and the channels that don't FATAL treat it like SyncMode 1.
-	// Sync mode 0 ("burst") also needs the manual trigger bit. The OTC channel always behaves as mode 0.
 	uint32_t syncMode = (channelIndex == 6) ? 0 : (channel.channelControl >> 9) & 0x03;
 
-	// ...except on the SPU: its own DREQ starts the transfer (jaczekanski spu/memory-transfer sync mode 0 tests run without the trigger bit)
 	bool needsManualTrigger = (syncMode == 0) && channelIndex != 4;
 	if (needsManualTrigger && (channel.channelControl & TRIGGER_BIT) == 0) return;
 
 	// The channel's master enable bit in DPCR must be set; otherwise the transfer just waits (ps1-tests dma/dpcr)
 	if (!isChannelEnabledInDPCR(channelIndex)) return;
 
+	if (syncMode == 3) {
+		emulatorFatal(FatalCategory::Dma, FatalMessage() << "DMA channel " << channelIndex << " started with the reserved SyncMode 3. CHCR 0x" << std::hex << channel.channelControl);
+	}
+
+	channel.busError = false;
+
 	/// @todo psx-spx: burst starts after DREQ is first asserted and slice mode transfers one block per DREQ, and the remote side must be set up too (e.g. the GPU for DMA2). Only channels 1 (MDEC has output), 3 (CD data FIFO) and 4 (SPU DMARequest) check a request. Channels 0 and 2 start unconditionally (GPU DMA direction / MDEC enable aren't consulted), and slice transfers run every block back to back instead of paced per DREQ.
 	switch (channelIndex) {
 		case 0x00: {
 			channel.transferActive = true;
+			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
 			beginCompletion(0, performMDECInTransfer(), syncMode);
 			break;
 		}
@@ -244,6 +257,7 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			// No output yet (DMA1 was started before DMA0 fed the MDEC): stay pending, tick() retries
 			if (!bus->getMDEC().hasOutput()) break;
 
+			/// @todo (bug): psx-spx: BA == 0 should mean 10000h blocks. blockCount == 0 is deliberately left alone here, see the BA todo in performMDECOutTransfer.
 			// The MDEC produces its output over time, so the data only lands in RAM when the transfer completes (see tickSlow).
 			// Delivering it instantly lets it overwrite a buffer the game is still uploading to VRAM.
 			uint32_t blockSize = channel.blockControl & 0xFFFF;
@@ -257,14 +271,15 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			int delay = static_cast<int>(std::max<uint32_t>(estimatedWords * MDEC_OUT_CYCLES_PER_WORD, 8));
 
 			channel.transferActive = true;
+			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
 			pendingCompletions.push_back({delay, 1});
 			break;
 		}
 		case 0x02: {
 			linkedListStalled = false;
-			linkedListBadTerminator = false;
 			uint32_t wordsTransferred = performGPUTransfer((channel.channelControl & 0x00000001) == 0);
 			channel.transferActive = true;
+			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
 			if (!linkedListStalled) beginCompletion(2, wordsTransferred, syncMode);
 			break;
 		}
@@ -278,6 +293,7 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			if (!bus->getSPU().DMARequest()) break;
 
 			channel.transferActive = true;
+			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
 			uint32_t wordsTransferred = performSPUTransfer();
 
 			// Burst mode would complete instantly in beginCompletion(), but the SPU can't take data that fast, so every
@@ -291,6 +307,7 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 		}
 		case 0x06: {
 			channel.transferActive = true;
+			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
 			beginCompletion(6, performOrderingTableClearTransfer(), syncMode);
 			break;
 		}
@@ -308,6 +325,35 @@ void DMA::cancelTransfer(uint32_t channelIndex) {
 
 
 //Privates: Transfer Handlers
+uint32_t DMA::readRAM(Channel& channel, uint32_t address) {
+	address &= 0x00FFFFFC;
+	if (address >= RAM_REGION_END) {
+		channel.busError = true;
+		return 0;
+	}
+	return bus->read32(address & 0x001FFFFC);
+}
+
+
+void DMA::writeRAM(Channel& channel, uint32_t address, uint32_t value) {
+	address &= 0x00FFFFFC;
+	if (address >= RAM_REGION_END) {
+		channel.busError = true;
+		return;
+	}
+	bus->write32(address & 0x001FFFFC, value);
+}
+
+
+void DMA::flushBusError(uint32_t channelIndex) {
+	if (!channels[channelIndex].busError) return;
+
+	channels[channelIndex].busError = false;
+	interruptControlRegister |= 0x00008000;
+	updateInterruptLine();
+}
+
+
 uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 	Channel& channel = channels[2];
 
@@ -315,8 +361,9 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 	uint32_t blockSize = channel.blockControl & 0xFFFF;
 	uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
 
-	/// @todo (bug): psx-spx: BC/BS/BA are 0001h..FFFFh with 0 meaning 10000h. Only blockSize gets that, so blockCount == 0 gives totalWords = 0 in SyncMode 1. Same gap in the CD-ROM, SPU, MDEC in and MDEC out handlers and in tryStartChannel case 1 (estimatedWords).
-	if (blockSize == 0) { blockSize = 0x10000; }
+	// BS and BA are 0001h..FFFFh, where 0 means 10000h
+	if (blockSize == 0) blockSize = 0x10000;
+	if (blockCount == 0) blockCount = 0x10000;
 
 	uint32_t totalWords = (syncMode == 0) ? blockSize : (blockSize * blockCount);
 
@@ -332,20 +379,21 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 				break;
 			}
 
-			uint32_t header = bus->read32(currentAddress & 0x001FFFFC);
+			uint32_t header = readRAM(channel, currentAddress);
 			uint8_t wordCount = header >> 24;
 			uint32_t nextAddress = header & 0x00FFFFFF;
 
 			uint32_t payloadAddress = currentAddress + 4;
 			for (uint8_t wordIndex = 0; wordIndex < wordCount; wordIndex++) {
-				bus->getGPU().writeGP0(bus->read32(payloadAddress & 0x001FFFFC));
+				bus->getGPU().writeGP0(readRAM(channel, payloadAddress));
 				payloadAddress += 4;
 			}
 			wordsTransferred += wordCount;
+			if (channel.busError) break; // the transfer stops on an error
 
 			channel.memoryAddress = nextAddress; // MADR follows the list and ends on the terminator value
 			if (nextAddress & 0x00800000) {
-				linkedListBadTerminator = (nextAddress != 0x00FFFFFF); // anything but exactly 0xFFFFFF flags DICR bit 15 on completion
+				if (nextAddress != 0x00FFFFFF) channel.busError = true; // anything but exactly 0xFFFFFF flags DICR bit 15 on completion (verified via pcsx-redux dma test: fffff0 / 800000 / 800001 terminators)
 				break;
 			}
 
@@ -360,16 +408,16 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
 		if (directionToRAM) {
-			bus->write32(currentAddress & 0x001FFFFC, bus->getGPU().readGP0());
+			writeRAM(channel, currentAddress, bus->getGPU().readGP0());
 		}
 		else {
-			bus->getGPU().writeGP0(bus->read32(currentAddress & 0x001FFFFC));
+			bus->getGPU().writeGP0(readRAM(channel, currentAddress));
 		}
 		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
 	}
 
-	/// @todo (bug): psx-spx: in SyncMode 0 the hardware does not update MADR (it keeps the start address during and after the transfer) unless chopping is enabled. This writes the end address back in every mode, here and in the OTC, CD-ROM, SPU and MDEC handlers. SyncMode 1 (end address) and SyncMode 2 (end marker) are correct.
-	channel.memoryAddress = currentAddress;
+	// SyncMode 0 does not update MADR (chopping isn't implemented)
+	if (syncMode != 0) channel.memoryAddress = currentAddress;
 	return totalWords;
 }
 
@@ -385,13 +433,11 @@ uint32_t DMA::performOrderingTableClearTransfer() {
 	for (uint32_t blockIndex = 0; blockIndex < blockCount; blockIndex++) {
 		uint32_t previousAddress = (currentAddress - 4) & 0x00FFFFFF;
 		uint32_t nextAddress = (blockIndex == blockCount - 1) ? 0x00FFFFFF : previousAddress;
-		/// @todo (bug): psx-spx: MADR wraps from 000000h down to FFFFFCh, and words after the wraparound are NOT written to RAM (FFFFFCh is past the 8MB region). Masking with 0x001FFFFC aliases them back into RAM instead.
-		bus->write32(currentAddress & 0x001FFFFC, nextAddress);
+		writeRAM(channel, currentAddress, nextAddress); // words after wrapping below 000000h are past RAM and are not written
 		currentAddress = previousAddress;
 	}
 
-	/// @todo (bug): SyncMode 0 must not update MADR, see the SyncMode 0 MADR todo in performGPUTransfer.
-	channel.memoryAddress = currentAddress;
+	// SyncMode 0 does not update MADR
 	return blockCount;
 }
 
@@ -406,8 +452,9 @@ void DMA::performCDROMTransfer() {
 	uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
 	uint8_t syncMode = (channel.channelControl >> 9) & 0x03;
 
-	/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer.
+	// BS and BA are 0001h..FFFFh, where 0 means 10000h
 	if (blockSize == 0) blockSize = 0x10000;
+	if (blockCount == 0) blockCount = 0x10000;
 
 	// In Sync Mode 0 (Burst), blockCount is ignored.
 	uint32_t totalWords = (syncMode == 0) ? blockSize : (blockSize * blockCount);
@@ -427,13 +474,14 @@ void DMA::performCDROMTransfer() {
 
 		uint32_t word = byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24);
 
-		bus->write32(currentAddress & 0x001FFFFC, word);
+		writeRAM(channel, currentAddress, word);
 		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
 	}
 
-	/// @todo (bug): SyncMode 0 must not update MADR, see the SyncMode 0 MADR todo in performGPUTransfer.
-	channel.memoryAddress = currentAddress;
+	// SyncMode 0 does not update MADR (chopping isn't implemented)
+	if (syncMode != 0) channel.memoryAddress = currentAddress;
 	if (syncMode == 1) channel.blockControl &= 0x0000FFFF;
+	flushBusError(3);
 	setInterruptFlag(3);
 }
 
@@ -453,22 +501,23 @@ uint32_t DMA::performSPUTransfer() {
 		emulatorFatal(FatalCategory::Dma, FatalMessage() << "SPU DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
-	/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer.
+	// BS and BA are 0001h..FFFFh, where 0 means 10000h
 	if (blockSize == 0) blockSize = 0x10000;
+	if (blockCount == 0) blockCount = 0x10000;
 	uint32_t totalWords = (syncMode == 0) ? blockSize : (blockSize * blockCount);
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
 		if (isFromRAM) {
-			bus->getSPU().writeDMAWord(bus->read32(currentAddress & 0x001FFFFC));
+			bus->getSPU().writeDMAWord(readRAM(channel, currentAddress));
 		}
 		else {
-			bus->write32(currentAddress & 0x001FFFFC, bus->getSPU().readDMAWord());
+			writeRAM(channel, currentAddress, bus->getSPU().readDMAWord());
 		}
 		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
 	}
 
-	/// @todo (bug): SyncMode 0 must not update MADR, see the SyncMode 0 MADR todo in performGPUTransfer.
-	channel.memoryAddress = currentAddress;
+	// SyncMode 0 does not update MADR (chopping isn't implemented)
+	if (syncMode != 0) channel.memoryAddress = currentAddress;
 	return totalWords;
 }
 
@@ -489,17 +538,18 @@ uint32_t DMA::performMDECInTransfer() {
 		exit(1);
 	}
 
-	/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer.
+	// BS and BA are 0001h..FFFFh, where 0 means 10000h
 	if (blockSize == 0) blockSize = 0x10000;
+	if (blockCount == 0) blockCount = 0x10000;
 	uint32_t totalWords = (syncMode == 0x00) ? blockSize : (blockSize * blockCount);
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
-		bus->getMDEC().writeCommand(bus->read32(currentAddress & 0x001FFFFC));
+		bus->getMDEC().writeCommand(readRAM(channel, currentAddress));
 		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
 	}
 
-	/// @todo (bug): SyncMode 0 must not update MADR, see the SyncMode 0 MADR todo in performGPUTransfer.
-	channel.memoryAddress = currentAddress;
+	// SyncMode 0 does not update MADR (chopping isn't implemented)
+	if (syncMode != 0) channel.memoryAddress = currentAddress;
 	return totalWords;
 }
 
@@ -519,7 +569,7 @@ uint32_t DMA::performMDECOutTransfer() {
 		emulatorFatal(FatalCategory::Dma, FatalMessage() << "MDEC Out DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
-	/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer. The `blockCount == 0` special case at the bottom of this function contradicts the doc too.
+	/// @todo (bug): psx-spx: BA == 0 should mean 10000h blocks, but the `blockCount == 0` special case at the bottom of this function (it takes whatever output the MDEC has) contradicts that. Left as is until it can be tested against the FMV games.
 	if (blockSize == 0) blockSize = 0x10000;
 	uint32_t totalWords = (syncMode == 0x00) ? blockSize : (blockSize * blockCount);
 
@@ -529,21 +579,22 @@ uint32_t DMA::performMDECOutTransfer() {
 	}
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
-		bus->write32(currentAddress & 0x001FFFFC, bus->getMDEC().readData());
+		writeRAM(channel, currentAddress, bus->getMDEC().readData());
 		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
 	}
 
-	/// @todo (bug): SyncMode 0 must not update MADR, see the SyncMode 0 MADR todo in performGPUTransfer.
-	channel.memoryAddress = currentAddress;
+	// SyncMode 0 does not update MADR (chopping isn't implemented)
+	if (syncMode != 0) channel.memoryAddress = currentAddress;
 	return totalWords;
 }
 
 
 //Privates: Interrupts and Completions
 void DMA::setInterruptFlag(uint8_t channel) {
-	/// @todo (bug): psx-spx: a completion sets flag bit 24+n only if BOTH bit 16+n AND the master enable (bit 23) are set. This checks only 16+n, so with bit 23 clear the flag latches anyway and raises IRQ3 the moment bit 23 is set later.
-	// The completion flag is only latched when the channel's IRQ enable bit (16 + channel) is set
-	if (((interruptControlRegister >> (16 + channel)) & 1) == 0) return;
+	// A completion latches its flag only if the channel's enable bit (16 + channel) AND the master enable (bit 23) are set
+	constexpr uint32_t MASTER_ENABLE_BIT = 0x00800000;
+	const uint32_t requiredBits = (1u << (16 + channel)) | MASTER_ENABLE_BIT;
+	if ((interruptControlRegister & requiredBits) != requiredBits) return;
 
 	interruptControlRegister |= (1u << (24 + channel));
 	updateInterruptLine();
@@ -571,15 +622,10 @@ void DMA::updateInterruptLine() {
 
 /// @todo psx-spx: DICR bits 0-6 = 1 let each slice (SyncMode 1) and each linked-list node (SyncMode 2) raise the channel's flag; 0 means only the final completion does. Every transfer here runs as one lump and raises a single completion interrupt.
 void DMA::completeTransfer(uint32_t channelIndex) {	
-	/// @todo (bug): psx-spx: CHCR bit 28 is cleared when the transfer BEGINS, bit 24 when it COMPLETES. This clears both at completion, so a delayed transfer (GPU list, SPU, MDEC) reads back with bit 28 set while busy.
-	channels[channelIndex].channelControl &= ~0x11000000; // Clear the start and manual trigger bits
+	channels[channelIndex].channelControl &= ~START_BIT; // Bit 24 clears on completion. Bit 28 was already cleared when the transfer began (tryStartChannel)
 	channels[channelIndex].transferActive = false;
 
-	if (channelIndex == 2 && linkedListBadTerminator) {
-		linkedListBadTerminator = false;
-		interruptControlRegister |= 0x00008000;
-		updateInterruptLine();
-	}
+	flushBusError(channelIndex);
 
 	setInterruptFlag(channelIndex);
 }

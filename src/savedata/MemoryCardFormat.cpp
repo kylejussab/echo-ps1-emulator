@@ -322,11 +322,20 @@ std::vector<MemoryCardFormat::SaveEntry> MemoryCardFormat::listSaves(const std::
 
 		// The title frame is frame 0 of the save's first block
 		const uint8_t* titleFrame = &image[static_cast<size_t>(block) * kBlockSize];
-		const uint8_t iconFlag = titleFrame[2];
-		if (titleFrame[0] == 'S' && titleFrame[1] == 'C' && iconFlag >= 0x11 && iconFlag <= 0x13) {
-			entry.iconFrameCount = iconFlag - 0x10;
+		if (titleFrame[0] == 'S' && titleFrame[1] == 'C') {
+			
+			// Always extract the title if the "SC" header is present
 			std::memcpy(entry.titleShiftJis.data(), titleFrame + 0x04, entry.titleShiftJis.size());
 			entry.title = shiftJisToText(entry.titleShiftJis);
+
+			const uint8_t iconFlag = titleFrame[2];
+			
+			// The lower nibble (bits 0-3) represents the frame count. A game might write 0x01 instead of 0x11, or forget the count entirely (0x10/0x00).
+			int frames = iconFlag & 0x0F;
+			if (frames == 0) frames = 1; // Safe fallback if they forgot to declare frames
+			if (frames > 3) frames = 3;  // Cap to standard PS1 max frames
+			
+			entry.iconFrameCount = frames;
 
 			for (size_t index = 0; index < entry.iconPalette.size(); index++) {
 				entry.iconPalette[index] = readLittleEndian16(titleFrame + 0x60 + index * 2);

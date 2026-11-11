@@ -108,7 +108,14 @@ bool Disc::loadCue(const std::string& cuePath) {
             currentFileStartLogicalBlockAddress = globalLogicalBlockAddress;
             lastFilename = track.filename;
 
-            uintmax_t fileSize = std::filesystem::file_size(track.filename);
+            std::error_code fileSizeError;
+			uintmax_t fileSize = std::filesystem::file_size(track.filename, fileSizeError);
+			if (fileSizeError) {
+				std::cout << "CDROM: Could not find BIN file: " << track.filename << std::endl;
+				tracks.clear();
+				totalSectors = 0;
+				return false;
+			}
             globalLogicalBlockAddress += static_cast<uint32_t>(fileSize / 2352);
         }
         track.fileStartLogicalBlockAddress = currentFileStartLogicalBlockAddress;

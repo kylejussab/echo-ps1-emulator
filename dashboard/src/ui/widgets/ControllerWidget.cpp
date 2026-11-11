@@ -1,9 +1,9 @@
 #include "ui/widgets/ControllerWidget.h"
-#include "ui/IconTile.h"
-#include "ui/TextTile.h"
+#include "ui/tiles/IconTile.h"
+#include "ui/tiles/TextTile.h"
 #include <algorithm>
 #include <string>
-#include "ui/RingTile.h"
+#include "ui/tiles/RingTile.h"
 
 namespace {
 

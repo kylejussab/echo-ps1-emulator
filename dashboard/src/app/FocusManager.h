@@ -4,8 +4,8 @@
 #include <functional>
 #include <utility>
 #include "input/ControllerInput.h"
-#include "ui/FocusableRow.h"
-#include "ui/Tile.h"
+#include "ui/layouts/FocusableRow.h"
+#include "ui/tiles/Tile.h"
 
 // Decides what has focus, and moves it around in response to the d-pad.
 //

@@ -26,6 +26,12 @@ public:
 	void write8(uint32_t address, uint8_t value);
 
 
+    /// @brief Reads a 16-bit value from a DMA register: the matching half of the 32-bit register.
+	/// @param address The physical memory address (halfword aligned).
+	/// @return The 16-bit value.
+	uint16_t read16(uint32_t address);
+
+
 	/// @brief Reads a 32-bit value from a DMA register.
     /// @param address The physical memory address of the register.
     /// @return The 32-bit value.
@@ -51,6 +57,7 @@ private:
 		uint32_t blockControl = 0;
 		uint32_t channelControl = 0;
 		bool transferActive = false; // started and not yet completed (or stalled forever)
+        bool busError = false; // the transfer touched an address outside RAM, raises DICR bit 15 on completion
 	};
 
 	/// @brief Real hardware finishes some cycles after the transfer is triggered, not instantly.
@@ -62,22 +69,17 @@ private:
 	static constexpr uint32_t CHANNEL_COUNT = 7;
 	static constexpr uint32_t START_BIT = 0x01000000;   // CHCR bit 24: enable / busy
 	static constexpr uint32_t TRIGGER_BIT = 0x10000000; // CHCR bit 28: manual start trigger (needed in sync mode 0)
+    static constexpr uint32_t RAM_REGION_END = 0x00800000; // RAM mirrored across 8MB, the size with default memory settings
 
 	Bus* bus;
 	Channel channels[CHANNEL_COUNT];
 
-    /// @todo (bug): psx-spx (dmachannels.md): DPCR resets to 07654321h (channel N has priority N+1, all channels disabled, CPU priority 0), not 07777777h. Only visible if something reads DPCR before the BIOS writes it, or once priority arbitration exists (see the arbitration todo in write32).
-	uint32_t controlRegister = 0x07777777; // Default PS1 startup value
+    uint32_t controlRegister = 0x07654321; // Power-on value: channel N has priority N+1, every channel disabled, CPU priority 0
 	uint32_t interruptControlRegister = 0;
 	std::vector<PendingCompletion> pendingCompletions;
 
 	/// @brief A looping linked list never terminates on real hardware, so the transfer just stays busy. Detected by a node limit.
 	bool linkedListStalled = false;
-
-	/// @brief A linked list that ends on anything other than exactly 0xFFFFFF sets DICR bit 15 once the transfer completes.
-    /// @note Verified via pcsx-redux dma test: fffff0 / 800000 / 800001 terminators.
-	bool linkedListBadTerminator = false;
-
 
 
 	/// @brief The slow-path for advanceClock that processes actual DMA transfers and delayed completions.
@@ -106,8 +108,20 @@ private:
     bool isChannelEnabledInDPCR(uint32_t channelIndex) const { return (controlRegister >> (channelIndex * 4 + 3)) & 1; }
 	
 	
+    /// @brief Reads a word from RAM for a transfer. An address outside RAM flags a bus error on the channel and reads as 0.
+	uint32_t readRAM(Channel& channel, uint32_t address);
+
+
+	/// @brief Writes a word to RAM for a transfer. An address outside RAM flags a bus error on the channel and nothing is written.
+	void writeRAM(Channel& channel, uint32_t address, uint32_t value);
+
+
+	/// @brief Raises DICR bit 15 (which forces bit 31) if the channel's transfer hit an address outside RAM, then clears the flag.
+	void flushBusError(uint32_t channelIndex);
+
+
 	//Transfer Handlers
-    /// @todo psx-spx: DICR bit 15 (bus error, forces bit 31) is raised when a transfer reads/writes an address outside RAM. Only the linked-list terminator case sets it. Every handler masks with 0x001FFFFC, so addresses in 800000h-FFFFFFh mirror into RAM silently. "Outside RAM" is 8MB only with default memory settings, so this also depends on the RAM size register todo in Bus.cpp.
+    /// @todo psx-spx: "outside RAM" is fixed at 8MB (RAM_REGION_END), which is only right with default memory settings. The real limit comes from the DRAM_CTRL bank sizes (1F801060h, see the RAM size register todo in Bus.cpp). A DMA read from outside RAM returns 0 here, the value the hardware returns is unknown.
 	uint32_t performGPUTransfer(bool directionToRAM);
 	uint32_t performOrderingTableClearTransfer();
 	void performCDROMTransfer();

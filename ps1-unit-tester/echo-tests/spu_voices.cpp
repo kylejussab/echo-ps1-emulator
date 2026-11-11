@@ -38,6 +38,14 @@ namespace {
 
 constexpr uint32_t BLOCKS_AT = 0x1000;
 
+// A key on takes SPU::KEY_ON_DELAY_SAMPLES samples to start the voice (the first envelope step shows up that late on hardware). The tests below measure from
+// the moment the voice runs, so they wait that long after the key on and drop the silence it produced.
+void waitForVoiceStart(SPU& spu) {
+	runSamples(spu, SPU::KEY_ON_DELAY_SAMPLES);
+	std::vector<int16_t> silence;
+	spu.drainOutput(silence);
+}
+
 // Puts the ADPCM blocks one after the other in sound RAM and starts `voice` on the first one, with the SPU on and the main volume at maximum
 void startVoice(SPU& spu, const std::vector<std::vector<uint8_t>>& blocks, int voice, uint16_t pitch, uint16_t adsr1, uint16_t adsr2, uint16_t volume = 0x3FFF) {
 	std::vector<uint8_t> all;
@@ -48,6 +56,7 @@ void startVoice(SPU& spu, const std::vector<std::vector<uint8_t>>& blocks, int v
 	spu.write16(MAIN_VOLUME_RIGHT, 0x3FFF);
 	programVoice(spu, voice, BLOCKS_AT, pitch, adsr1, adsr2, volume, volume);
 	keyOn(spu, voice);
+	waitForVoiceStart(spu);
 }
 
 std::string show(const std::vector<int>& values, size_t count) {

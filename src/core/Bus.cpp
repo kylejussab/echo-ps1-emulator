@@ -151,7 +151,7 @@ void Bus::write8(uint32_t address, uint8_t value) {
     }
 
     // Hardware Registers: Timers (0x1F801100 - 0x1F80113F)
-    /// @todo a byte store to a 32-bit I/O register behaves like a 32-bit store of the full GPR value (psx-spx, see the DMA todo in Bus::read16), but only the low byte reaches here, so the byte is written as the whole value whichever lane it targets.
+    /// @todo a byte store to a 32-bit I/O register behaves like a 32-bit store of the full GPR value (psx-spx, see the DMA todo in Bus::write16), but only the low byte reaches here, so the byte is written as the whole value whichever lane it targets.
     else if (address >= 0x1F801100 && address < 0x1F801140) {
         timers.write(address & ~3u, value);
     }
@@ -224,8 +224,12 @@ uint16_t Bus::read16(uint32_t address) {
         return sio1.read16(address);
     }
 
+    // Hardware Registers: DMA (0x1F801080 - 0x1F8010FF)
+	else if (address >= 0x1F801080 && address <= 0x1F8010FF) {
+		return dma.read16(address);
+	}
+
     // Hardware Registers: Interrupts (0x1F801070)
-    /// @todo (bug): no DMA route in read16/write16, so any 16-bit access to a DMA register hits the FATAL below. psx-spx (CPU spec): 8/16-bit stores to 32-bit I/O registers behave like a 32-bit store of the full GPR value (soundscope uses `sh` on DMA registers and hangs without it); see the CPU 8/16-bit store todos.
     else if (address == Hardware::REG_INTERRUPT_STATUS) {
         return interruptStatus;
     }
@@ -291,7 +295,7 @@ void Bus::write16(uint32_t address, uint16_t value) {
     }
 
     // Hardware Registers: Interrupts (0x1F801070)
-    /// @todo (bug): no DMA route in read16/write16, so any 16-bit access to a DMA register hits the FATAL below. psx-spx (CPU spec): 8/16-bit stores to 32-bit I/O registers behave like a 32-bit store of the full GPR value (soundscope uses `sh` on DMA registers and hangs without it); see the CPU 8/16-bit store todos.
+    /// @todo (bug): no DMA route in write16, so any 16-bit store to a DMA register hits the FATAL below. psx-spx (CPU spec): 8/16-bit stores to 32-bit I/O registers behave like a 32-bit store of the full GPR value (soundscope uses `sh` on DMA registers and hangs without it); see the CPU 8/16-bit store todos.
     else if (address == Hardware::REG_INTERRUPT_STATUS) {
         interruptStatus &= value;
     }
@@ -405,7 +409,7 @@ uint32_t Bus::read32(uint32_t address) {
 		return mdec.readStatus();
 	}
 	else if (address == 0x1F801820) {
-		return mdec.readData();
+		return mdec.readDataCpu();
 	}
 
     // SPU

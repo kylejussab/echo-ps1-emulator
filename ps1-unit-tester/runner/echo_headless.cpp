@@ -339,6 +339,11 @@ struct ScriptedPress {
 	bool isDown = false;
 };
 
+struct WordPatch {
+	uint32_t address = 0;
+	uint32_t value = 0;
+};
+
 // "start@300" or "cross@120+10" (button@frame, optionally held for that many frames; default 5)
 bool parseScriptedPress(const std::string& text, ScriptedPress& press) {
 	size_t at = text.find('@');
@@ -383,18 +388,21 @@ void printUsage() {
 	          << "  --quiet-exit <n>   stop n frames after the test's last TTY character (0 = off)\n"
 	          << "  --tty-log <file>   write the test's TTY output here\n"
 	          << "  --vram-png <file>  write VRAM as a PNG at the end of the run\n"
+			  << "  --cue <file>       mount this disc image (.cue) in the CD-ROM drive\n"
 	          << "  --press <b>@<f>[+<n>]  press button b (start select up down left right cross circle square triangle l1 r1 l2 r2 l3 r3)\n"
-	          << "                     at frame f, holding it n frames (default 5). May be given several times.\n";
+	          << "                     at frame f, holding it n frames (default 5). May be given several times.\n"
+			  << "  --patch-word <addr>=<value>  after sideloading, overwrite the 32-bit word at addr (e.g. 0x80015314=0x24842000). May be given several times.\n";
 }
 
 } // namespace
 
 
 int main(int argumentCount, char* arguments[]) {
-	std::string biosPath, exePath, ttyLogPath, vramPngPath;
+	std::string biosPath, exePath, ttyLogPath, vramPngPath, cuePath;
 	uint64_t maximumFrames = 3000;
 	uint64_t quietExitFrames = 0;
 	std::vector<ScriptedPress> scriptedPresses;
+	std::vector<WordPatch> wordPatches;
 
 	for (int index = 1; index < argumentCount; index++) {
 		std::string argument = arguments[index];
@@ -408,11 +416,21 @@ int main(int argumentCount, char* arguments[]) {
 		else if (argument == "--quiet-exit") quietExitFrames = std::strtoull(needValue(), nullptr, 10);
 		else if (argument == "--tty-log") ttyLogPath = needValue();
 		else if (argument == "--vram-png") vramPngPath = needValue();
+		else if (argument == "--cue") cuePath = needValue();
 		else if (argument == "--press") {
 			ScriptedPress press;
 			std::string value = needValue();
 			if (!parseScriptedPress(value, press)) { std::cout << "Bad --press value: " << value << std::endl; printUsage(); return 2; }
 			scriptedPresses.push_back(press);
+		}
+		else if (argument == "--patch-word") {
+			std::string value = needValue();
+			size_t equals = value.find('=');
+			if (equals == std::string::npos) { std::cout << "Bad --patch-word value: " << value << std::endl; printUsage(); return 2; }
+			WordPatch patch;
+			patch.address = static_cast<uint32_t>(std::strtoul(value.substr(0, equals).c_str(), nullptr, 0));
+			patch.value = static_cast<uint32_t>(std::strtoul(value.substr(equals + 1).c_str(), nullptr, 0));
+			wordPatches.push_back(patch);
 		}
 		else { printUsage(); return 2; }
 	}
@@ -426,6 +444,11 @@ int main(int argumentCount, char* arguments[]) {
 		std::cout << "HEADLESS: failed to load BIOS: " << biosPath << std::endl;
 		return 1;
 	}
+	if (!cuePath.empty() && !bus.getCDROM().mount(cuePath)) {
+		std::cout << "HEADLESS: failed to mount disc: " << cuePath << std::endl;
+		return 1;
+	}
+
 	CPU cpu(&bus);
 
 	// A virtual gamepad, plugged in the same way SDL announces a real one (the Bus's DualShock has already started SDL's gamepad support)
@@ -487,6 +510,7 @@ int main(int argumentCount, char* arguments[]) {
 			// The BIOS is about to enter the shell: start the test program instead
 			if (!sideloaded && physicalAddress == 0x00030000) {
 				bus.loadRAMBlock(exeImage.loadAddress, exeImage.payload.data(), exeImage.payload.size());
+				for (const WordPatch& patch : wordPatches) bus.write32(patch.address, patch.value);
 				cpu.jumpTo(exeImage.entryPoint);
 				cpu.setRegister(28, exeImage.globalPointer);
 				uint32_t stackPointer = exeImage.stackBase != 0 ? (exeImage.stackBase + exeImage.stackOffset) : 0x801FFFF0;
@@ -569,6 +593,6 @@ int main(int argumentCount, char* arguments[]) {
 	}
 
 	std::cout << "[HEADLESS] sideloaded=" << (sideloaded ? 1 : 0) << " frames=" << frameCounter << " stop=" << stopReason
-	          << " pass=" << tty.totalPassing() << " fail=" << tty.totalFailing() << std::endl;
+	          << " pass=" << tty.totalPassing() << " fail=" << tty.totalFailing() << std::endl;	
 	return 0;
 }

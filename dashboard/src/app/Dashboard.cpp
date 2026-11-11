@@ -1,21 +1,18 @@
-#include "app/Dashboard.h"
-#include <cstring>
-#include <iostream>
-#include <string>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
 #include <memory>
 #include <optional>
+#include <string>
+#include "app/Dashboard.h"
 #include "core/Constants.h"
 #include "core/PlayStation.h"
-#include "ui/Layout.h"
 #include "savedata/MemoryCardFormat.h"
-
-
-#include <cstdio>
+#include "ui/layouts/Layout.h"
 
 using namespace layout;
-
 
 // Holding left/right on the d-pad or stick
 static constexpr float navRepeatDelaySeconds    = 0.35f; // hold this long before it starts scrolling
@@ -38,27 +35,17 @@ static constexpr double playtimeAutosaveSeconds = 60.0;
 static constexpr double cardSaveDelaySeconds = 2.0; // how long after a game first writes to its memory card the card is saved to disk
 
 
-static float interpolate(float from, float to, float progress) {
-	return from + (to - from) * progress;
-}
+static float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }
 
-static float easeInOutCubic(float progress) {
-	return progress < 0.5f ? 4.0f * progress * progress * progress
-	                       : 1.0f - std::pow(-2.0f * progress + 2.0f, 3.0f) / 2.0f;
-}
+static float easeInOutCubic(float progress) { return progress < 0.5f ? 4.0f * progress * progress * progress : 1.0f - std::pow(-2.0f * progress + 2.0f, 3.0f) / 2.0f; }
 
 
 // The PS button. SDL calls it the Guide button.
-static bool isGuideButtonEvent(const SDL_Event& event) {
-	return (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP)
-	    && event.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE;
-}
+static bool isGuideButtonEvent(const SDL_Event& event) { return (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && event.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE; }
 
 
 
-Dashboard::Dashboard() {
-    m_gamepad.setRepeat(navRepeatDelaySeconds, navRepeatIntervalSeconds);
-}
+Dashboard::Dashboard() { m_gamepad.setRepeat(navRepeatDelaySeconds, navRepeatIntervalSeconds); }
 
 
 Dashboard::~Dashboard() {

@@ -2,10 +2,13 @@
 
 uint8_t SIO0::read8(uint32_t address) {
     if (address == 0x1F801040) { // SIO_DATA
-        statusRegister &= ~(1 << 1); // RX FIFO not empty (Receive Not Empty)
-        return receiveFIFO;
-    }
-    return 0;
+		statusRegister &= ~(1 << 1); // RX FIFO not empty (Receive Not Empty)
+		return receiveFIFO;
+	}
+	if (address < 0x1F801044) return 0; // upper bytes of the data register
+
+	const uint16_t halfword = read16(address & ~1u);
+	return (address & 1) ? (halfword >> 8) : (halfword & 0xFF);
 }
 
 
@@ -14,6 +17,9 @@ uint16_t SIO0::read16(uint32_t address) {
         case 0x1F801044: { // SIO_STAT (Status)
             return statusRegister;
         }
+        case 0x1F801040: { // SIO_DATA
+			return read8(address);
+		}
         case 0x1F801048: { // SIO_MODE
             return modeRegister;
         }

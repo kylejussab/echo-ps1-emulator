@@ -156,6 +156,12 @@ bool CDROM::consumeDeliveredInterrupt() {
 }
 
 
+void CDROM::openShell() {
+	isReading = false;
+	isPlayingAudio = false;
+	queueInterrupt(0x05, 0, {0x16, 0x08}); // Bytes taken from what pcsx-redux's waitForDoor test expects, not from psx-spx
+}
+
 
 // Privates
 void CDROM::decodeExtendedArchitectureSector() {
@@ -417,6 +423,9 @@ void CDROM::executeCommand(uint8_t command) {
 
                 queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             }
+            else {
+				queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
+			}
             break;
         }
         case 0x03: { // Play (Play Compact Disc Digital Audio)
@@ -524,6 +533,7 @@ void CDROM::executeCommand(uint8_t command) {
 
             // Init resets the drive: a speed change (0.7 s) plus the head returning to the start of the disc.
             // Charged to the next seek or read, so the BIOS doesn't time out and re-send Init.
+            pendingInitializationCycles = 0; // a penalty from an earlier Init that was never charged is replaced, not added to
             speedChangePending = false;
             int seekBackCycles = calculateSeekCycles(currentReadLogicalBlockAddress, 0);
             pendingInitializationCycles = static_cast<int>(0.70 * Hardware::CPU_CLOCK_SPEED_HERTZ) + seekBackCycles;
@@ -634,8 +644,11 @@ void CDROM::executeCommand(uint8_t command) {
             break;
         }
         case 0x14: { // GetTD (Get Track Duration or Start Address)
-            /// @todo (accuracy): a missing parameter sends no response (should be INT5 20h). A non-BCD track parameter must return INT5(stat|1, 10h); binaryCodedDecimalToDecimal accepts anything.
-            if (parameterQueue.empty()) break;
+            /// @todo (accuracy): a non-BCD track parameter must return INT5(stat|1, 10h); binaryCodedDecimalToDecimal accepts anything.
+            if (parameterQueue.empty()) {
+				queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
+				break;
+			}
 
             uint8_t targetTrackNumber = binaryCodedDecimalToDecimal(parameterQueue.front());
             parameterQueue.pop();
@@ -704,9 +717,9 @@ void CDROM::executeCommand(uint8_t command) {
         }
         case 0x1A: { // GetID (Get Disc Identification and Authenticate)
             if (!compactDisc.isLoaded()) {
-                /// @todo (accuracy): no disc must answer INT3(stat) first, then INT5(08h,40h,00h,00h,00h,00h,00h,00h) as the second response. This sends a single 4-byte INT5 with no INT3.
-                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {0x08, 0x40, 0, 0}); 
-            } 
+				queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
+				queueInterrupt(0x05, Hardware::DELAY_CDROM_GETID_SECOND_RESPONSE, {0x08, 0x40, 0, 0, 0, 0, 0, 0});
+			}
             else {
                 queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
                 /// @todo (unimplemented): only "licensed Mode2 disc, SCEA" is produced. Missing: Audio disc INT5(0Ah,90h,...), unlicensed discs INT5(0Ah,80h,...), SCEE/SCEI regions, door-open/spin-up INT5(...,80h), and stat bit 3 (IdError) mirroring the denied flag. Disc::Track::type is available for the audio case.

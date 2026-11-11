@@ -71,6 +71,10 @@ public:
     /// @return True if an interrupt was pending delivery.
     bool consumeDeliveredInterrupt();
 
+
+    /// @brief Simulates the disc tray lid being opened, reporting the shell-open event to the CPU.
+	void openShell();
+
 private:
     struct PendingInterrupt {
         int cyclesRemaining;
