@@ -3,6 +3,11 @@
 #include "../core/Constants.h"
 #include "core/EmulatorFatal.h"
 
+namespace {
+    constexpr uint32_t BCC_TAG = 0x00000004; // bit 2
+    constexpr uint32_t BCC_IS1 = 0x00000800; // bit 11, enables the instruction cache
+}
+
 
 CPU::CPU(Bus* bus) : bus(bus) {
     programCounter = Hardware::BIOS_STARTING_ADDRESS;
@@ -37,7 +42,7 @@ void CPU::step() {
             
             /// @todo psx-spx: an IRQ on a GTE command is taken, the command still executes, and EPC points AT the GTE command (the BIOS handler then skips it with epc+4). Here the IRQ is deferred past the command instead, so EPC never points at it.
             
-            bool nextIsGteCommand = peekable && ((bus->read32(programCounter) >> 25) == 0x25);
+            bool nextIsGteCommand = peekable && ((peekInstruction(programCounter) >> 25) == 0x25);
 
 
             if (!nextIsGteCommand) {
@@ -85,14 +90,7 @@ void CPU::step() {
         return;
     }
 
-    /// @todo (bug): instruction fetch bypasses iCache entirely. psx-spx (memorymap.md): the i-cache is direct-mapped, 256 lines x 4 words indexed by address bits [11:4], tag = physical address[31:12] | per-word valid[3:0], active only for KUSEG/KSEG0 (KSEG1 bypasses). Stores to RAM never touch it, so stale code keeps executing until an explicit flush (Formula One 2001 relies on this). A miss fills from the accessed word to the end of the line (IBLKSZ=0 limits a miss at word 0 to 2 words); a tag match with a clear valid bit refills the whole line. DMA writes (DMA.cpp goes through Bus::write32) must not invalidate it either, so keep the cache inside the CPU rather than hooking Bus::write32.
-
-    uint32_t instruction = bus->read32(programCounter);
-
-    // Extra cycles to simulate time it would take to read from ROM
-    if (fetchAddress >= Hardware::BIOS_ROM_START && fetchAddress < Hardware::BIOS_ROM_END) {
-        bus->advanceClock(Hardware::BIOS_ROM_FETCH_CYCLES - 1);
-    }
+    uint32_t instruction = fetchInstruction(programCounter);
 
     programCounter = nextProgramCounter;
     nextProgramCounter += Hardware::INSTRUCTION_SIZE;
@@ -135,7 +133,7 @@ void CPU::jumpTo(uint32_t address) {
 
 //Privates
 bool CPU::isInstructionCacheIsolated() const {
-    /// @todo (bug): the isolated-cache model is partial. psx-spx: with SR.IsC=1 ALL loads and stores target the cache (loads here still read the bus; SB/SH/SWL/SWR are dropped). BCC (FFFE0130h) picks the target: TAG+IS1 writes the tag, tag = (data & 0Fh) | (write offset & FFFFF000h), so the low 4 data bits are the valid bits (this is how the BIOS flushes); IS1 alone writes the code words. SW here always writes data+tag+valid from the address. TAG-mode loads return valid bits [3:0] plus a tag-match bit 4; SR.CM (bit 19) is never set.
+    /// @todo (bug): the isolated-cache model is partial. psx-spx: with SR.IsC=1 ALL loads and stores target the cache (loads here still read the bus; SB/SH/SWL/SWR are dropped). BCC (FFFE0130h) picks the target: TAG+IS1 writes the tag, tag = (data & 0Fh) | (write offset & FFFFF000h), so the low 4 data bits are the valid bits (this is how the BIOS flushes); IS1 alone writes the code words. TAG-mode loads return valid bits [3:0] plus a tag-match bit 4; SR.CM (bit 19) is never set.
 
     uint32_t statusRegister = coprocessor0Registers[12];
     // Sony's custom CPU isolates the I-Cache using ONLY Bit 16
@@ -830,24 +828,17 @@ void CPU::execute(uint32_t instruction) {
             break;
         }
         case 0x28: { // SB (Store Byte)
-            /// @todo (bug): for 8/16-bit stores to I/O registers, hardware puts all 32 bits of the GPR on the bus (psx-spx: soundscope's `sh` to DMA registers depends on it). 
-            /// Only the low bits reach the bus here; needs a Bus write API that receives the full register value.
-
             uint32_t registerSource = (instruction >> 21) & 0x1F;
             uint32_t registerTarget = (instruction >> 16) & 0x1F;
             int32_t immediate = signExtend16(instruction & 0xFFFF);
 
-            uint8_t byte = getRegister(registerTarget) & 0xFF;
-
             if (isInstructionCacheIsolated()) break;
 
-            bus->write8(getRegister(registerSource) + immediate, byte);
+            // I/O registers see the whole GPR on the bus, not just the low byte (see Bus::cpuStore8)
+            bus->cpuStore8(getRegister(registerSource) + immediate, getRegister(registerTarget));
             break;
         }
         case 0x29: { // SH (Store Halfword)
-            /// @todo (bug): for 8/16-bit stores to I/O registers, hardware puts all 32 bits of the GPR on the bus (psx-spx: soundscope's `sh` to DMA registers depends on it). 
-            /// Only the low bits reach the bus here; needs a Bus write API that receives the full register value.
-
             uint32_t registerSource = (instruction >> 21) & 0x1F;
             uint32_t registerTarget = (instruction >> 16) & 0x1F;
             int32_t immediate = signExtend16(instruction & 0xFFFF);
@@ -858,11 +849,10 @@ void CPU::execute(uint32_t instruction) {
                 break;
             }
 
-            uint16_t halfword = getRegister(registerTarget) & 0xFFFF;
-
             if (isInstructionCacheIsolated()) break;
 
-            bus->write16(getRegister(registerSource) + immediate, halfword);
+            // I/O registers see the whole GPR on the bus, not just the low halfword (see Bus::cpuStore16)
+            bus->cpuStore16(address, getRegister(registerTarget));
             break;
         }
         case 0x2A: { // SWL (Store Word Left)
@@ -896,17 +886,9 @@ void CPU::execute(uint32_t instruction) {
             }
 
             if (isInstructionCacheIsolated()) {
-                uint32_t physicalAddress = address & 0x1FFFFFFF;
-                uint32_t cacheIndex = (physicalAddress >> 2) & 0x000003FF;
-                uint32_t cacheTag = physicalAddress & 0xFFFFF000;
-
-                iCache[cacheIndex].data = getRegister(registerTarget);
-                iCache[cacheIndex].tag = cacheTag;
-                iCache[cacheIndex].valid = true;
+                storeToInstructionCache(address, getRegister(registerTarget));
                 break;
             }
-
-            if (isInstructionCacheIsolated()) break;
 
             bus->write32(address, getRegister(registerTarget));
             break;
@@ -1075,9 +1057,82 @@ void CPU::triggerHardwareInterrupt() {
 
 
 void CPU::chargeLoad(uint32_t address) {
-    /// @todo psx-spx gives Main RAM a 6-cycle access time; 7 extra cycles is an empirical value for RE2 and not derived from that. Revisit once timing is modelled properly.
+    // RAM and mirrors only; scratchpad and I/O untouched
+    if ((address & 0x1FFFFFFF) < 0x00800000) bus->advanceClock(Hardware::RAM_LOAD_EXTRA_CYCLES);
+}
 
-    // Empirical: 7 was the smallest value that made RE2's second movie start. Not a measured RAM latency.
-    constexpr int RAM_LOAD_EXTRA_CYCLES = 7;
-    if ((address & 0x1FFFFFFF) < 0x00800000) bus->advanceClock(RAM_LOAD_EXTRA_CYCLES); // RAM and mirrors only; scratchpad and I/O untouched
+
+uint32_t CPU::fetchInstruction(uint32_t address) {
+    uint32_t physicalAddress = address & 0x1FFFFFFF;
+    bool isRam = physicalAddress < 0x00800000;
+    bool isRom = physicalAddress >= Hardware::BIOS_ROM_START && physicalAddress < Hardware::BIOS_ROM_END;
+    uint32_t cacheControl = bus->getCacheControlRegister();
+
+    // KUSEG and KSEG0 are cached, KSEG1 is not. Only RAM and ROM go through the cache here, I/O fetches would make a line fill read neighbouring registers.
+    bool cached = address < 0xA0000000 && (isRam || isRom) && (cacheControl & BCC_IS1) != 0 && !isInstructionCacheIsolated();
+
+    if (!cached) {
+        uint32_t word = bus->read32(address);
+        if (isRom) bus->advanceClock(Hardware::BIOS_ROM_FETCH_CYCLES - 1);
+        else if (isRam) bus->advanceClock(Hardware::RAM_FETCH_WAITSTATES);
+        return word;
+    }
+
+    CacheLine& line = iCache[(physicalAddress >> 4) & 0xFF];
+    uint32_t wordIndex = (physicalAddress >> 2) & 3;
+    uint32_t tag = physicalAddress & 0xFFFFF000;
+    bool tagMatches = line.tag == tag;
+
+    if (tagMatches && (line.valid & (1u << wordIndex))) return line.words[wordIndex];
+
+    // Miss. A tag match with a clear valid bit refills the whole line, otherwise the fill runs from the accessed word to the end of the line (IBLKSZ 0 cuts a miss at word 0 to 2 words).
+    uint32_t firstWord = tagMatches ? 0 : wordIndex;
+    uint32_t lastWord = 3;
+    if (!tagMatches && wordIndex == 0 && ((cacheControl >> 8) & 3) == 0) lastWord = 1;
+
+    uint32_t lineBase = physicalAddress & ~0xFu;
+    uint8_t filledBits = 0;
+    for (uint32_t word = firstWord; word <= lastWord; word++) {
+        line.words[word] = bus->read32(lineBase + word * 4);
+        filledBits |= static_cast<uint8_t>(1u << word);
+    }
+    line.valid = tagMatches ? (line.valid | filledBits) : filledBits;
+    line.tag = tag;
+
+    int wordsFilled = static_cast<int>(lastWord - firstWord + 1);
+    if (isRom) bus->advanceClock(wordsFilled * (Hardware::BIOS_ROM_FETCH_CYCLES - 1));
+    else bus->advanceClock(Hardware::RAM_FETCH_WAITSTATES + (wordsFilled - 1) * Hardware::ICACHE_FILL_EXTRA_PER_WORD);
+
+    return line.words[wordIndex];
+}
+
+
+uint32_t CPU::peekInstruction(uint32_t address) const {
+    uint32_t physicalAddress = address & 0x1FFFFFFF;
+    const CacheLine& line = iCache[(physicalAddress >> 4) & 0xFF];
+    uint32_t wordIndex = (physicalAddress >> 2) & 3;
+
+    bool cacheActive = address < 0xA0000000 && (bus->getCacheControlRegister() & BCC_IS1) != 0 && !isInstructionCacheIsolated();
+    if (cacheActive && line.tag == (physicalAddress & 0xFFFFF000) && (line.valid & (1u << wordIndex))) {
+        return line.words[wordIndex];
+    }
+    return bus->read32(address);
+}
+
+
+void CPU::storeToInstructionCache(uint32_t address, uint32_t value) {
+    uint32_t cacheControl = bus->getCacheControlRegister();
+    if ((cacheControl & BCC_IS1) == 0) return; // cache disabled, the store goes nowhere
+
+    uint32_t physicalAddress = address & 0x1FFFFFFF;
+    CacheLine& line = iCache[(physicalAddress >> 4) & 0xFF];
+
+    if (cacheControl & BCC_TAG) {
+        // Tag test mode (how the BIOS flushes): the low 4 data bits become the valid bits, the address part comes from the write offset
+        line.tag = physicalAddress & 0xFFFFF000;
+        line.valid = static_cast<uint8_t>(value & 0xF);
+    }
+    else {
+        line.words[(physicalAddress >> 2) & 3] = value; // IS1 alone writes the code words, tag and valid bits stay
+    }
 }

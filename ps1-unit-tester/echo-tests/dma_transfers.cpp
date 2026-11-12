@@ -213,6 +213,47 @@ void checkSpuRoundTrip(uint32_t blockSize, uint32_t blockCount) {
 	checkEqual(bus.read32(channelMadr(4)), destination + words * 4, name + ": MADR holds the end address after the transfer from the SPU");
 }
 
+// CHCR bit 1 set steps MADR by -4 instead of +4: the words are taken from MADR going DOWN, so reading them back going up gives the pattern reversed
+void checkSpuBackwardStep() {
+	const uint32_t words = 16;
+	const uint32_t source = 0x10000, destination = 0x20000, soundRamAddress = 0x1000;
+	const uint32_t lastSourceWord = source + (words - 1) * 4;
+
+	Bus bus;
+	for (uint32_t index = 0; index < words; index++) {
+		bus.write32(source + index * 4, patternWord(index));
+		bus.write32(destination + index * 4, 0);
+	}
+
+	// Write to sound RAM, starting at the last word and going down
+	bus.write16(SPU_TRANSFER_ADDRESS, soundRamAddress / 8);
+	bus.write16(SPUCNT, SPUCNT_ENABLED | SPUCNT_DMA_WRITE);
+	enableChannel(bus, 4);
+	bus.write32(channelMadr(4), lastSourceWord);
+	bus.write32(channelBcr(4), words | (1u << 16));
+	bus.write32(channelChcr(4), CHCR_SPU_WRITE | 0x2);
+	runCycles(bus, 20000);
+	checkEqual(bus.read32(channelMadr(4)), lastSourceWord - words * 4, "SPU backward step: MADR holds the end address, 4 bytes per word below the start");
+	checkEqual(bus.read32(channelChcr(4)), 0x00000203, "SPU backward step: CHCR has the start bit cleared and the step bit left as written");
+
+	// Read it back going up
+	bus.write16(SPU_TRANSFER_ADDRESS, soundRamAddress / 8);
+	bus.write16(SPUCNT, SPUCNT_ENABLED | SPUCNT_DMA_READ);
+	runCycles(bus, 2000);
+	bus.write32(channelMadr(4), destination);
+	bus.write32(channelBcr(4), words | (1u << 16));
+	bus.write32(channelChcr(4), CHCR_SPU_READ);
+	runCycles(bus, 20000);
+
+	std::string firstDifference;
+	for (uint32_t index = 0; index < words && firstDifference.empty(); index++) {
+		uint32_t got = bus.read32(destination + index * 4);
+		uint32_t expected = patternWord(words - 1 - index);
+		if (got != expected) firstDifference = "word " + std::to_string(index) + " is " + hex(got) + ", expected " + hex(expected);
+	}
+	check(firstDifference.empty(), "SPU backward step: the words went to sound RAM from the highest RAM address down, so they read back reversed", firstDifference);
+}
+
 // Bit 28 (force start) is cleared when the transfer begins, bit 24 stays set while it runs
 void checkStartBitsWhileBusy() {
 	Bus bus;
@@ -239,6 +280,7 @@ int main() {
 	checkSpuRoundTrip(16, 4);
 	checkSpuRoundTrip(8, 3);
 	checkSpuRoundTrip(16, 1);
+	checkSpuBackwardStep();
 	checkStartBitsWhileBusy();
 	return echo_check::finish();
 }

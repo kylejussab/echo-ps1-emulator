@@ -1,10 +1,10 @@
 cdrom/timing
 psxcd: Init Ok!
-init ack: min 81200, max 81200, average 81200
-init complete: min 166024, max 168232, average 167922
-CdlNop: min 50504, max 50504, average 50504 over 100 runs
-CdlMute: min 50504, max 50504, average 50504 over 100 runs
-CdlDemute: min 50504, max 50504, average 50504 over 100 runs
-CdlSetloc: min 50504, max 50504, average 50504 over 100 runs
-CdlSetmode: min 50504, max 50504, average 50504 over 100 runs
+init ack: min 81192, max 81256, average 81217
+init complete: min 165936, max 168264, average 167905
+CdlNop: min 50504, max 50536, average 50507 over 100 runs
+CdlMute: min 50504, max 50536, average 50506 over 100 runs
+CdlDemute: min 50504, max 50536, average 50507 over 100 runs
+CdlSetloc: min 50504, max 50536, average 50506 over 100 runs
+CdlSetmode: min 50504, max 50536, average 50507 over 100 runs
 Unexpected INT5! 0x22

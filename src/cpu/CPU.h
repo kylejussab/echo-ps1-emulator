@@ -47,11 +47,11 @@ public:
     uint32_t getNextInstructionAddress() const { return programCounter; }
 
 private:
-    // Instruction Cache (I-Cache)
-    struct CacheEntry {
-        uint32_t tag = 0;
-        uint32_t data = 0;
-        bool valid = false;
+    // Instruction Cache (I-Cache): 4KB, direct-mapped, 256 lines of 4 words indexed by address bits [11:4]
+    struct CacheLine {
+        uint32_t tag = 0;      // physical address bits 31:12
+        uint8_t valid = 0;     // per-word valid bits [3:0]
+        uint32_t words[4] = {};
     };
 
     Bus* bus;
@@ -77,8 +77,7 @@ private:
     bool nextIsDelaySlot = false;
     bool interruptPending = false;
 
-    // 4KB Cache / 4 bytes per word = 1024 entries
-    CacheEntry iCache[1024];
+    CacheLine iCache[256];
 
     // Coprocessor 0 (System Control)
     uint32_t coprocessor0Registers[32] = {0}; 
@@ -122,4 +121,20 @@ private:
 
     /// @brief Extends a 16-bit signed integer to a 32-bit signed integer.
     int32_t signExtend16(uint32_t value) const { return static_cast<int32_t>(static_cast<int16_t>(value)); }
+
+
+    /// @brief Fetches an instruction word through the i-cache (KUSEG/KSEG0, when enabled in BCC) and charges the fill or waitstate cycles. Stores never touch the cache, so stale code is served until it is flushed.
+    /// @param address The program counter.
+    uint32_t fetchInstruction(uint32_t address);
+
+
+    /// @brief Returns the word fetchInstruction would return, without filling the cache or charging cycles.
+    /// @param address The program counter.
+    uint32_t peekInstruction(uint32_t address) const;
+
+
+    /// @brief Handles a word store while the cache is isolated (SR.IsC): in TAG mode it writes the line's tag and valid bits (the BIOS flush), otherwise the line's code word.
+    /// @param address The store address.
+    /// @param value The register value being stored.
+    void storeToInstructionCache(uint32_t address, uint32_t value);
 };

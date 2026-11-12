@@ -1,5 +1,5 @@
 SPUOFFVOICE: start
-SPUOFFVOICE: on-voice fired=1 polls=12950 stat=0840 ctrl=c040 envx=7fff ack=1 statAck=0800
-SPUOFFVOICE: off-voice fired=1 polls=7793 stat=0840 envxIdle=0000 envxAtFire=0000 endx=0002 envxPolls=121
+SPUOFFVOICE: on-voice fired=1 polls=12992 stat=0040 ctrl=c040 envx=7fff ack=1 statAck=0000
+SPUOFFVOICE: off-voice fired=1 polls=15700 stat=0840 envxIdle=0000 envxAtFire=0000 endx=0002 envxPolls=139
 SPUOFFVOICE: FAIL - SPUCNT.6 still set after the match; the SPU did not disable its own interrupt, so the address keeps re-firing
 SPUOFFVOICE: FAILURE (endx=0002 firedOn=1 ctrl=c040 ack=1 envxIdle=0000 firedOff=1)

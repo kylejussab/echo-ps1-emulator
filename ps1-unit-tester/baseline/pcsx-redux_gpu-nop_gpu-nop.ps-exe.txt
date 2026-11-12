@@ -147,10 +147,10 @@ OP=ef P=ffffff stat=14803e05>14803e05 tw=000005a3>000005a3 tl=0000880c>0000880c 
 OP=ef P=08a16c stat=14803e05>14803e05 tw=000005a3>000005a3 tl=0000880c>0000880c br=00050637>00050637 of=0002c04d>0002c04d same
 CONTROLS fired=20 of 21 expected
 --- fifo sweep (counter2 ticks for 64 back-to-back writes) ---
-FIFO OP=00 idle=25 (floor)
+FIFO OP=00 idle=27 (floor)
 FIFO OP=03 idle=25 (floor)
 FIFO OP=60 idle=25 (floor)
-FIFO OP=00 busy=24
+FIFO OP=00 busy=27
 FIFO OP=01 busy=24
 FIFO OP=03 busy=24
 FIFO OP=04 busy=24

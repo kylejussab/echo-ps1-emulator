@@ -30,6 +30,7 @@ games/
 # PS1 test suite: third-party test programs and generated output
 ps1-unit-tester/public-tests/
 ps1-unit-tester/results/
+ps1-unit-tester/generated/
 
 # Dashboard graphics
 dashboard/boxart/*

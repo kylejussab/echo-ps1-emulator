@@ -1,5 +1,6 @@
 #include <algorithm>
-#include <iostream>
+//#include <iostream>
+#include <limits>
 #include "Bus.h"
 #include "Constants.h"
 #include "DMA.h"
@@ -46,7 +47,7 @@ void DMA::write8(uint32_t address, uint8_t value) {
         return;
     }
 
-	/// @todo psx-spx (CPU spec, same as the 16-bit todo in Bus.cpp): byte stores to MADR/BCR/CHCR/DPCR should act as a 32-bit store of the full GPR value. Only DICR bytes are handled here, everything else hits this FATAL. Needs the CPU/Bus to pass the full value.
+		// Reached for CPU byte stores to DICR, which are lane based (RE2 stores the channel-enable byte at 1F8010F6 and needs the other lanes left alone), and for direct Bus::write8 callers. CPU byte stores to the other DMA registers go through Bus::cpuStore8 as 32-bit writes of the full GPR value, see Bus::tryWideRegisterStore.
 	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA write8 at: 0x" << std::hex << address);
 }
 
@@ -81,23 +82,28 @@ uint32_t DMA::read32(uint32_t address) {
 		}
 	}
 
-	// 1F8010FCh is read-only and always reads 00FFFFF7h
-	if (address == 0x1F8010FC) {
-		return 0x00FFFFF7;
+	// 1F8010F8h is read-only. psx-spx lists 7FFAC68Bh as the usual power-on value (it also names 0BFAC688h, with a question mark) and 7FE358D1h after a DMA transfer. What it holds during a transfer (remaining length and address?) is untested, so it only ever returns those two values.
+	if (address == REGISTER_UNDOCUMENTED_F8) {
+		return undocumentedRegisterF8;
 	}
 
-	/// @todo psx-spx: 1F8010F8h usually reads 7FFAC68Bh or 0BFAC688h (7FE358D1h after a DMA transfer), read-only. The doc says behaviour during a transfer is untested, so low priority. This (and read8 through it) hits the FATAL today.
+	// 1F8010FCh is read-only and always reads 00FFFFF7h, also after a transfer
+	if (address == REGISTER_UNDOCUMENTED_FC) {
+		return UNDOCUMENTED_FC_VALUE;
+	}
+
 	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA read32 at: 0x" << std::hex << address);
 }
 
 
 void DMA::write32(uint32_t address, uint32_t value) {
-	/// @todo psx-spx: the DPCR priority fields (bits 4n..4n+2, 0 = highest) and CPU priority (bits 28-30) are ignored. Equal priorities resolve by channel number (DMA6 highest, DMA0 lowest, CPU above DMA6?). Transfers run in trigger order, instantly, so overlapping requests never wait on each other (advanceClockSlow also hardcodes the 1, 4, 3 order).
+	/// @todo psx-spx: DPCR priority only orders channels that start at the same moment (a DPCR write, or devices becoming ready in the same tick). The CPU priority (bits 28-30) and arbitration while another channel is mid-transfer aren't modelled: transfers run instantly or on a fixed delay, so overlapping requests never wait on each other.
     // DPCR: DMA Control Register (0x1F8010F0)
     // Globally enables/disables individual DMA channels. Enabling a channel can immediately start a pending transfer.
     if (address == Hardware::REGISTER_DMA_CONTROL) {
         controlRegister = value;
-        for (uint32_t channelIndex = 0; channelIndex < CHANNEL_COUNT; channelIndex++) {
+		updatePriorityOrder();
+		for (uint8_t channelIndex : channelPriorityOrder) {
             // CD-ROM (Channel 3) transfers are paced by the drive's sector delivery timing in advanceClock(), not instantly on register write
             if (channelIndex == 3) continue; 
             if (channels[channelIndex].transferActive) continue; // writing DPCR must not restart a transfer that is already running
@@ -142,6 +148,9 @@ void DMA::write32(uint32_t address, uint32_t value) {
         }
     }
 
+	// 1F8010F8h and 1F8010FCh are read-only: writes are ignored
+	if (address == REGISTER_UNDOCUMENTED_F8 || address == REGISTER_UNDOCUMENTED_FC) return;
+
 	emulatorFatal(FatalCategory::Dma, FatalMessage() << "Unhandled DMA write32 at: 0x" << std::hex << address);
 }
 
@@ -176,28 +185,15 @@ void DMA::advanceClockSlow(int cycles) {
 		}
 	}
 
-	// A DMA1 that was started before the MDEC had output is waiting for it
-	tryStartChannel(1);
-
-	// A DMA4 that was started while the SPU wasn't requesting data is waiting for it
-	tryStartChannel(4);
-
-	// Check if DMA Channel 3 is active and waiting for data
-	bool isChannel3Enabled = (channels[3].channelControl & START_BIT) != 0 && isChannelEnabledInDPCR(3);
-	if (!isChannel3Enabled) return;
-
-	// Bit 6 (0x40) of the CD-ROM status register is "Data FIFO Not Empty" (read8 of that register has no side effects)
-	bool isDataReady = bus->getCDROM().getDataQueueSize() != 0;
-
-	if (isDataReady) {
-		performCDROMTransfer();
-		/// @todo (bug): the CD-ROM path clears only bit 24 and skips completeTransfer(). Bit 28 stays set after the transfer (normal CD-ROM CHCR is 11000000h), transferActive is never set for channel 3, and the DICR flag is raised inside performCDROMTransfer with no transfer delay (see the timing todos).
-		channels[3].channelControl &= ~START_BIT;
+	// DMA1 (started before the MDEC had output), DMA3 (waiting for CD-ROM data) and DMA4 (the SPU isn't requesting data yet) are waiting on their device. The one with the higher DPCR priority goes first.
+	for (uint8_t channelIndex : channelPriorityOrder) {
+		if (channelIndex == 1 || channelIndex == 4) tryStartChannel(channelIndex);
+		else if (channelIndex == 3) tryStartCDROMChannel();
 	}
 }
 
 
-/// @todo psx-spx: CHCR bit 8 (burst: chopping, with DMA window bits 16-18 = 1<<N words and CPU window bits 20-22 = 1<<N cycles; slice: hangs the DMA; linked list: header-before-data), bit 29 (forced-burst pause / keeps bit 28 set across slices) and bit 30 (bus snooping) are stored but have no effect. With chopping, MADR updates and BCR's BC counts down in SyncMode 0. CD-ROM chopped (11400100h) is the "rarely used" case.
+// Known limitation: CHCR bit 8 (burst: chopping, with DMA window bits 16-18 = 1<<N words and CPU window bits 20-22 = 1<<N cycles; slice: hangs the DMA; linked list: header-before-data), bit 29 (forced-burst pause / keeps bit 28 set across slices) and bit 30 (bus snooping) are stored but have no effect. With chopping, MADR updates and BCR's BC counts down in SyncMode 0. Chopping needs the CPU to run between DMA windows, so it depends on the burst timing work. CD-ROM chopped (11400100h) is the "rarely used" case.
 void DMA::writeChannelControl(uint32_t channelIndex, uint32_t value) {
 	Channel& channel = channels[channelIndex];
 
@@ -257,12 +253,12 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			// No output yet (DMA1 was started before DMA0 fed the MDEC): stay pending, tick() retries
 			if (!bus->getMDEC().hasOutput()) break;
 
-			/// @todo (bug): psx-spx: BA == 0 should mean 10000h blocks. blockCount == 0 is deliberately left alone here, see the BA todo in performMDECOutTransfer.
+			// blockCount == 0 is deliberately not treated as 10000h, see the BA todo in performMDECOutTransfer
 			// The MDEC produces its output over time, so the data only lands in RAM when the transfer completes (see tickSlow).
 			// Delivering it instantly lets it overwrite a buffer the game is still uploading to VRAM.
 			uint32_t blockSize = channel.blockControl & 0xFFFF;
 			uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
-			/// @todo (bug): BA == 0 should mean 10000h blocks, see the BA todo in performGPUTransfer.
+
 			if (blockSize == 0) blockSize = 0x10000;
 			uint32_t estimatedWords = (syncMode == 0) ? blockSize : (blockSize * blockCount);
 
@@ -312,6 +308,36 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			break;
 		}
 	}
+}
+
+
+void DMA::updatePriorityOrder() {
+	for (uint32_t index = 0; index < CHANNEL_COUNT; index++) channelPriorityOrder[index] = static_cast<uint8_t>(index);
+
+	std::stable_sort(channelPriorityOrder, channelPriorityOrder + CHANNEL_COUNT, [this](uint8_t left, uint8_t right) {
+		uint32_t leftPriority = (controlRegister >> (left * 4)) & 0x7;
+		uint32_t rightPriority = (controlRegister >> (right * 4)) & 0x7;
+		if (leftPriority != rightPriority) return leftPriority < rightPriority;
+		return left > right;
+	});
+}
+
+
+void DMA::tryStartCDROMChannel() {
+	// Channel 3 starts once the CD-ROM has data, then runs and completes like any other channel.
+	// transferActive stops a transfer that is waiting for its delayed completion from being started again by the still-set start bit.
+	Channel& cdrom = channels[3];
+	bool isWaiting = (cdrom.channelControl & START_BIT) != 0 && !cdrom.transferActive && isChannelEnabledInDPCR(3);
+	if (!isWaiting) return;
+
+	// Bit 6 (0x40) of the CD-ROM status register is "Data FIFO Not Empty" (read8 of that register has no side effects)
+	if (bus->getCDROM().getDataQueueSize() == 0) return;
+
+	uint32_t syncMode = (cdrom.channelControl >> 9) & 0x03;
+	cdrom.busError = false;
+	cdrom.transferActive = true;
+	cdrom.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
+	beginCompletion(3, performCDROMTransfer(), syncMode);
 }
 
 
@@ -369,6 +395,11 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 
 	// Linked List Mode (Sync Mode 2)
 	if (syncMode == 2) {
+		// A linked list is read from RAM and sent to GP0, there is no list going the other way
+  		if (directionToRAM) {
+  			emulatorFatal(FatalCategory::Dma, FatalMessage() << "GPU DMA in linked-list mode with direction device-to-RAM. CHCR 0x" << std::hex << channel.channelControl);
+  		}
+
 		uint32_t currentAddress = channel.memoryAddress & 0x00FFFFFC;
 		uint32_t wordsTransferred = 0;
 
@@ -404,7 +435,7 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 
 	// Block Transfer Mode (Sync Modes 0 and 1)
 	uint32_t currentAddress = channel.memoryAddress & 0x00FFFFFC;
-	uint32_t stepBytes = (channel.channelControl & 0x2) ? static_cast<uint32_t>(-4) : 4u;
+	uint32_t stepBytes = addressStepBytes(channel);
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
 		if (directionToRAM) {
@@ -442,8 +473,7 @@ uint32_t DMA::performOrderingTableClearTransfer() {
 }
 
 
-/// @todo psx-spx: CHCR bits 0 (direction) and 1 (MADR step +4/-4) apply to every channel. CD-ROM always steps +4 and ignores direction, the linked-list path ignores direction, and SPU/MDEC FATAL on a backward step (fine as crash-loud).
-void DMA::performCDROMTransfer() {
+uint32_t DMA::performCDROMTransfer() {
 	Channel& channel = channels[3];
 
 	uint32_t currentAddress = channel.memoryAddress & 0x00FFFFFC;
@@ -451,6 +481,13 @@ void DMA::performCDROMTransfer() {
 	uint32_t blockSize = channel.blockControl & 0xFFFF;
 	uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
 	uint8_t syncMode = (channel.channelControl >> 9) & 0x03;
+	bool isFromRAM = (channel.channelControl & 0x1) != 0;
+	uint32_t stepBytes = addressStepBytes(channel);
+
+	// The drive only ever sends data to RAM
+	if (isFromRAM) {
+		emulatorFatal(FatalCategory::Dma, FatalMessage() << "CD-ROM DMA with direction RAM-to-device. CHCR 0x" << std::hex << channel.channelControl);
+	}
 
 	// BS and BA are 0001h..FFFFh, where 0 means 10000h
 	if (blockSize == 0) blockSize = 0x10000;
@@ -475,14 +512,12 @@ void DMA::performCDROMTransfer() {
 		uint32_t word = byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24);
 
 		writeRAM(channel, currentAddress, word);
-		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
+		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
 	}
 
 	// SyncMode 0 does not update MADR (chopping isn't implemented)
 	if (syncMode != 0) channel.memoryAddress = currentAddress;
-	if (syncMode == 1) channel.blockControl &= 0x0000FFFF;
-	flushBusError(3);
-	setInterruptFlag(3);
+	return totalWords;
 }
 
 
@@ -495,9 +530,9 @@ uint32_t DMA::performSPUTransfer() {
 	uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
 	uint8_t syncMode = (channel.channelControl >> 9) & 0x03;
 	bool isFromRAM = (channel.channelControl & 0x1) != 0;
-	bool isAddressStepBackward = (channel.channelControl & 0x2) != 0;
+	uint32_t stepBytes = addressStepBytes(channel);
 
-	if (syncMode == 2 || isAddressStepBackward) {
+	if (syncMode == 2) {
 		emulatorFatal(FatalCategory::Dma, FatalMessage() << "SPU DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
@@ -513,7 +548,7 @@ uint32_t DMA::performSPUTransfer() {
 		else {
 			writeRAM(channel, currentAddress, bus->getSPU().readDMAWord());
 		}
-		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
+		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
 	}
 
 	// SyncMode 0 does not update MADR (chopping isn't implemented)
@@ -531,11 +566,10 @@ uint32_t DMA::performMDECInTransfer() {
 	uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
 	uint8_t syncMode = (channel.channelControl >> 9) & 0x03;
 	bool isFromRAM = (channel.channelControl & 0x1) != 0;
-	bool isAddressStepBackward = (channel.channelControl & 0x2) != 0;
+	uint32_t stepBytes = addressStepBytes(channel);
 
-	if (syncMode == 0x02 || isAddressStepBackward || !isFromRAM) {
-		std::cout << "FATAL: MDEC In DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl << "\n";
-		exit(1);
+	if (syncMode == 0x02 || !isFromRAM) {
+		emulatorFatal(FatalCategory::Dma, FatalMessage() << "MDEC In DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
 	// BS and BA are 0001h..FFFFh, where 0 means 10000h
@@ -545,7 +579,7 @@ uint32_t DMA::performMDECInTransfer() {
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
 		bus->getMDEC().writeCommand(readRAM(channel, currentAddress));
-		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
+		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
 	}
 
 	// SyncMode 0 does not update MADR (chopping isn't implemented)
@@ -563,9 +597,9 @@ uint32_t DMA::performMDECOutTransfer() {
 	uint32_t blockCount = (channel.blockControl >> 16) & 0xFFFF;
 	uint8_t syncMode = (channel.channelControl >> 9) & 0x03;
 	bool isFromRAM = (channel.channelControl & 0x1) != 0;
-	bool isAddressStepBackward = (channel.channelControl & 0x2) != 0;
+	uint32_t stepBytes = addressStepBytes(channel);
 
-	if (syncMode == 0x02 || isAddressStepBackward || isFromRAM) {
+	if (syncMode == 0x02 || isFromRAM) {
 		emulatorFatal(FatalCategory::Dma, FatalMessage() << "MDEC Out DMA with unsupported mode. CHCR 0x" << std::hex << channel.channelControl);
 	}
 
@@ -580,7 +614,7 @@ uint32_t DMA::performMDECOutTransfer() {
 
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
 		writeRAM(channel, currentAddress, bus->getMDEC().readData());
-		currentAddress = (currentAddress + 4) & 0x00FFFFFF;
+		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
 	}
 
 	// SyncMode 0 does not update MADR (chopping isn't implemented)
@@ -620,10 +654,12 @@ void DMA::updateInterruptLine() {
 }
 
 
-/// @todo psx-spx: DICR bits 0-6 = 1 let each slice (SyncMode 1) and each linked-list node (SyncMode 2) raise the channel's flag; 0 means only the final completion does. Every transfer here runs as one lump and raises a single completion interrupt.
+// Known limitation: DICR bits 0-6 are stored but have no effect. psx-spx: 1 lets each slice (SyncMode 1) and each linked-list node (SyncMode 2) raise the channel's flag, 0 means only the final completion does. Every transfer here runs as one lump and raises a single completion interrupt, which matches the 0 behavior.
 void DMA::completeTransfer(uint32_t channelIndex) {	
 	channels[channelIndex].channelControl &= ~START_BIT; // Bit 24 clears on completion. Bit 28 was already cleared when the transfer began (tryStartChannel)
 	channels[channelIndex].transferActive = false;
+
+	undocumentedRegisterF8 = UNDOCUMENTED_F8_AFTER_TRANSFER;
 
 	flushBusError(channelIndex);
 
@@ -635,9 +671,10 @@ void DMA::beginCompletion(uint32_t channelIndex, uint32_t wordsTransferred, uint
 	// Sync mode 1 counts the block counter (BCR bits 16-31) down as blocks finish, so BCR reads back as just the block size
 	if (syncMode == 1) channels[channelIndex].blockControl &= 0x0000FFFF;
 
-	/// @todo (timing): psx-spx: burst transfers hold the bus but still take time (OTC 1 clk/word, CD-ROM 24/40 clk/word, configurable via the memory control registers). Completing instantly costs zero cycles. Same for the CD-ROM path in advanceClockSlow.
-	// Burst transfers hold the bus, so the CPU only sees the channel again once it has finished
+	// Burst transfers hold the bus, so the CPU can't touch RAM or I/O until they finish. The work is done now, the time it took is charged as a stall.
 	if (syncMode == 0) {
+		uint64_t cycles = wordsTransferred * clocksPer256Words(channelIndex) / 256;
+		stallCycles += static_cast<uint32_t>(std::min<uint64_t>(cycles, std::numeric_limits<uint32_t>::max() - stallCycles));
 		completeTransfer(channelIndex);
 		return;
 	}
@@ -645,16 +682,27 @@ void DMA::beginCompletion(uint32_t channelIndex, uint32_t wordsTransferred, uint
 }
 
 
+/// @todo (timing): psx-spx: CD-ROM (24 clk/word BIOS, 40 games, chosen by DEV5 Delay/Size at 1F801018h, usually 00020843h or 00020943h) has no rate yet, so SyncMode 1 uses the 2 clk/word fallback below and bursts aren't charged (see clocksPer256Words). Device-side time (MDEC decode, VRAM transfers) isn't modelled, and GPU draw time has its own empirical model (GPU_COST_* in Constants.h). The 8-cycle floor isn't from the doc.
 void DMA::scheduleCompletion(uint8_t channel, uint32_t wordsTransferred) {
-	// Rough approximation of real DMA bus timing: a couple of cycles per word
-	constexpr int MIN_DELAY_CYCLES = 8;
+	// Not from the doc: a transfer never completes sooner than this
+	constexpr uint64_t MIN_DELAY_CYCLES = 8;
 
-	/// @todo (timing): psx-spx rate table: MDEC in/out, GPU and OTC are 1 clk/word (0110h clks per 100h words), SPU 4 (0420h per 100h, which the doc itself questions), CD-ROM 24 (BIOS) / 40 (games), PIO 20. GPU is 2 here and the doc says 1. DRAM hyper page mode (~17 clks per 16 words plus refresh) and device-side time (GPU rendering, MDEC decode, VRAM transfers, listed as unknown) aren't modelled. The 8-cycle floor isn't from the doc. These rates belong in Constants.h next to the other timing values.
-	// MDEC In moves roughly one word per cycle (from memory, may need tuning); the SPU is paced by its own transfer engine
-	int cyclesPerWord = (channel == 0x00 || channel == 0x01) ? 1 : 2;
-	if (channel == 0x04) cyclesPerWord = SPU::DMACyclesPerWord();
+	// Channels without a modelled rate keep a 2 clk/word guess (CD-ROM SyncMode 1 only, for now)
+	uint64_t rate = clocksPer256Words(channel);
+	if (rate == 0) rate = 2 * 256;
 
-	int delay = std::max<int>(static_cast<int>(wordsTransferred) * cyclesPerWord, MIN_DELAY_CYCLES);
-	pendingCompletions.push_back({delay, channel});
+	uint64_t delay = std::max<uint64_t>(wordsTransferred * rate / 256, MIN_DELAY_CYCLES);
+	delay = std::min<uint64_t>(delay, std::numeric_limits<int>::max());
+	pendingCompletions.push_back({static_cast<int>(delay), channel});
 }
 
+
+uint64_t DMA::clocksPer256Words(uint32_t channelIndex) {
+	switch (channelIndex) {
+		case 0x00: return Hardware::DMA_CLOCKS_PER_256_WORDS_MDEC_IN;
+		case 0x02: return Hardware::DMA_CLOCKS_PER_256_WORDS_GPU;
+		case 0x04: return static_cast<uint64_t>(SPU::DMACyclesPerWord()) * 256; // paced by the SPU's own transfer engine
+		case 0x06: return Hardware::DMA_CLOCKS_PER_256_WORDS_OTC;
+		default:   return 0;
+	}
+}

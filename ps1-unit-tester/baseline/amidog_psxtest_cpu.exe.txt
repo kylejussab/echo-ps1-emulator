@@ -575,12 +575,18 @@ Running CPU JMP test
 Running j test
 Done
 Running jr test
-jr exception error @ 9: got 00000005 wanted 00000004
-jr exception error @ 10: got 00000005 wanted 00000004
-jr exception error @ 11: got 00000005 wanted 00000004
-jr exception error @ 12: got 00000005 wanted 00000004
-jr exception error @ 13: got 00000005 wanted 00000004
-jr exception error @ 14: got 00000005 wanted 00000004
+jr exception error @ 9: got 00000000 wanted 00000004
+jr value error @ 9,2: got 001fe19f wanted ffffffff
+jr exception error @ 10: got 00000000 wanted 00000004
+jr value error @ 10,2: got 001fe1cb wanted ffffffff
+jr exception error @ 11: got 00000000 wanted 00000004
+jr value error @ 11,2: got 001fe1f7 wanted ffffffff
+jr exception error @ 12: got 00000000 wanted 00000004
+jr value error @ 12,2: got 801fe223 wanted ffffffff
+jr exception error @ 13: got 00000000 wanted 00000004
+jr value error @ 13,2: got 801fe24f wanted ffffffff
+jr exception error @ 14: got 00000000 wanted 00000004
+jr value error @ 14,2: got 801fe27b wanted ffffffff
 jr exception error @ 15: got 00000005 wanted 00000004
 jr exception error @ 16: got 00000005 wanted 00000004
 jr exception error @ 17: got 00000005 wanted 00000004
@@ -588,12 +594,18 @@ Done
 Running jal test
 Done
 Running jalr test
-jalr exception error @ 9: got 00000005 wanted 00000004
-jalr exception error @ 10: got 00000005 wanted 00000004
-jalr exception error @ 11: got 00000005 wanted 00000004
-jalr exception error @ 12: got 00000005 wanted 00000004
-jalr exception error @ 13: got 00000005 wanted 00000004
-jalr exception error @ 14: got 00000005 wanted 00000004
+jalr exception error @ 9: got 00000000 wanted 00000004
+jalr value error @ 9,2: got 001fc19f wanted ffffffff
+jalr exception error @ 10: got 00000000 wanted 00000004
+jalr value error @ 10,2: got 001fc1cb wanted ffffffff
+jalr exception error @ 11: got 00000000 wanted 00000004
+jalr value error @ 11,2: got 001fc1f7 wanted ffffffff
+jalr exception error @ 12: got 00000000 wanted 00000004
+jalr value error @ 12,2: got 801fc223 wanted ffffffff
+jalr exception error @ 13: got 00000000 wanted 00000004
+jalr value error @ 13,2: got 801fc24f wanted ffffffff
+jalr exception error @ 14: got 00000000 wanted 00000004
+jalr value error @ 14,2: got 801fc27b wanted ffffffff
 jalr exception error @ 15: got 00000005 wanted 00000004
 jalr exception error @ 16: got 00000005 wanted 00000004
 jalr exception error @ 17: got 00000005 wanted 00000004
@@ -1986,15 +1998,3 @@ b_0x06_f value error @ 11,1: got 00000000 wanted 00000001
 b_0x06_f exception error @ 12: got 0000000a wanted 00000000
 b_0x06_f value error @ 12,1: got 00000000 wanted 00000001
 b_0x06_f exception error @ 13: got 0000000a wanted 00000000
-b_0x06_f exception error @ 14: got 0000000a wanted 00000000
-b_0x06_f value error @ 14,1: got 00000000 wanted 00000001
-b_0x06_f exception error @ 15: got 0000000a wanted 00000000
-b_0x06_f exception error @ 16: got 0000000a wanted 00000000
-b_0x06_f exception error @ 17: got 0000000a wanted 00000000
-b_0x06_f exception error @ 18: got 0000000a wanted 00000000
-b_0x06_f exception error @ 19: got 0000000a wanted 00000000
-b_0x06_f exception error @ 20: got 0000000a wanted 00000000
-b_0x06_f exception error @ 21: got 0000000a wanted 00000000
-b_0x06_f exception error @ 22: got 0000000a wanted 00000000
-b_0x06_f exception error @ 23: got 0000000a wanted 00000000
-b_0x06_f exception error @ 24: got 0000000a wanted 00000000

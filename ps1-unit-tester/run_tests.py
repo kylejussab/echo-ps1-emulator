@@ -43,6 +43,13 @@ import zlib
 SUITE_DIRECTORY = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIRECTORY = os.path.dirname(SUITE_DIRECTORY)
 
+# Discs the suite builds itself the first time a selected test needs one. A placeholder such as @cdrom-test-disc in a tiers.txt
+# argument is replaced by the disc's cue sheet. Each entry: (generator script in tools/, folder name under generated/, cue sheet name).
+# Every generator writes a generated.ok file last, so a half-written disc is rebuilt.
+GENERATED_DISCS = {
+	"@cdrom-test-disc": ("make_cdrom_test_disc.py", "cdrom-test-disc", "test.cue"),
+}
+
 FAILING_VERDICTS = {"FAIL", "LOG-DIFF", "VRAM-DIFF", "CRASH", "TIMEOUT", "NO-RESULT", "NO-SIDELOAD", "HOST-FAIL"}
 UNGRADED_VERDICTS = {"TIMING", "INFO"}
 PASSING_VERDICTS = {"PASS"} | UNGRADED_VERDICTS   # nothing is wrong with these
@@ -802,6 +809,28 @@ def build_runner(options, host_test_names):
 	return True
 
 
+def prepare_generated_discs(entries):
+	"""Builds the generated discs that the selected tests refer to (once, then they are reused) and puts their cue sheets into those tests' arguments."""
+	needed_placeholders = sorted({argument for entry in entries for argument in entry.runner_arguments if argument in GENERATED_DISCS})
+	cue_sheets = {}
+	for placeholder in needed_placeholders:
+		script_name, directory_name, cue_name = GENERATED_DISCS[placeholder]
+		script_path = os.path.join(SUITE_DIRECTORY, "tools", script_name)
+		output_directory = os.path.join(SUITE_DIRECTORY, "generated", directory_name)
+		if not os.path.isfile(os.path.join(output_directory, "generated.ok")):
+			if not os.path.isfile(script_path):
+				print("Missing %s, needed to build %s" % (os.path.relpath(script_path, PROJECT_DIRECTORY), directory_name))
+				return False
+			print("Building %s (first run only)..." % directory_name, flush=True)
+			if subprocess.run([sys.executable, script_path, "--output-directory", output_directory, "--force"]).returncode != 0:
+				print("Could not build " + directory_name)
+				return False
+		cue_sheets[placeholder] = os.path.join(output_directory, cue_name)
+	for entry in entries:
+		entry.runner_arguments = [cue_sheets.get(argument, argument) for argument in entry.runner_arguments]
+	return True
+
+
 def main():
 	parser = argparse.ArgumentParser(description="Run the PS1 test suite against the emulator core.")
 	parser.add_argument("filters", nargs="*", help="tier number or test-path substring (default: everything)")
@@ -846,6 +875,9 @@ def main():
 		return 2
 	if entries and not os.path.isdir(os.path.join(SUITE_DIRECTORY, "public-tests")):
 		print("ps1-unit-tester/public-tests/ not found. Run ps1-unit-tester/fetch_tests.sh first (see 'Getting the tests' in ps1-unit-tester/README.md).")
+		return 2
+
+	if not prepare_generated_discs(entries):
 		return 2
 
 	shutil.rmtree(options.results, ignore_errors=True)

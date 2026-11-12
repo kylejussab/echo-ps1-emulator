@@ -51,6 +51,11 @@ public:
     /// @param cycles The number of CPU cycles that have elapsed.
 	void advanceClock(int cycles);
 
+
+    /// @brief Returns and clears the CPU cycles that finished burst transfers still owe. A burst holds the bus, so the Bus adds these to the next clock advance (psx-spx, "CPU Operation during DMA").
+	/// @return CPU cycles the CPU was stalled for.
+	uint32_t takeStallCycles() { uint32_t cycles = stallCycles; stallCycles = 0; return cycles; }
+
 private:
 	struct Channel {
 		uint32_t memoryAddress = 0;
@@ -71,15 +76,31 @@ private:
 	static constexpr uint32_t TRIGGER_BIT = 0x10000000; // CHCR bit 28: manual start trigger (needed in sync mode 0)
     static constexpr uint32_t RAM_REGION_END = 0x00800000; // RAM mirrored across 8MB, the size with default memory settings
 
+    static constexpr uint32_t REGISTER_UNDOCUMENTED_F8 = 0x1F8010F8; // read-only, no documented purpose
+    static constexpr uint32_t REGISTER_UNDOCUMENTED_FC = 0x1F8010FC; // read-only, no documented purpose
+    static constexpr uint32_t UNDOCUMENTED_F8_POWER_ON = 0x7FFAC68B;
+    static constexpr uint32_t UNDOCUMENTED_F8_AFTER_TRANSFER = 0x7FE358D1;
+    static constexpr uint32_t UNDOCUMENTED_FC_VALUE = 0x00FFFFF7;
+
 	Bus* bus;
 	Channel channels[CHANNEL_COUNT];
 
     uint32_t controlRegister = 0x07654321; // Power-on value: channel N has priority N+1, every channel disabled, CPU priority 0
-	uint32_t interruptControlRegister = 0;
+    uint8_t channelPriorityOrder[CHANNEL_COUNT] = {0, 1, 2, 3, 4, 5, 6}; // channels sorted by DPCR priority, served first to last. Rebuilt on every DPCR write
+    uint32_t interruptControlRegister = 0;
 	std::vector<PendingCompletion> pendingCompletions;
+
+    /// @brief Reads 7FFAC68Bh until the first transfer completes, 7FE358D1h after that. Nothing is known about what it holds.
+	uint32_t undocumentedRegisterF8 = UNDOCUMENTED_F8_POWER_ON;
 
 	/// @brief A looping linked list never terminates on real hardware, so the transfer just stays busy. Detected by a node limit.
 	bool linkedListStalled = false;
+
+    /// @brief CPU cycles owed by burst transfers that already completed, see takeStallCycles().
+	uint32_t stallCycles = 0;
+
+	/// @brief psx-spx transfer rate of a channel in CPU clocks per 100h words, 0 for channels without a modelled rate.
+	static uint64_t clocksPer256Words(uint32_t channelIndex);
 
 
 	/// @brief The slow-path for advanceClock that processes actual DMA transfers and delayed completions.
@@ -98,6 +119,14 @@ private:
     void tryStartChannel(uint32_t channelIndex);
 
 
+    /// @brief Rebuilds channelPriorityOrder from the DPCR priority fields (bits 4n..4n+2, 0 = highest). Equal priorities go to the higher channel number (DMA6 highest, DMA0 lowest).
+    void updatePriorityOrder();
+
+
+    /// @brief Starts the CD-ROM channel if it is armed, enabled in DPCR and the drive has data. Called from advanceClockSlow, since the drive's sector delivery paces this channel.
+    void tryStartCDROMChannel();
+
+
     /// @brief Forcibly aborts an active transfer on a channel.
     /// @param channelIndex The DMA channel (0-6).
     void cancelTransfer(uint32_t channelIndex);
@@ -107,6 +136,10 @@ private:
     /// @param channelIndex The DMA channel (0-6).
     bool isChannelEnabledInDPCR(uint32_t channelIndex) const { return (controlRegister >> (channelIndex * 4 + 3)) & 1; }
 	
+
+    /// @brief The MADR step in bytes from CHCR bit 1 (0 = +4, 1 = -4).
+    static uint32_t addressStepBytes(const Channel& channel) { return (channel.channelControl & 0x2) ? static_cast<uint32_t>(-4) : 4u; }
+
 	
     /// @brief Reads a word from RAM for a transfer. An address outside RAM flags a bus error on the channel and reads as 0.
 	uint32_t readRAM(Channel& channel, uint32_t address);
@@ -124,7 +157,7 @@ private:
     /// @todo psx-spx: "outside RAM" is fixed at 8MB (RAM_REGION_END), which is only right with default memory settings. The real limit comes from the DRAM_CTRL bank sizes (1F801060h, see the RAM size register todo in Bus.cpp). A DMA read from outside RAM returns 0 here, the value the hardware returns is unknown.
 	uint32_t performGPUTransfer(bool directionToRAM);
 	uint32_t performOrderingTableClearTransfer();
-	void performCDROMTransfer();
+	uint32_t performCDROMTransfer();
 	uint32_t performSPUTransfer();
     uint32_t performMDECInTransfer();
 	uint32_t performMDECOutTransfer();

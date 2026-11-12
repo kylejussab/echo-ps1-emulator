@@ -7,8 +7,12 @@ echo-tests/bus_memory_map | PASS | 0
 echo-tests/bus_register_widths | PASS | 0
 echo-tests/disc_cue_parsing | PASS | 0
 echo-tests/disc_sector_reads | PASS | 0
+echo-tests/dma_cdrom | PASS | 0
 echo-tests/dma_interrupt_control | PASS | 0
+echo-tests/dma_priority | PASS | 0
+echo-tests/dma_timing | PASS | 0
 echo-tests/dma_transfers | PASS | 0
+echo-tests/dma_unknown_registers | PASS | 0
 echo-tests/gpu_command_parsing | PASS | 0
 echo-tests/gpu_environment | PASS | 0
 echo-tests/gpu_gp1_commands | PASS | 0
@@ -57,7 +61,7 @@ jaczekanski/spu/memory-transfer/memory-transfer.exe | PASS | 0
 jaczekanski/timer-dump/timer-dump.exe | TIMING | 0
 jaczekanski/timers/timers.exe | TIMING | 0
 pcsx-redux/basic/basic.ps-exe | PASS | 0
-pcsx-redux/cdrom/cdrom.ps-exe | FAIL | 126
+pcsx-redux/cdrom/cdrom.ps-exe | FAIL | 122
 pcsx-redux/cop-branch/cop-branch.ps-exe | CRASH | 0
 pcsx-redux/cop0/cop0.ps-exe | FAIL | 2
 pcsx-redux/cpu/cpu.ps-exe | PASS | 0

@@ -151,7 +151,7 @@ void Bus::write8(uint32_t address, uint8_t value) {
     }
 
     // Hardware Registers: Timers (0x1F801100 - 0x1F80113F)
-    /// @todo a byte store to a 32-bit I/O register behaves like a 32-bit store of the full GPR value (psx-spx, see the DMA todo in Bus::write16), but only the low byte reaches here, so the byte is written as the whole value whichever lane it targets.
+    // CPU byte stores reach the timers through cpuStore8 (full register value). This route is only for direct write8 callers.
     else if (address >= 0x1F801100 && address < 0x1F801140) {
         timers.write(address & ~3u, value);
     }
@@ -294,8 +294,14 @@ void Bus::write16(uint32_t address, uint16_t value) {
         sio1.write16(address, value);
     }
 
+    // Hardware Registers: DICR (0x1F8010F4 - 0x1F8010F7), a halfword is two byte lanes
+    else if (address >= 0x1F8010F4 && address < 0x1F8010F8) {
+        dma.write8(address, value & 0xFF);
+        dma.write8(address + 1, value >> 8);
+    }
+
     // Hardware Registers: Interrupts (0x1F801070)
-    /// @todo (bug): no DMA route in write16, so any 16-bit store to a DMA register hits the FATAL below. psx-spx (CPU spec): 8/16-bit stores to 32-bit I/O registers behave like a 32-bit store of the full GPR value (soundscope uses `sh` on DMA registers and hangs without it); see the CPU 8/16-bit store todos.
+    /// @todo 8/16-bit stores to the other 32-bit I/O registers (interrupt registers, memory control, GPU, MDEC) still only see the stored halfword. DMA and the timers are handled in cpuStore16 (see tryWideRegisterStore). Verify each register before adding it there, since the rule isn't known to hold for every I/O device (the SPU, for one, takes halfwords natively).
     else if (address == Hardware::REG_INTERRUPT_STATUS) {
         interruptStatus &= value;
     }
@@ -321,6 +327,18 @@ void Bus::write16(uint32_t address, uint16_t value) {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
         emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
     }
+}
+
+
+void Bus::cpuStore8(uint32_t address, uint32_t registerValue) {
+    if (tryWideRegisterStore(address, registerValue)) return;
+    write8(address, registerValue & 0xFF);
+}
+
+
+void Bus::cpuStore16(uint32_t address, uint32_t registerValue) {
+    if (tryWideRegisterStore(address, registerValue)) return;
+    write16(address, registerValue & 0xFFFF);
 }
 
 
@@ -542,10 +560,12 @@ void Bus::write32(uint32_t address, uint32_t value) {
 
 
 void Bus::advanceClock(int cycles) {
+    //cycles += static_cast<int>(dma.takeStallCycles()); // time spent stalled behind a burst DMA
+
     // Feed cycles to the CD-ROM state machine
     cdrom.advanceClock(cycles);
 
-    /// @todo psx-spx (dmachannels.md "CPU Operation during DMA", memorymap.md "Write queue"): the CPU keeps running during DMA only on cache/scratchpad/COP0/GTE plus the 4-entry write queue. Any RAM or I/O read (including reads of the DMA registers themselves, so a CHCR bit 24 polling loop would see a finished burst at once), or a 5th queued write, stalls it until the DMA finishes. It resumes between SyncMode 1 blocks, SyncMode 2 nodes and chopping windows. DMA here runs instantly inside the CHCR write, so the CPU never stalls. Needs a "DMA busy until cycle N" the CPU can query (Bus::read32's RAM path / advanceClock). The write queue exists only in KUSEG/KSEG0 and any KSEG1 access flushes the whole queue first, so this also needs the unmasked address (see the segment masking todo in Bus::read8).
+    /// @todo psx-spx (dmachannels.md "CPU Operation during DMA", memorymap.md "Write queue"): burst transfers now stall the CPU for their full duration (see the top of this function), but the CPU really keeps running during DMA while it only touches cache, scratchpad, COP0 and GTE, plus the 4-entry write queue. Only a RAM or I/O read (including reads of the DMA registers themselves) or a 5th queued write stalls it, and it resumes between SyncMode 1 blocks, SyncMode 2 nodes and chopping windows. Here the stall is charged unconditionally on the next clock tick, and slice and linked-list transfers still run as one lump. Modelling the rest needs a "DMA busy until cycle N" that the CPU can query on RAM/I/O reads. The write queue exists only in KUSEG/KSEG0 and any KSEG1 access flushes the whole queue first, so it also needs the unmasked address (see the segment masking todo in Bus::read8). CD-ROM bursts are not charged yet, see the rate table in DMA::clocksPer256Words.
     dma.advanceClock(cycles);
 
     bool currentCDROMInt = cdrom.checkInterrupt();
@@ -583,3 +603,24 @@ void Bus::advanceClock(int cycles) {
     spu.advanceClock(cycles);
 };
 
+
+/// @todo psx-spx (CPU spec): only "certain" 32-bit I/O registers take the full GPR value on an 8/16-bit store, and the doc doesn't list them. Known so far: DICR byte stores are lane based (RE2), and soundscope's `sh` stores to DMA registers need the full value (which registers is unknown). Everything else routed here is a guess. Narrow the list as tests or games show which registers behave which way.
+bool Bus::tryWideRegisterStore(uint32_t address, uint32_t registerValue) {
+    uint32_t physicalAddress = address & 0x1FFFFFFF; // KSEG masking, see the segment masking todo in Bus::read8
+    uint32_t alignedAddress = physicalAddress & ~3u;
+
+    // DMA (0x1F801080 - 0x1F8010FF), except DICR. RE2 stores the DICR channel-enable byte with SB (1F8010F6) and needs it to land in that byte lane only, a full-register write zeroes the other lanes.
+    bool isInterruptControl = physicalAddress >= 0x1F8010F4 && physicalAddress < 0x1F8010F8;
+    if (physicalAddress >= 0x1F801080 && physicalAddress <= 0x1F8010FF && !isInterruptControl) {
+        dma.write32(alignedAddress, registerValue);
+        return true;
+    }
+
+    // Timers (0x1F801100 - 0x1F80113F)
+    if (physicalAddress >= 0x1F801100 && physicalAddress < 0x1F801140) {
+        timers.write(alignedAddress, registerValue);
+        return true;
+    }
+
+    return false;
+}

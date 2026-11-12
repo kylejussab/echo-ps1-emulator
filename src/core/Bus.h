@@ -64,6 +64,18 @@ public:
     void write16(uint32_t address, uint16_t value);
 
 
+    /// @brief CPU entry point for SB. For 8/16-bit stores to I/O registers hardware puts all 32 bits of the GPR on the bus (psx-spx, CPU spec), so DMA registers receive a 32-bit write of the full register value. Every other address is a plain 8-bit write.
+    /// @param address The address of the store.
+    /// @param registerValue The full value of the GPR being stored, not just the low byte.
+    void cpuStore8(uint32_t address, uint32_t registerValue);
+
+
+    /// @brief CPU entry point for SH, see cpuStore8.
+    /// @param address The halfword-aligned address of the store.
+    /// @param registerValue The full value of the GPR being stored, not just the low halfword.
+    void cpuStore16(uint32_t address, uint32_t registerValue);
+
+
     /// @brief Reads a 32-bit value from the physical memory map (must be word-aligned).
     /// @param address The 32-bit physical memory address.
     /// @return The 32-bit value read from the target device.
@@ -89,6 +101,10 @@ public:
     /// @brief Flags a specific hardware interrupt to be processed.
     /// @param interruptBit The bitmask corresponding to the hardware component (e.g., IRQ_VBLANK).
     void triggerHardwareInterrupt(uint16_t interruptBit)  { interruptStatus |= interruptBit; };
+
+
+    /// @brief Gets the raw BCC (BIU/Cache Configuration, FFFE0130h) value, which the CPU reads for the i-cache enable, TAG mode and IBLKSZ bits.
+    uint32_t getCacheControlRegister() const { return cacheControlRegister; }
 
 private:
     GPU gpu;
@@ -118,6 +134,13 @@ private:
 
     // Video mode last selected through GP1 (08h) bit 3: false = NTSC, true = PAL. Drives the timers' scanline length.
     bool palMode = false;
+
+
+    /// @brief Handles a CPU 8/16-bit store to a 32-bit I/O register, which hardware executes as a 32-bit store of the full GPR value (psx-spx, CPU spec).
+    /// @param address The address of the store.
+    /// @param registerValue The full value of the GPR being stored.
+    /// @return True if the address belongs to such a register and the store was handled, false if the caller should do a normal byte/halfword write.
+    bool tryWideRegisterStore(uint32_t address, uint32_t registerValue);
     
     
     /// @brief Checks if a physical address belongs to an unconnected expansion region.
