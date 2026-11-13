@@ -1,5 +1,6 @@
 // How long a paced DMA transfer stays busy, measured on channel 2 (GPU) in linked-list mode. The list is made of GP0 NOP words (00000000h), so the
 // GPU draws nothing and no BIOS is needed. Bit 24 of CHCR is set while the transfer runs and cleared, with the channel's DICR flag set, when it completes.
+// GP1(04h) is set so the channel’s request is up.
 //
 // What is checked is what the stable psx-spx page "DMA Channels" documents in its transfer-rate table: DMA2 (GPU) moves 1 clk per word, which the
 // page writes as 0110h clks per 100h words (the extra 10h is the DRAM hyper page row loading, "17 clks per 16 words"). So 128 words take 110h/2 = 88h
@@ -35,6 +36,9 @@ constexpr uint32_t FIRST_NODE = 0x1000;
 constexpr uint32_t SECOND_NODE = 0x2000;
 constexpr uint32_t END_MARKER = 0x00FFFFFF;
 
+constexpr uint32_t GPU_GP1 = 0x1F801814;
+constexpr uint32_t GP1_DMA_CPU_TO_GP0 = 0x04000002;  // GP1(04h), DMA direction 2
+
 // Two nodes of `wordsPerNode` NOP words each: 2 * wordsPerNode words in all
 void buildNopList(Bus& bus, uint32_t wordsPerNode) {
 	bus.write32(FIRST_NODE, (wordsPerNode << 24) | SECOND_NODE);
@@ -52,6 +56,7 @@ void checkListDuration(uint32_t wordsPerNode, int expectedCycles) {
 	buildNopList(bus, wordsPerNode);
 	bus.write32(DPCR, bus.read32(DPCR) | CHANNEL_2_ENABLE);
 	bus.write32(DICR, DICR_MASTER_ENABLE | DICR_CHANNEL_2_ENABLE);
+	bus.write32(GPU_GP1, GP1_DMA_CPU_TO_GP0);   // otherwise the GPU holds its DMA request low and channel 2 waits
 	bus.write32(GPU_MADR, FIRST_NODE);
 	bus.write32(GPU_BCR, 0);
 	bus.write32(GPU_CHCR, CHCR_LIST_START);

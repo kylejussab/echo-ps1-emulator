@@ -10,6 +10,7 @@
 #include "support/synthetic_disc.h"
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -48,8 +49,12 @@ struct ReadResult {
 	bool overran = false;   // wrote past the 2352 bytes
 };
 
+// Which sector the generator wrote at disc sector `lba`. Normally the same number; a disc whose files lose their leading sectors (see checkMultiFile) maps differently.
+using MarkerOf = std::function<uint32_t(uint32_t)>;
+const MarkerOf SAME_NUMBER = [](uint32_t lba) { return lba; };
+
 // Reads sector `lba` and compares all 2352 bytes with what the generator wrote for it
-ReadResult readAndCompare(Disc& disc, uint32_t lba) {
+ReadResult readAndCompare(Disc& disc, uint32_t lba, const MarkerOf& markerOf = SAME_NUMBER) {
 	ReadResult result;
 	std::vector<uint8_t> buffer(SECTOR_SIZE + GUARD_BYTES, GUARD_VALUE);
 	{
@@ -57,7 +62,7 @@ ReadResult readAndCompare(Disc& disc, uint32_t lba) {
 		result.read = disc.readSector(lba, buffer.data());
 	}
 	if (!result.read) return result;
-	std::vector<uint8_t> expected = synthetic_disc::expectedSector(lba);
+	std::vector<uint8_t> expected = synthetic_disc::expectedSector(markerOf(lba));
 	for (uint32_t offset = 0; offset < SECTOR_SIZE; offset++) {
 		if (buffer[offset] != expected[offset]) {
 			result.mismatch = "byte " + std::to_string(offset) + " is " + hex(buffer[offset], 2) + ", expected " + hex(expected[offset], 2)
@@ -75,8 +80,8 @@ ReadResult readAndCompare(Disc& disc, uint32_t lba) {
 }
 
 // One check for one sector
-void checkSector(Disc& disc, uint32_t lba, const std::string& name) {
-	ReadResult result = readAndCompare(disc, lba);
+void checkSector(Disc& disc, uint32_t lba, const std::string& name, const MarkerOf& markerOf = SAME_NUMBER) {
+	ReadResult result = readAndCompare(disc, lba, markerOf);
 	if (!result.read) {
 		check(false, name, "readSector returned false");
 	} else {
@@ -85,9 +90,9 @@ void checkSector(Disc& disc, uint32_t lba, const std::string& name) {
 }
 
 // One check for a run of sectors: reports the first one that is wrong
-void checkSectorRange(Disc& disc, uint32_t first, uint32_t count, const std::string& name) {
+void checkSectorRange(Disc& disc, uint32_t first, uint32_t count, const std::string& name, const MarkerOf& markerOf = SAME_NUMBER) {
 	for (uint32_t lba = first; lba < first + count; lba++) {
-		ReadResult result = readAndCompare(disc, lba);
+		ReadResult result = readAndCompare(disc, lba, markerOf);
 		if (!result.read || !result.mismatch.empty() || result.overran) {
 			std::string reason = !result.read ? "readSector returned false" : !result.mismatch.empty() ? result.mismatch : "wrote past the end of the buffer";
 			check(false, name, "sector " + std::to_string(lba) + ": " + reason);
@@ -162,7 +167,10 @@ void checkTruncatedImage() {
 	check(readFails(disc, 100), "truncated: the 1000-byte stub at the end is not returned as a sector");
 }
 
-// A BIN per track: sector numbers count across all the files, each file starting where the previous one ended
+// A BIN per track: sector numbers count across all the files, each file starting where the previous one ended.
+// The exception is a file after the first whose first INDEX is not at its start (last.bin: INDEX 01 00:01:00, no INDEX 00): its leading 75 sectors are
+// not on the disc, so disc sector 360 is the 76th sector of last.bin (the one the generator numbered 435). Real hardware does the same, see checkMultiFile in
+// disc_cue_parsing.cpp.
 void checkMultiFile() {
 	Workspace workspace;
 	if (!check(workspace.ok(), "multi-file: could create a temporary directory")) return;
@@ -180,19 +188,20 @@ void checkMultiFile() {
 	}));
 	Disc disc;
 	if (!check(load(disc, cuePath), "multi-file: the CUE loads")) return;
+	const MarkerOf onDisc = [](uint32_t lba) { return lba < 360 ? lba : lba + 75; };
 
-	checkSector(disc, 0, "multi-file: sector 0 (first sector of the first file)");
-	checkSector(disc, 59, "multi-file: sector 59 (last sector of the first file)");
-	checkSector(disc, 60, "multi-file: sector 60 (first sector of the second file)");
-	checkSector(disc, 359, "multi-file: sector 359 (last sector of the second file)");
-	checkSector(disc, 360, "multi-file: sector 360 (first sector of the third file)");
-	checkSector(disc, 459, "multi-file: sector 459 (the last on the disc)");
-	checkSectorRange(disc, 0, 460, "multi-file: every one of the 460 sectors reads back as itself");
+	checkSector(disc, 0, "multi-file: sector 0 (first sector of the first file)", onDisc);
+	checkSector(disc, 59, "multi-file: sector 59 (last sector of the first file)", onDisc);
+	checkSector(disc, 60, "multi-file: sector 60 (first sector of the second file)", onDisc);
+	checkSector(disc, 359, "multi-file: sector 359 (last sector of the second file)", onDisc);
+	checkSector(disc, 360, "multi-file: sector 360 (first sector of the third file that is on the disc: its 76th)", onDisc);
+	checkSector(disc, 384, "multi-file: sector 384 (the last on the disc)", onDisc);
+	checkSectorRange(disc, 0, 385, "multi-file: every one of the 385 sectors reads back as the sector that belongs there", onDisc);
 
 	bool scatteredOk = true;
 	std::string details;
-	for (uint32_t lba : {459u, 0u, 360u, 59u, 60u, 359u, 200u, 10u, 400u}) {
-		ReadResult result = readAndCompare(disc, lba);
+	for (uint32_t lba : {384u, 0u, 360u, 59u, 60u, 359u, 200u, 10u, 380u}) {
+		ReadResult result = readAndCompare(disc, lba, onDisc);
 		if (!result.read || !result.mismatch.empty()) {
 			scatteredOk = false;
 			details = "sector " + std::to_string(lba) + ": " + (result.read ? result.mismatch : "readSector returned false");
@@ -201,8 +210,28 @@ void checkMultiFile() {
 	}
 	check(scatteredOk, "multi-file: jumping between files in any order reads the right sectors", details);
 
-	check(readFails(disc, 460), "multi-file: the sector just past the end of the last file cannot be read");
+	check(readFails(disc, 385), "multi-file: the sector just past the end of the last file cannot be read");
+	check(readFails(disc, 459), "multi-file: the sector number the last file would have reached without the cut is past the end");
 	check(readFails(disc, 0xFFFFFFFFu), "multi-file: the largest sector number cannot be read");
+}
+
+// A cut larger than the start of its file must not wrap around: the sector number is added to the cut, and a huge one used to come back as a small offset
+void checkCutDoesNotWrap() {
+	Workspace workspace;
+	if (!check(workspace.ok(), "cut: could create a temporary directory")) return;
+	workspace.writeBin("data.bin", 0, 20);
+	workspace.writeBin("audio.bin", 20, 200);
+	std::string cuePath = workspace.writeCue("game.cue", joinLines({
+		"FILE \"data.bin\" BINARY", "  TRACK 01 MODE2/2352", "    INDEX 01 00:00:00",
+		"FILE \"audio.bin\" BINARY", "  TRACK 02 AUDIO", "    INDEX 01 00:02:00",
+	}));
+	Disc disc;
+	if (!check(load(disc, cuePath), "cut: the CUE loads")) return;
+	const MarkerOf onDisc = [](uint32_t lba) { return lba < 20 ? lba : lba + 150; };
+	checkEqual(disc.getTotalSectors(), 70, "cut: 20 + (200 - 150)");
+	checkSectorRange(disc, 0, 70, "cut: every sector of a disc whose cut is bigger than its file's start reads back correctly", onDisc);
+	check(readFails(disc, 70), "cut: the sector just past the end cannot be read");
+	check(readFails(disc, 0xFFFFFFFFu), "cut: the largest sector number cannot be read (it must not wrap into the file)");
 }
 
 // The type in the cue says how the sectors are meant to be used, not how they are read: a MODE1/2352 image reads like any other
@@ -242,6 +271,7 @@ int main() {
 	checkSingleBin();
 	checkTruncatedImage();
 	checkMultiFile();
+	checkCutDoesNotWrap();
 	checkOtherSectorTypes();
 	checkNothingToRead();
 	return echo_check::finish();

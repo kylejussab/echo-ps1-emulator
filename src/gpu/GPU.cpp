@@ -503,7 +503,7 @@ void GPU::beginNewCommand(uint32_t value) {
             break;
 		}
         default: {
-            std::cout << "WARNING: Game sent invalid GP0 command " << std::dec << static_cast<int>(commandType) << " (decimal). Hardware ignores this." << std::endl;
+            std::cout << "WARNING: Game sent invalid GP0 command " << std::dec << static_cast<int>(commandType) << " (decimal). Hardware ignores this." << std::endl;            
             parametersRemaining = 0;
             wordsRemaining = 0;
             break;

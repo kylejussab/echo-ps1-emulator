@@ -71,7 +71,12 @@ void CPU::step() {
 
     currentProgramCounter = programCounter;
 
-    /// @todo (bug): if (programCounter & 3), raise AdEL (ExcCode 0x04) with EPC = the bad address. JR/JALR to an unaligned target is never checked (psx-spx: AdEL on the next fetch).
+    if (programCounter & 3) {
+        triggerAddressError(0x04, programCounter);
+        setRegister(registerToUpdate, valueToUpdate); // the load that was in flight still completes
+        bus->advanceClock(1);
+        return;
+    }
     
     // Bus Error on Instruction fetch (ExcCode 6). Hardware-verified by ps1-tests cpu/code-in-io for exactly these three places:
     // scratchpad, the interrupt registers and MDEC. Fetching from the SPU registers, DMA0 and the DMA control register does NOT
@@ -400,11 +405,11 @@ void CPU::execute(uint32_t instruction) {
                 case 0x10: { // BLTZAL (Branch if Less Than Zero And Link)
                     nextIsDelaySlot = true;
 
-                    /// @todo (bug): if registerSource == 31, the comparison must use $ra's value from BEFORE linking (according to psx-spx). Read/compare first, then call setRegister(31, ...).
+                    bool branchTaken = static_cast<int32_t>(getRegister(registerSource)) < 0;
 
-                    setRegister(31, programCounter + Hardware::INSTRUCTION_SIZE); 
-                    
-                    if (static_cast<int32_t>(getRegister(registerSource)) < 0) {
+                    setRegister(31, programCounter + Hardware::INSTRUCTION_SIZE);
+
+                    if (branchTaken) {
                         nextProgramCounter = programCounter + offset;
                     }
                     break;
@@ -412,11 +417,11 @@ void CPU::execute(uint32_t instruction) {
                 case 0x11: { // BGEZAL (Branch if Greater Than or Equal to Zero And Link)
                     nextIsDelaySlot = true;
 
-                    /// @todo (bug): if registerSource == 31, the comparison must use $ra's value from BEFORE linking (according to psx-spx). Read/compare first, then call setRegister(31, ...).
+                    bool branchTaken = static_cast<int32_t>(getRegister(registerSource)) >= 0;
 
-                    setRegister(31, programCounter + Hardware::INSTRUCTION_SIZE); 
-                    
-                    if (static_cast<int32_t>(getRegister(registerSource)) >= 0) {
+                    setRegister(31, programCounter + Hardware::INSTRUCTION_SIZE);
+
+                    if (branchTaken) {
                         nextProgramCounter = programCounter + offset;
                     }
                     break;
@@ -497,12 +502,20 @@ void CPU::execute(uint32_t instruction) {
             break;
         }
         case 0x08: { // ADDI (Add Immediate)
-            /// @todo (bug): raise Ovf (triggerException(0x0C)) on signed overflow like ADD does. Currently wraps silently.
             uint32_t registerSource = (instruction >> 21) & 0x1F;
             uint32_t registerTarget = (instruction >> 16) & 0x1F;
             int32_t immediate = signExtend16(instruction & 0xFFFF);
 
-            setRegister(registerTarget, getRegister(registerSource) + immediate);
+            uint32_t first = getRegister(registerSource);
+            uint32_t second = static_cast<uint32_t>(immediate);
+            uint32_t result = first + second;
+
+            if (~(first ^ second) & (first ^ result) & 0x80000000) {
+                triggerException(0x0C);
+            }
+            else {
+                setRegister(registerTarget, result);
+            }
             break;
         }
         case 0x09: { // ADDIU (Add Unsigned Immediate)
@@ -622,10 +635,13 @@ void CPU::execute(uint32_t instruction) {
                     break;
                 }
                 default: {
-                    /// @todo (bug): psx-spx says CFC0/CTC0 (rs=2/6) and BC0F/BC0T (rs=8) are unsupported and raise Coprocessor Unusable (ExcCode 0Bh). This prints and exit(1)s instead (fine while debugging, same reasoning as the R-type RI todo).
-
                     // Hardware-verified (ps1-tests cpu/cop): unknown COP0 "CO" commands (rs >= 0x10) do nothing
                     if (coprocessorOopcode >= 0x10) break;
+
+                    if (coprocessorOopcode == 0x02 || coprocessorOopcode == 0x06 || coprocessorOopcode == 0x08) {
+                        triggerCoprocessorUnusable(0);
+                        break;
+                    }
 
                     emulatorFatal(FatalCategory::Cpu, FatalMessage() << "Unimplemented COP0 instruction: " << std::hex << coprocessorOopcode << " at PC: 0x" << std::hex << (programCounter - Hardware::INSTRUCTION_SIZE));
                 }
@@ -655,7 +671,8 @@ void CPU::execute(uint32_t instruction) {
 
                     uint32_t registerTarget = (instruction >> 16) & 0x1F;
                     uint32_t gteRegister = (instruction >> 11) & 0x1F;
-                    setRegister(registerTarget, gte.readDataRegister(gteRegister));
+                    pendingLoadRegister = registerTarget;
+                    pendingLoadValue = gte.readDataRegister(gteRegister);
                     break;
                 }
                 case 0x02: { // CFC2 (Move From Coprocessor 2 Control Register)
@@ -664,7 +681,8 @@ void CPU::execute(uint32_t instruction) {
 
                     uint32_t registerTarget = (instruction >> 16) & 0x1F;
                     uint32_t gteRegister = (instruction >> 11) & 0x1F;
-                    setRegister(registerTarget, gte.readControlRegister(gteRegister));
+                    pendingLoadRegister = registerTarget;
+                    pendingLoadValue = gte.readControlRegister(gteRegister);
                     break;
                 }
                 case 0x04: { // MTC2 (Move To Coprocessor 2 Data Register)
@@ -713,7 +731,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 1) {
-                triggerException(0x04); // AdEL: Address Error (Load)
+                triggerAddressError(0x04, address);
                 break;
             }
 
@@ -758,7 +776,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 3) {
-                triggerException(0x04); // AdEL: Address Error (Load)
+                triggerAddressError(0x04, address);
                 break;
             }
 
@@ -792,7 +810,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 1) {
-                triggerException(0x04); // AdEL: Address Error (Load)
+                triggerAddressError(0x04, address);
                 break;
             }
 
@@ -845,7 +863,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 1) {
-                triggerException(0x05); // AdES: Address Error (Store)
+                triggerAddressError(0x05, address);
                 break;
             }
 
@@ -881,7 +899,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 3) {
-                triggerException(0x05); // AdES: Address Error (Store)
+                triggerAddressError(0x05, address);
                 break;
             }
 
@@ -912,7 +930,11 @@ void CPU::execute(uint32_t instruction) {
             break;
         }
         /// @todo (bug): psx-spx says LWC0/SWC0 are unsupported and ALWAYS raise Coprocessor Unusable (ExcCode 0Bh). Here CpU only fires when CU0 is clear. If this was hardware-verified, replace this todo with a "hardware-verified" note.
-        case 0x30: case 0x31: case 0x33:   // LWC0/1/3
+        case 0x30: { // LWC0 (unsupported and always raises CpU)
+            triggerCoprocessorUnusable(0);
+            break;
+        }
+        case 0x31: case 0x33:   // LWC0/1/3
         case 0x38: case 0x39: case 0x3B: { // SWC0/1/3
             uint32_t coprocessorNumber = (instruction >> 26) & 0x3;
             if (!isCoprocessorEnabled(coprocessorNumber)) triggerCoprocessorUnusable(coprocessorNumber);
@@ -926,7 +948,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 3) {
-                triggerException(0x04); // AdEL
+                triggerAddressError(0x04, address);
                 break;
             }
 
@@ -941,7 +963,7 @@ void CPU::execute(uint32_t instruction) {
             uint32_t address = getRegister(registerSource) + immediate;
 
             if (address & 3) {
-                triggerException(0x05); // AdES
+                triggerAddressError(0x05, address);
                 break;
             }
 
@@ -1056,8 +1078,13 @@ void CPU::triggerHardwareInterrupt() {
 }
 
 
+void CPU::triggerAddressError(uint32_t cause, uint32_t badVirtualAddress) {
+    coprocessor0Registers[8] = badVirtualAddress;
+    triggerException(cause);
+}
+
+
 void CPU::chargeLoad(uint32_t address) {
-    // RAM and mirrors only; scratchpad and I/O untouched
     if ((address & 0x1FFFFFFF) < 0x00800000) bus->advanceClock(Hardware::RAM_LOAD_EXTRA_CYCLES);
 }
 

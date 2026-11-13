@@ -39,6 +39,9 @@ constexpr uint32_t MASTER_ENABLE = 1u << 23;
 constexpr uint32_t MASTER_FLAG = 1u << 31;
 constexpr uint32_t WRITABLE_BITS = 0x00FF807F;      // bits 0-6, 15 and 16-23. 7-14 are unused, 24-30 clear by writing 1, 31 is read only
 
+constexpr uint32_t GPU_GP1 = 0x1F801814;
+constexpr uint32_t GP1_DMA_CPU_TO_GP0 = 0x04000002;  // GP1(04h), DMA direction 2
+
 constexpr uint32_t enableBit(int channel) { return 1u << (16 + channel); }
 constexpr uint32_t flagBit(int channel) { return 1u << (24 + channel); }
 
@@ -170,6 +173,7 @@ void checkFlagFollowsChannel() {
 	const uint32_t channel2 = CHANNEL_REGISTERS + 2 * 0x10;
 	bus.write32(0x1000, 0x00FFFFFF);                        // a linked list of one node: no words, and the end marker
 	bus.write32(DPCR, bus.read32(DPCR) | (1u << 11));       // channel 2 master enable
+	bus.write32(GPU_GP1, GP1_DMA_CPU_TO_GP0);   // otherwise the GPU holds its DMA request low and channel 2 waits
 	bus.write32(DICR, MASTER_ENABLE | enableBit(2));
 	bus.write32(channel2, 0x00001000);
 	bus.write32(channel2 + 4, 0);

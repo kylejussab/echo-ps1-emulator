@@ -99,8 +99,11 @@ private:
     /// @brief CPU cycles owed by burst transfers that already completed, see takeStallCycles().
 	uint32_t stallCycles = 0;
 
+    /// @brief Bit n set: channel n (0 or 2) was started but its device isn't requesting yet. advanceClockSlow retries it.
+	uint8_t waitingForRequest = 0;
+
 	/// @brief psx-spx transfer rate of a channel in CPU clocks per 100h words, 0 for channels without a modelled rate.
-	static uint64_t clocksPer256Words(uint32_t channelIndex);
+	uint64_t clocksPer256Words(uint32_t channelIndex) const;
 
 
 	/// @brief The slow-path for advanceClock that processes actual DMA transfers and delayed completions.

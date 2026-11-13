@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -100,11 +101,13 @@ bool Disc::loadCue(const std::string& cuePath) {
 
     uint32_t globalLogicalBlockAddress = 0;
     uint32_t currentFileStartLogicalBlockAddress = 0;
+    uint32_t currentFileCutSectors = 0;
     std::string lastFilename;
     TrackType previousTrackType = TrackType::Unknown;
 
     for (auto& track : tracks) {
         if (track.filename != lastFilename) {
+            const std::string lastFilenameBeforeThisTrack = lastFilename;
             currentFileStartLogicalBlockAddress = globalLogicalBlockAddress;
             lastFilename = track.filename;
 
@@ -116,19 +119,29 @@ bool Disc::loadCue(const std::string& cuePath) {
 				totalSectors = 0;
 				return false;
 			}
-            globalLogicalBlockAddress += static_cast<uint32_t>(fileSize / 2352);
+            // In a file AFTER the first, the first INDEX of its first track may sit after the start of the file (e.g. INDEX 01 00:02:00 with no INDEX 00).
+            // Those leading sectors are cut: they are not on the disc timeline. Real hardware (cdlGetTD12/25/0 in the pcsx-redux tests) and pcsx-redux's cue parser agree on this.
+            // The first file is never cut, so a single BIN keeps INDEX 01 == its sector (INDEX 01 00:02:00 means sector 150).
+            /// @todo (accuracy): pcsx-redux's parser also cuts the first file; no hardware measurement covers that case, so it keeps the old behaviour.
+            const uint32_t fileSectors = static_cast<uint32_t>(fileSize / 2352);
+            const bool isFirstFile = lastFilenameBeforeThisTrack.empty();
+            currentFileCutSectors = isFirstFile ? 0 : std::min(fileSectors, track.hasIndex0 ? track.index0LogicalBlockAddress : track.indexLogicalBlockAddress);
+            globalLogicalBlockAddress += fileSectors - currentFileCutSectors;
         }
         track.fileStartLogicalBlockAddress = currentFileStartLogicalBlockAddress;
+        track.fileCutSectors = currentFileCutSectors;
+        const uint32_t index1Relative = track.indexLogicalBlockAddress > currentFileCutSectors ? track.indexLogicalBlockAddress - currentFileCutSectors : 0;
+        const uint32_t index0Relative = track.index0LogicalBlockAddress > currentFileCutSectors ? track.index0LogicalBlockAddress - currentFileCutSectors : 0;
 
         // INDEX 01 is relative to the start of the track's file. In a single-BIN image that is the real track start,
         // in a multi-BIN image it is the pregap length when the file includes the pregap (usually 00:02:00 for audio).
-        track.startLogicalBlockAddress = currentFileStartLogicalBlockAddress + track.indexLogicalBlockAddress;
+        track.startLogicalBlockAddress = currentFileStartLogicalBlockAddress + index1Relative;
 
         // Where the track's pregap (index 00) begins. The drive reports sectors in here as THIS track, index 0.
         if (track.hasIndex0) {
-            track.pregapStartLogicalBlockAddress = currentFileStartLogicalBlockAddress + track.index0LogicalBlockAddress;
+            track.pregapStartLogicalBlockAddress = currentFileStartLogicalBlockAddress + index0Relative;
         }
-        else if (track.type == TrackType::Audio && previousTrackType == TrackType::Mode2_2352 && track.indexLogicalBlockAddress >= 150) {
+        else if (track.type == TrackType::Audio && previousTrackType == TrackType::Mode2_2352 && index1Relative >= 150) {
             track.pregapStartLogicalBlockAddress = track.startLogicalBlockAddress - 150; // no INDEX 00 in the cue, but audio after data always has a 2 second pregap
         }
         else {
@@ -206,7 +219,7 @@ bool Disc::readSector(uint32_t logicalBlockAddress, uint8_t* destination2352) {
 
     // Calculate offset relative to the start of THIS file
     uint32_t logicalBlockAddressOffsetWithinFile = logicalBlockAddress - fileStartLogicalBlockAddress;
-    uint64_t byteOffset = static_cast<uint64_t>(logicalBlockAddressOffsetWithinFile) * 2352;
+    uint64_t byteOffset = (static_cast<uint64_t>(logicalBlockAddressOffsetWithinFile) + targetTrack->fileCutSectors) * 2352; // 64-bit before adding the cut: a huge sector number must not wrap into the file
 
     trackFile.seekg(byteOffset, std::ios::beg);
     trackFile.read(reinterpret_cast<char*>(destination2352), 2352);

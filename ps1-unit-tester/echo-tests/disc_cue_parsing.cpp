@@ -51,7 +51,7 @@ struct ExpectedTrack {
 	Disc::TrackType type;
 	uint32_t indexInFile;   // INDEX 01 as written in the cue
 	uint32_t fileStart;     // first sector of the track's file on the disc
-	uint32_t start;         // fileStart + indexInFile
+	uint32_t start;         // fileStart + indexInFile - (sectors cut off the start of a file that is not the first, see checkMultiFileLayout)
 	std::string filename;
 };
 
@@ -273,6 +273,9 @@ void checkTrackTypes() {
 
 // A BIN per track, the usual layout of a rip with audio: the files are laid end to end, and a track's sector number is its file's start plus its INDEX 01.
 // Two tracks share the second file, and the audio file includes its 2-second pregap (INDEX 00 at 00:00:00, INDEX 01 at 00:02:00).
+// The exception is a file after the first whose first INDEX is not at its start (track 4: INDEX 01 00:01:00 and no INDEX 00): those leading sectors
+// are not on the disc. Real hardware agrees with this (the pcsx-redux cdlGetTD12/25/0 tests, on a disc whose audio files all start like this),
+// and so does pcsx-redux's own cue parser. The first file is never cut.
 void checkMultiFileLayout() {
 	Workspace workspace;
 	if (!check(workspace.ok(), "multi-file: could create a temporary directory")) return;
@@ -296,15 +299,15 @@ void checkMultiFileLayout() {
 	Disc disc;
 	if (!check(load(disc, cuePath), "multi-file: the CUE loads")) return;
 	checkEqual(disc.getTrackCount(), 4, "multi-file: four tracks");
-	checkEqual(disc.getTotalSectors(), 460, "multi-file: the total is the sum of the three files (60 + 300 + 100)");
+	checkEqual(disc.getTotalSectors(), 385, "multi-file: the total is the sum of the three files minus the 75 sectors cut off the start of the last one (60 + 300 + 100 - 75)");
 	checkTrack(disc, {1, Disc::TrackType::Mode2_2352, 0, 0, 0, workspace.path("data.bin")}, "multi-file");
 	checkTrack(disc, {2, Disc::TrackType::Audio, 150, 60, 210, workspace.path("audio.bin")}, "multi-file");
 	checkTrack(disc, {3, Disc::TrackType::Audio, 225, 60, 285, workspace.path("audio.bin")}, "multi-file");
-	checkTrack(disc, {4, Disc::TrackType::Audio, 75, 360, 435, workspace.path("last.bin")}, "multi-file");
+	checkTrack(disc, {4, Disc::TrackType::Audio, 75, 360, 360, workspace.path("last.bin")}, "multi-file (INDEX 01 is 75 sectors into last.bin, but those 75 are cut: the track starts where the file does)");
 	checkPregapStart(disc, 1, 0, "multi-file");
 	checkPregapStart(disc, 2, 60, "multi-file (INDEX 00 at 00:00:00 of audio.bin, which starts at sector 60)");
 	checkPregapStart(disc, 3, 285, "multi-file (no INDEX 00, audio after audio)");
-	checkPregapStart(disc, 4, 435, "multi-file (a new file, no INDEX 00, audio after audio)");
+	checkPregapStart(disc, 4, 360, "multi-file (a new file, no INDEX 00, audio after audio: no pregap, the track starts where the file does)");
 }
 
 // Loading a second cue replaces the first one completely
@@ -398,7 +401,8 @@ void checkPregapWithoutIndex00() {
 			checkPregapStart(disc, 2, 225, "no INDEX 00, single BIN (a 2 second pregap is assumed after a data track)");
 		}
 	}
-	{	// A BIN per track, the audio file starts with its pregap (INDEX 01 at 00:02:00) but the cue has no INDEX 00: the pregap is the start of the file
+	{	// A BIN per track, the audio file starts with its pregap (INDEX 01 at 00:02:00) but the cue has no INDEX 00: those 150 sectors are cut, they are not on the disc
+		// (what the hardware tests expect: the audio files of the pcsx-redux test disc are all like this, and a track takes 240 sectors there, not 390)
 		std::string cuePath = workspace.writeCue("pregap-in-file.cue", joinLines({
 			"FILE \"data.bin\" BINARY",
 			"  TRACK 01 MODE2/2352",
@@ -409,8 +413,9 @@ void checkPregapWithoutIndex00() {
 		}));
 		Disc disc;
 		if (check(load(disc, cuePath), "no INDEX 00, pregap in the file: the CUE loads")) {
-			checkEqual(disc.getTrack(2)->startLogicalBlockAddress, 210, "no INDEX 00, pregap in the file: the track starts 150 sectors into its file");
-			checkPregapStart(disc, 2, 60, "no INDEX 00, pregap in the file (the pregap is the start of the file)");
+			checkEqual(disc.getTrack(2)->startLogicalBlockAddress, 60, "no INDEX 00, pregap in the file: the 150 sectors before INDEX 01 are cut, the track starts where its file does");
+			checkPregapStart(disc, 2, 60, "no INDEX 00, pregap in the file (no pregap is left, it starts where the track does)");
+			checkEqual(disc.getTotalSectors(), 210, "no INDEX 00, pregap in the file: the disc is the data file plus the 150 sectors that are left of the audio file (60 + 300 - 150)");
 		}
 	}
 	{	// A BIN per track, the audio file has no pregap at all (INDEX 01 at 00:00:00): nothing may be invented
@@ -429,6 +434,29 @@ void checkPregapWithoutIndex00() {
 	}
 }
 
+// The audio files of the pcsx-redux hardware test disc: a BIN per track, each INDEX 01 00:02:00 and no INDEX 00.
+// On real hardware those tracks are 240 sectors apart (the 390-sector files lose their first 150), see cdlGetTD12/25/0.
+void checkHardwareTestDiscShape() {
+	Workspace workspace;
+	if (!check(workspace.ok(), "hardware disc shape: could create a temporary directory")) return;
+	workspace.writeBin("data.bin", 0, 60);
+	workspace.writeBin("a1.bin", 60, 390);
+	workspace.writeBin("a2.bin", 450, 390);
+	workspace.writeBin("a3.bin", 840, 390);
+	std::string cuePath = workspace.writeCue("game.cue", joinLines({
+		"FILE \"data.bin\" BINARY", "  TRACK 01 MODE2/2352", "    INDEX 01 00:00:00",
+		"FILE \"a1.bin\" BINARY", "  TRACK 02 AUDIO", "    INDEX 01 00:02:00",
+		"FILE \"a2.bin\" BINARY", "  TRACK 03 AUDIO", "    INDEX 01 00:02:00",
+		"FILE \"a3.bin\" BINARY", "  TRACK 04 AUDIO", "    INDEX 01 00:02:00",
+	}));
+	Disc disc;
+	if (!check(load(disc, cuePath), "hardware disc shape: the CUE loads")) return;
+	checkEqual(disc.getTrack(2)->startLogicalBlockAddress, 60, "hardware disc shape: track 2 starts where its file does");
+	checkEqual(disc.getTrack(3)->startLogicalBlockAddress, 300, "hardware disc shape: track 3 is 240 sectors after track 2");
+	checkEqual(disc.getTrack(4)->startLogicalBlockAddress, 540, "hardware disc shape: track 4 is 240 sectors after track 3");
+	checkEqual(disc.getTotalSectors(), 780, "hardware disc shape: 60 + 3 x 240");
+}
+
 } // namespace
 
 int main() {
@@ -438,6 +466,7 @@ int main() {
 	checkCueSyntax();
 	checkTrackTypes();
 	checkMultiFileLayout();
+	checkHardwareTestDiscShape();
 	checkPregapWithoutIndex00();
 	checkReload();
 	checkTinyDisc();

@@ -92,23 +92,27 @@ namespace Hardware {
     constexpr int DELAY_CDROM_ACK                   = 50401;   // First response, 0xC4E1 (Nop)
     constexpr int DELAY_CDROM_INIT_ACK              = 81102;   // First response of Init, 0x13CCE
     constexpr int DELAY_CDROM_GETID_SECOND_RESPONSE = 18944;   // 0x4A00
-    constexpr int DELAY_CDROM_PAUSE_SINGLE_SPEED    = 2168860; // 0x21181C, ~5 sectors
-    constexpr int DELAY_CDROM_PAUSE_DOUBLE_SPEED    = 1097107; // 0x10BD93
+    constexpr int DELAY_CDROM_PAUSE_SINGLE_SPEED    = 2257920; // 5 sectors at 1x (66.7 ms); the hardware test wants >= 65 ms
+    constexpr int DELAY_CDROM_PAUSE_DOUBLE_SPEED = 1128960; // 5 sectors at 2x (33.3 ms); cdlReadN2xRunaway wants >= 32.5 ms
     constexpr int DELAY_CDROM_PAUSE_WHEN_PAUSED     = 7666;    // 0x1DF2
     constexpr int DELAY_CDROM_READ_SINGLE_SPEED     = 451584;  // CPU clock * 0x930 / 4 / 44100
+    constexpr int DELAY_CDROM_READTOC_SECOND_RESPONSE = static_cast<int>(CPU_CLOCK_SPEED_HERTZ * 1.0); // ~1 s
+    constexpr int DELAY_CDROM_INIT_SECOND_RESPONSE  = static_cast<int>(CPU_CLOCK_SPEED_HERTZ * 0.120);
+    constexpr int DELAY_CDROM_ACK_ROUNDTRIP         = 11854; // ~350 us
     constexpr int DELAY_CDROM_READ_DOUBLE_SPEED     = 225792;
-
-    /// @todo (timing): the comment says ~1-1.6 s but the value is 5 ms. psx-spx documents ~1 s only for ReadTOC's INT2. Stop needs its own constants (0xD38ACA single / 0x18A6076 double / 0x1D7B when stopped). This constant is currently reused for MotorOn, Stop, Init, SetSession and ReadTOC.
-    // Real mechanical CD motor spin-up time (~1 to 1.6 seconds on real hardware)
-    constexpr int DELAY_CDROM_MOTOR_SPINUP = static_cast<int>(CPU_CLOCK_SPEED_HERTZ * 0.005);
+    constexpr int DELAY_CDROM_STOP_SINGLE_SPEED     = 0xD38ACA;   // ~0.41 s; the test accepts 0.3 to 0.6 s
+    constexpr int DELAY_CDROM_STOP_DOUBLE_SPEED     = 0x18A6076;  // ~0.76 s
+    constexpr int DELAY_CDROM_STOP_WHEN_STOPPED     = 0x1D7B;     // ~0.2 ms
+    constexpr int DELAY_CDROM_MOTORON_SECOND_RESPONSE = static_cast<int>(CPU_CLOCK_SPEED_HERTZ * 2.0);
+    constexpr int DELAY_CDROM_SETSESSION_SECOND_RESPONSE = static_cast<int>(CPU_CLOCK_SPEED_HERTZ * 2.64);
 
     // DMA Transfer Rates (psx-spx), in CPU clocks per 100h words. 0110h is 1 clk/word plus the DRAM hyper page row loading (17 clks per 16 words).
     constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_MDEC_IN = 0x0110;
     constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_MDEC_OUT = 0x0110;    // not used yet: channel 1 has its own empirical delay in DMA::tryStartChannel
     constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_GPU = 0x0110;
     constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_OTC = 0x0110;
-    constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_CDROM_BIOS = 0x1800;  // not used yet: BIOS default of 24 clks/word, games change it to 40
-    constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_CDROM_GAMES = 0x2800; // not used yet: the 24 vs 40 choice comes from the memory control registers
+    constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_CDROM_BIOS = 0x1800;
+    constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_CDROM_GAMES = 0x2800;
     constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_SPU = 0x0420;         // not used: SPU::DMACyclesPerWord() stays, the doc itself questions this rate
     constexpr uint32_t DMA_CLOCKS_PER_256_WORDS_PIO = 0x1400;         // not used: PIO is only used on some arcade systems
 

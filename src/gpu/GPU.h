@@ -88,6 +88,10 @@ public:
     /// @brief Checks if the display output is enabled (GPUSTAT bit 23 = 0, set through GP1(03h)).
     bool isDisplayEnabled() const { return (gpuStatusRegister & 0x00800000) == 0; }
 
+
+    /// @brief Checks whether the GPU is requesting DMA. GP1(04h) = 0 holds the request low, so DMA2 waits until a direction is selected. For the other directions the request is assumed to be asserted, the FIFO and block-ready conditions aren't modelled.
+    bool DMARequest() const { return DMADirection != 0; }
+
 private:
     VRAM vram;
     Rasterizer rasterizer;

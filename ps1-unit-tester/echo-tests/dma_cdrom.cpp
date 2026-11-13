@@ -246,7 +246,13 @@ void checkBlockTransfer(const TemporaryDisc& disc) {
 	const uint32_t blockControl = blockSize | 0x00010000;   // one block
 	armChannel3(bus, blockControl, CHCR_BLOCK_START);
 	for (int tick = 0; tick < 20; tick++) bus.advanceClock(1);
-	runCycles(bus, 5000);
+
+	// A fresh Bus has DEV5 Delay/Size (1F801018h) at 0, the BIOS rate of 24 clks/word (psx-spx), so the block takes blockSize * 24 cycles. Halfway through it is still busy.
+	const int blockCycles = static_cast<int>(blockSize) * 24;
+	runCycles(bus, blockCycles / 2);
+	checkEqual(bus.read32(CDROM_CHCR), CHCR_BLOCK_START, "block: still busy halfway through the transfer time (24 clks/word)");
+	check((bus.read32(DICR) & DICR_CHANNEL_3_FLAG) == 0, "block: no completion flag halfway through the transfer time", "DICR is " + hex(bus.read32(DICR)));
+	runCycles(bus, blockCycles);
 
 	std::string difference = firstDifference(bus, expected, blockSize);
 	check(difference.empty(), "block: the block in RAM is the first words of the FIFO, in order", difference);

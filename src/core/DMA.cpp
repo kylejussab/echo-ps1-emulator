@@ -156,7 +156,7 @@ void DMA::write32(uint32_t address, uint32_t value) {
 
 
 void DMA::advanceClock(int cycles) {
-	if (pendingCompletions.empty() && ((channels[1].channelControl | channels[3].channelControl | channels[4].channelControl) & START_BIT) == 0) return;
+	if (pendingCompletions.empty() && waitingForRequest == 0 && ((channels[1].channelControl | channels[3].channelControl | channels[4].channelControl) & START_BIT) == 0) return;
 	advanceClockSlow(cycles);
 }
 
@@ -185,10 +185,11 @@ void DMA::advanceClockSlow(int cycles) {
 		}
 	}
 
-	// DMA1 (started before the MDEC had output), DMA3 (waiting for CD-ROM data) and DMA4 (the SPU isn't requesting data yet) are waiting on their device. The one with the higher DPCR priority goes first.
+	// DMA1 (started before the MDEC had output), DMA3 (waiting for CD-ROM data) and DMA4 (the SPU isn't requesting data yet) are waiting on their device. DMA0 and DMA2 can be waiting. The one with the higher DPCR priority goes first.
 	for (uint8_t channelIndex : channelPriorityOrder) {
 		if (channelIndex == 1 || channelIndex == 4) tryStartChannel(channelIndex);
 		else if (channelIndex == 3) tryStartCDROMChannel();
+		else if ((waitingForRequest >> channelIndex) & 1) tryStartChannel(channelIndex); // DMA0/DMA2 waiting for their device
 	}
 }
 
@@ -212,6 +213,8 @@ void DMA::writeChannelControl(uint32_t channelIndex, uint32_t value) {
 
 void DMA::tryStartChannel(uint32_t channelIndex) {
 	Channel& channel = channels[channelIndex];
+
+	waitingForRequest &= ~(1u << channelIndex);
 
 	if ((channel.channelControl & START_BIT) == 0) return;
 
@@ -241,9 +244,11 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 
 	channel.busError = false;
 
-	/// @todo psx-spx: burst starts after DREQ is first asserted and slice mode transfers one block per DREQ, and the remote side must be set up too (e.g. the GPU for DMA2). Only channels 1 (MDEC has output), 3 (CD data FIFO) and 4 (SPU DMARequest) check a request. Channels 0 and 2 start unconditionally (GPU DMA direction / MDEC enable aren't consulted), and slice transfers run every block back to back instead of paced per DREQ.
+	/// @todo psx-spx: slice mode transfers one block per DREQ and burst starts after DREQ is first asserted. DMA0 and DMA2 now wait for their device's enable (MDEC control bit 30, GP1(04h) != 0), but the finer request conditions (GPU FIFO / block-ready per direction, MDEC FIFO level) aren't modelled, and slice transfers still run every block back to back instead of paced per DREQ.
 	switch (channelIndex) {
 		case 0x00: {
+			// The MDEC only asks for data once control bit 30 enables it, until then the channel waits and advanceClockSlow retries
+			if (!bus->getMDEC().DMAInRequest()) { waitingForRequest |= 1u << 0; break; }
 			channel.transferActive = true;
 			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
 			beginCompletion(0, performMDECInTransfer(), syncMode);
@@ -272,6 +277,8 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			break;
 		}
 		case 0x02: {
+			// GP1(04h) = 0 holds the GPU's DMA request low, so the channel waits until a direction is selected
+			if (!bus->getGPU().DMARequest()) { waitingForRequest |= 1u << 2; break; }
 			linkedListStalled = false;
 			uint32_t wordsTransferred = performGPUTransfer((channel.channelControl & 0x00000001) == 0);
 			channel.transferActive = true;
@@ -682,7 +689,7 @@ void DMA::beginCompletion(uint32_t channelIndex, uint32_t wordsTransferred, uint
 }
 
 
-/// @todo (timing): psx-spx: CD-ROM (24 clk/word BIOS, 40 games, chosen by DEV5 Delay/Size at 1F801018h, usually 00020843h or 00020943h) has no rate yet, so SyncMode 1 uses the 2 clk/word fallback below and bursts aren't charged (see clocksPer256Words). Device-side time (MDEC decode, VRAM transfers) isn't modelled, and GPU draw time has its own empirical model (GPU_COST_* in Constants.h). The 8-cycle floor isn't from the doc.
+/// @todo (timing): psx-spx: Device-side time (MDEC decode, VRAM transfers) isn't modelled, and GPU draw time has its own empirical model (GPU_COST_* in Constants.h). The 8-cycle floor isn't from the doc.
 void DMA::scheduleCompletion(uint8_t channel, uint32_t wordsTransferred) {
 	// Not from the doc: a transfer never completes sooner than this
 	constexpr uint64_t MIN_DELAY_CYCLES = 8;
@@ -697,10 +704,15 @@ void DMA::scheduleCompletion(uint8_t channel, uint32_t wordsTransferred) {
 }
 
 
-uint64_t DMA::clocksPer256Words(uint32_t channelIndex) {
+uint64_t DMA::clocksPer256Words(uint32_t channelIndex) const {
 	switch (channelIndex) {
 		case 0x00: return Hardware::DMA_CLOCKS_PER_256_WORDS_MDEC_IN;
 		case 0x02: return Hardware::DMA_CLOCKS_PER_256_WORDS_GPU;
+		case 0x03: {
+			// DEV5 (CD-ROM) Delay/Size is usually 00020843h (BIOS: 24 clks/word) or 00020943h (games: 40). They differ only in bit 8 (recovery period). psx-spx gives no formula for the DMA rate, so any other value is mapped by that bit.
+			bool recoveryPeriod = (bus->getCDROMDelaySize() & 0x100) != 0;
+			return recoveryPeriod ? Hardware::DMA_CLOCKS_PER_256_WORDS_CDROM_GAMES : Hardware::DMA_CLOCKS_PER_256_WORDS_CDROM_BIOS;
+		}
 		case 0x04: return static_cast<uint64_t>(SPU::DMACyclesPerWord()) * 256; // paced by the SPU's own transfer engine
 		case 0x06: return Hardware::DMA_CLOCKS_PER_256_WORDS_OTC;
 		default:   return 0;

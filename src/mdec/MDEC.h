@@ -42,6 +42,10 @@ public:
 	/// @return The number of whole or partial words still waiting to be read.
 	size_t outputWordsAvailable() const { return (outputBytes.size() - outputReadPosition + 3) / 4; }
 
+
+	/// @brief Checks whether the MDEC requests DMA0 data (MDEC1 control bit 30). DMA0 waits while it is off.
+	bool DMAInRequest() const { return (control & 0x40000000) != 0; }
+
 private:
 	enum class State {
 		Idle,

@@ -67,6 +67,12 @@ public:
     static uint8_t decimalToBinaryCodedDecimal(uint8_t decimalValue) { return ((decimalValue / 10) << 4) | (decimalValue % 10); }
 
 
+    /// @brief Checks that both nibbles of a packed Binary Coded Decimal byte are 0-9.
+    /// @param value The byte to check.
+    /// @return True if the byte is valid packed BCD.
+    static bool isValidBinaryCodedDecimal(uint8_t value) { return (value & 0x0F) <= 9 && (value >> 4) <= 9; }
+
+
     /// @brief Acknowledges that the CPU has received the interrupt and clears the delivery flag.
     /// @return True if an interrupt was pending delivery.
     bool consumeDeliveredInterrupt();
@@ -77,9 +83,11 @@ public:
 
 private:
     struct PendingInterrupt {
-        int cyclesRemaining;
+        uint64_t dueCycle;                       // absolute time (currentCycle) the response is ready; it is delivered once the previous INT is acknowledged
         uint8_t interruptFlag;
         std::vector<uint8_t> responsePayload;
+        bool setsSeekError = false;              // sets stat bit 2 when delivered (cleared by Getstat)
+        bool endsBusy = false;                   // the first response of a command: delivering it clears BUSYSTS
     };
 
     // Hardware Registers & Core State
@@ -91,12 +99,23 @@ private:
     
     // Communication Queues
     std::queue<uint8_t> parameterQueue;
-    std::queue<uint8_t> responseQueue;
+    uint8_t responseFifo[16] = {};   // 16-byte result FIFO, 00h padded
+    uint8_t responseLength = 0;      // write pointer
+    uint8_t responseReadIndex = 0;   // read pointer (0-15, wraps)
     std::queue<uint8_t> dataQueue;
 
 
     // Interrupt Handling
-    std::queue<PendingInterrupt> interruptQueue;
+    std::deque<PendingInterrupt> interruptQueue; // kept sorted by dueCycle
+    uint64_t currentCycle = 0;
+    bool commandPending = false;                 // a command was written and the controller has not picked it up yet
+    uint8_t pendingCommand = 0;
+    uint64_t pendingCommandDue = 0;
+    bool isExecutingCommand = false;
+    bool firstInterruptQueuedForCommand = false;
+    uint64_t lastCommandInterruptDue = 0;
+    int busyCommandCount = 0;                    // commands whose first response has not been delivered yet (BUSYSTS)
+    static constexpr uint64_t COMMAND_LATCH_CYCLES = 1500; // ~44 us: back-to-back writes inside this window replace each other
     bool interruptWasDelivered = false;
 
 
@@ -104,12 +123,16 @@ private:
     Disc compactDisc;
     bool isReading = false;
     bool hasSectorInBuffer = false;
+    bool motorOn = true;        // stat bit 1; Stop clears it, MotorOn / Init / reads and seeks set it
+    bool shellOpenFlag = false; // stat bit 4, set by Reset until a Getstat
+    bool seekErrorFlag = false; // stat bit 2, set by a failed seek until a Getstat
+    bool dataRequestHeld = false; // BFRD (request register bit 7) as last written by software
     bool setLocationPending = false;
+    bool headerValid = true;
     int readCycleTimer = 0;
     uint32_t seekTargetLogicalBlockAddress = 0;
     uint32_t currentReadLogicalBlockAddress = 0;
-    /// @todo (accuracy): sectorBuffer isn't zero-initialised (compactDiscDigitalAudioBuffer is). GetlocL before the first read returns indeterminate bytes.
-    uint8_t sectorBuffer[2352];
+    uint8_t sectorBuffer[2352] = {};
     bool speedChangePending = false;
     int pendingInitializationCycles = 0;
     uint8_t playingTrackNumber = 0;
@@ -180,8 +203,26 @@ private:
     /// @param flag The interrupt identifier.
     /// @param delayCycles The number of cycles to wait before firing.
     /// @param response The payload of bytes to push to the response queue.
-    void queueInterrupt(uint8_t flag, int delayCycles, std::vector<uint8_t> response) { interruptQueue.push({delayCycles, flag, response}); };
+    void queueInterrupt(uint8_t flag, int delayCycles, std::vector<uint8_t> response, bool setsSeekError = false);
+
+
+    /// @brief Pushes the next response back by the CPU <-> mechacon roundtrip if it was already due when its predecessor got acknowledged.
+    void bumpFrontInterruptAfterAcknowledge();
+
+
+    /// @brief Runs a latched command: the part of executeCommand that decodes and starts it.
+    /// @param command The command identifier.
+    void runCommand(uint8_t command);
     
+
+    /// @brief Queues the INT3 + INT5 pair for a seek or read that cannot succeed (past the end of the disc, or a data seek onto an audio track).
+    /// @param targetLogicalBlockAddress The sector the drive was told to go to.
+    /// @param isDataSeek True for SeekL/ReadN/ReadS, false for SeekP.
+    /// @param seekCycles The estimated seek time already computed for this command.
+    /// @param statusBeforeCommand The stat byte for the first response.
+    /// @return True if the failure was queued and the caller must not start the seek or read.
+    bool queueFailedSeekIfAny(uint32_t targetLogicalBlockAddress, bool isDataSeek, int seekCycles, uint8_t statusBeforeCommand);
+
 
     /// @brief Approximates the mechanical delay required for the optical drive laser to travel between two data sectors.
     /// This is a heuristic estimation factoring in physical distance, pending drive initializations, and motor speed changes.

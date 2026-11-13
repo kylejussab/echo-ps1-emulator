@@ -1,5 +1,5 @@
 // The order in which DMA channels that become ready in the same moment run, set by the DPCR priority fields (bits 4n..4n+2 of channel n, 0 = highest).
-// Needs no BIOS and no devices that matter: channel 6 (ordering-table clear) writes 00FFFFFFh to RAM, and channel 2 in device-to-RAM mode writes
+// Needs no BIOS and no devices that matter: channel 6 (ordering-table clear) writes 00FFFFFFh to RAM, and channel 2 in device-to-RAM mode writes. The GPU’s DMA direction is set
 // whatever the GPU's read register holds to RAM. Both are pointed at the same RAM word while disabled in DPCR, then enabled by ONE write to DPCR.
 // Transfers are instant, so the word ends up holding the value of the channel that ran LAST.
 //
@@ -36,6 +36,9 @@ constexpr uint32_t TARGET = 0x4000;
 constexpr uint32_t SENTINEL = 0xA5A5A5A5;
 constexpr uint32_t OTC_VALUE = 0x00FFFFFF;      // a one-entry clear writes just the end marker
 
+constexpr uint32_t GPU_GP1 = 0x1F801814;
+constexpr uint32_t GP1_DMA_GPUREAD_TO_CPU = 0x04000003;  // GP1(04h), DMA direction 3
+
 // The reset DPCR with channel 2's and channel 6's priorities replaced
 uint32_t dpcrWith(uint32_t gpuPriority, uint32_t otcPriority, uint32_t enableBits) {
 	uint32_t value = RESET_DPCR & ~((7u << 8) | (7u << 24));
@@ -44,6 +47,7 @@ uint32_t dpcrWith(uint32_t gpuPriority, uint32_t otcPriority, uint32_t enableBit
 
 // Armed with the channel still disabled in DPCR, so it waits instead of running
 void armGpuToRam(Bus& bus) {
+	bus.write32(GPU_GP1, GP1_DMA_GPUREAD_TO_CPU);   // the GPU only requests a GPUREAD DMA once its direction says so
 	bus.write32(GPU_MADR, TARGET);
 	bus.write32(GPU_BCR, 1);
 	bus.write32(GPU_CHCR, CHCR_START_AND_TRIGGER);

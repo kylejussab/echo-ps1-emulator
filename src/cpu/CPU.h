@@ -107,6 +107,10 @@ private:
     void triggerHardwareInterrupt();
 
 
+    /// @brief Triggers an address error (AdEL/AdES) and records the faulting address in BadVaddr.
+    void triggerAddressError(uint32_t cause, uint32_t badVirtualAddress);
+
+
     /// @brief Accrues cycle timing costs based on memory load wait states.
     /// @param address The physical memory address being loaded.
     /// @warning The extra cycle count is an empirical hack, not a measured hardware RAM latency. 

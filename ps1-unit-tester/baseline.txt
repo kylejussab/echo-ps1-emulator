@@ -61,7 +61,7 @@ jaczekanski/spu/memory-transfer/memory-transfer.exe | PASS | 0
 jaczekanski/timer-dump/timer-dump.exe | TIMING | 0
 jaczekanski/timers/timers.exe | TIMING | 0
 pcsx-redux/basic/basic.ps-exe | PASS | 0
-pcsx-redux/cdrom/cdrom.ps-exe | FAIL | 122
+pcsx-redux/cdrom/cdrom.ps-exe | FAIL | 30
 pcsx-redux/cop-branch/cop-branch.ps-exe | CRASH | 0
 pcsx-redux/cop0/cop0.ps-exe | FAIL | 2
 pcsx-redux/cpu/cpu.ps-exe | PASS | 0

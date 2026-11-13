@@ -2,6 +2,7 @@
 #include <iomanip>
 #include <iostream>
 #include "CDROM.h"
+#include <algorithm>
 #include "../core/Constants.h"
 
 
@@ -21,17 +22,19 @@ bool CDROM::mount(const std::string& cuePath) {
 uint8_t CDROM::read8(uint32_t address) {
     switch (address & 0x03) {
         case 0x00: { // Status Register
-            /// @todo (accuracy): HSTS bits are mostly hardcoded. PRMEMPT (bit 3) must be 1 only while the parameter FIFO is empty and PRMWRDY (bit 4) 1 while it holds fewer than 16 bytes; both are always 1 here. ADPBUSY (bit 2, 1 = XA-ADPCM playing) and BUSYSTS (bit 7, HC05 busy accepting a command) are never set. See "HSTS".
-            uint8_t hardwareStatus = 0x18 | registerIndex;
-            if (!responseQueue.empty()) hardwareStatus |= 0x20; 
-            if (!dataQueue.empty()) hardwareStatus |= 0x40;     
+            /// @todo (accuracy): ADPBUSY (bit 2, 1 = XA-ADPCM playing) is never set. See "HSTS".
+            uint8_t hardwareStatus = registerIndex;
+            if (parameterQueue.empty())     hardwareStatus |= 0x08; // PRMEMPT
+            if (parameterQueue.size() < 16) hardwareStatus |= 0x10; // PRMWRDY
+            if (responseReadIndex != (responseLength & 0x0F)) hardwareStatus |= 0x20; // RSLRRDY
+            if (!dataQueue.empty())         hardwareStatus |= 0x40; // DRQSTS
+            if (commandPending || busyCommandCount > 0) hardwareStatus |= 0x80; // BUSYSTS
             return hardwareStatus;
         }
         case 0x01: { // Response Queue
-            /// @todo (accuracy): the result FIFO is 16 bytes. Reading past the last response byte returns 00h padding up to 16 bytes, then wraps back to the first response byte (same bytes until a new response arrives). Here the queue pops to empty and returns 0.
-            if (responseQueue.empty()) return 0x00;
-            uint8_t responseValue = responseQueue.front();
-            responseQueue.pop();
+            // 16-byte circular FIFO: bytes past the response are 00h and the pointer wraps (tests: cdlIdReadsWayTooMuch)
+            uint8_t responseValue = responseFifo[responseReadIndex];
+            responseReadIndex = (responseReadIndex + 1) & 0x0F;
             return responseValue;
         }
         case 0x02: { // Data Queue (Used by Direct Memory Access Channel 3)
@@ -39,6 +42,7 @@ uint8_t CDROM::read8(uint32_t address) {
             if (dataQueue.empty()) return 0x00;
             uint8_t dataValue = dataQueue.front();
             dataQueue.pop();
+            if (dataQueue.empty()) dataRequestHeld = false; // reading the whole sector drops the data request (cdlReadN1xNextSectorAfterReadingWhole...)
             return dataValue;
         }
         case 0x03: { // Interrupt Flag / Interrupt Enable Registers
@@ -58,15 +62,19 @@ void CDROM::write8(uint32_t address, uint8_t value) {
             break;
         }
         case 0x01: { // Command Register (or Sound Volume based on Index)
-            /// @todo (accuracy): commands execute the instant they are written. On hardware BUSYSTS goes high while the command is accepted, and the HC05 only executes a command when no INT is pending; a command written while an INT is unacknowledged waits until it is acknowledged. See "BUSYSTS flag" and "First Response (INT3)".
-            if (registerIndex == 0) executeCommand(value);
+            if (registerIndex == 0) {
+                // The command is only latched: BUSYSTS goes high, the parameters stay in the FIFO, and a second command written before the
+                // controller picks this one up replaces it (tests: raceNopAndGetLocP, raceGetTD1AndNop)
+                pendingCommand = value;
+                commandPending = true;
+                pendingCommandDue = currentCycle + COMMAND_LATCH_CYCLES;
+            }
             /// @todo (unimplemented): bank 1 WRDATA (sound map upload) and bank 2 CI (sound map coding info) writes to 1F801801h are ignored. See "Sound Map Flowchart".
             else if (registerIndex == 3) pendingCompactDiscVolume[2] = value; 
             break;
         }
         case 0x02: { // Parameter Queue / Interrupt Enable (or Sound Volume based on Index)
-            /// @todo (accuracy): the parameter FIFO holds 16 bytes; this queue is unbounded.
-            if (registerIndex == 0) parameterQueue.push(value);
+            if (registerIndex == 0) { if (parameterQueue.size() < 16) parameterQueue.push(value); }
             else if (registerIndex == 1) interruptEnable = value & 0x1F;
             else if (registerIndex == 2) pendingCompactDiscVolume[0] = value; 
             else if (registerIndex == 3) pendingCompactDiscVolume[3] = value; 
@@ -76,7 +84,7 @@ void CDROM::write8(uint32_t address, uint8_t value) {
             /// @todo (unimplemented): HCHPCTL SMEN (bit 5, sound map enable) and BFWR (bit 6, buffer write request) are ignored. Sound map would also need BFEMPT/BFWRDY (HINTSTS bits 3-4).
             if (registerIndex == 0) {
                 if (value & 0x80) {
-                    /// @todo (accuracy): sector data is pushed into dataQueue as soon as the sector arrives (L355), so DRQSTS (HSTS bit 6) is set before software sets BFRD. The doc's flow is INT1 -> BFRD=1 -> DRQSTS set -> read. Also, cdromdrive.md doesn't document BFRD=0 flushing the data FIFO (L82-86), so that behaviour is unverified against this source.
+                    dataRequestHeld = true;
                     if (dataQueue.empty() && hasSectorInBuffer) {
                         bool isSectorSize2340Bytes = (operatingMode & 0x20) != 0;
                         int bytesToRead = isSectorSize2340Bytes ? 2340 : 2048;
@@ -88,6 +96,7 @@ void CDROM::write8(uint32_t address, uint8_t value) {
                     }
                 } 
                 else {
+                    dataRequestHeld = false;
                     while (!dataQueue.empty()) {
                         dataQueue.pop();
                     }
@@ -96,6 +105,7 @@ void CDROM::write8(uint32_t address, uint8_t value) {
             else if (registerIndex == 1) {
                 /// @todo (accuracy): acknowledging INT flags should also drain the result FIFO and then release a command that was waiting (see BUSYSTS). Bit 5 SMADPCLR (clear sound map buffer / stop playback) and bit 7 CHPRST (reset decoder) are unimplemented.
                 interruptFlag &= ~(value & 0x1F);
+                if ((interruptFlag & 0x07) == 0) bumpFrontInterruptAfterAcknowledge();
                 if (value & 0x40) {
                     while (!parameterQueue.empty()) parameterQueue.pop();
                 }
@@ -118,6 +128,13 @@ void CDROM::write8(uint32_t address, uint8_t value) {
 
 
 void CDROM::advanceClock(int cycles) {
+    currentCycle += static_cast<uint64_t>(cycles);
+
+    if (commandPending && currentCycle >= pendingCommandDue) {
+        commandPending = false;
+        executeCommand(pendingCommand);
+    }
+
     if (interruptQueue.empty() && !isReading) {
         return;
     }
@@ -329,21 +346,23 @@ bool CDROM::readCompactDiscDigitalAudioSample(int16_t& leftChannel, int16_t& rig
 void CDROM::advanceClockSlowly(int cycles) {
     // Process pending hardware interrupts
     if (!interruptQueue.empty()) {
+        // Responses are scheduled on an absolute clock, in due order: the controller keeps working while the previous INT is unacknowledged
+        // (cdlInitDelayed) and a later command's first response can overtake an earlier command's slow one (raceSeekP2to85AckWaitAndNop).
+        // Only the delivery waits for the ack.
         if ((interruptFlag & 0x07) == 0) {
-            interruptQueue.front().cyclesRemaining -= cycles;
+            if (interruptQueue.front().dueCycle <= currentCycle) {
+                PendingInterrupt activeInterrupt = std::move(interruptQueue.front());
+                interruptQueue.pop_front();
+                if (activeInterrupt.endsBusy) busyCommandCount--;
 
-            if (interruptQueue.front().cyclesRemaining <= 0) {
-                PendingInterrupt activeInterrupt = interruptQueue.front();
-                interruptQueue.pop();
-
-                while (!responseQueue.empty()) {
-                    responseQueue.pop();
-                }
-                
+                for (uint8_t& fifoByte : responseFifo) fifoByte = 0x00;
+                responseLength = 0;
                 for (uint8_t payloadByte : activeInterrupt.responsePayload) {
-                    responseQueue.push(payloadByte);
+                    if (responseLength < 16) responseFifo[responseLength++] = payloadByte;
                 }
+                responseReadIndex = 0;
                 
+                if (activeInterrupt.setsSeekError) seekErrorFlag = true;
                 interruptFlag = (interruptFlag & ~0x07) | activeInterrupt.interruptFlag;
                 interruptWasDelivered = true; 
             }
@@ -378,11 +397,16 @@ void CDROM::advanceClockSlowly(int cycles) {
                     dataQueue.pop();
                 }
 
-                for (int byteIndex = 0; byteIndex < bytesToRead; byteIndex++) {
-                    dataQueue.push(sectorBuffer[startingOffset + byteIndex]);
+                // The new sector only reaches the data FIFO by itself if the data request is already held (cdlReadN1xWithDataRequestHeld, ...AfterReadingPart...).
+                // Otherwise it waits in the buffer until software sets BFRD.
+                if (dataRequestHeld) {
+                    for (int byteIndex = 0; byteIndex < bytesToRead; byteIndex++) {
+                        dataQueue.push(sectorBuffer[startingOffset + byteIndex]);
+                    }
                 }
 
                 hasSectorInBuffer = true;
+                headerValid = true;
                 currentReadLogicalBlockAddress++;
 
                 queueInterrupt(0x01, 0, {0x22});
@@ -397,35 +421,95 @@ void CDROM::advanceClockSlowly(int cycles) {
 }
 
 
-/// @todo (accuracy): error handling is mostly absent. A wrong parameter count answers INT5(stat|1, 20h) (Setloc, Setfilter, Setmode, GetTD, SetSession, Test...); here several silently ignore it or send no response at all (Setloc L382, GetTD L600, Test L651). With no disc, commands 02h-09h, 0Bh-0Dh, 10h-16h, 1Ah, 1Bh and 1Dh answer INT5(stat|1, 80h); only GetID and GetTN check isLoaded().
+/// @todo (accuracy): error handling is still partial. With no disc, commands 02h-09h, 0Bh-0Dh, 10h-16h, 1Ah, 1Bh and 1Dh answer INT5(stat|1, 80h); only GetID and GetTN check isLoaded().
 void CDROM::executeCommand(uint8_t command) {
+    // Responses of one command are chained: the first is due after its own delay, the next one after the previous one is due (not after it is acknowledged)
+    isExecutingCommand = true;
+    firstInterruptQueuedForCommand = false;
+    lastCommandInterruptDue = currentCycle;
+
+    runCommand(command);
+
+    isExecutingCommand = false;
+}
+
+
+void CDROM::queueInterrupt(uint8_t flag, int delayCycles, std::vector<uint8_t> response, bool setsSeekError) {
+    const uint64_t base = isExecutingCommand ? lastCommandInterruptDue : currentCycle;
+    const uint64_t due = base + static_cast<uint64_t>(delayCycles > 0 ? delayCycles : 0);
+    if (isExecutingCommand) lastCommandInterruptDue = due;
+
+    PendingInterrupt interrupt{due, flag, std::move(response), setsSeekError, false};
+    if (isExecutingCommand && !firstInterruptQueuedForCommand) {
+        interrupt.endsBusy = true; // BUSYSTS stays high until the first response of a command is delivered
+        busyCommandCount++;
+        firstInterruptQueuedForCommand = true;
+    }
+
+    auto position = std::upper_bound(interruptQueue.begin(), interruptQueue.end(), due, [](uint64_t newDue, const PendingInterrupt& queued) { return newDue < queued.dueCycle; });
+    interruptQueue.insert(position, std::move(interrupt));
+}
+
+
+void CDROM::bumpFrontInterruptAfterAcknowledge() {
+    // A response that was already due when its predecessor got acknowledged still takes a CPU <-> mechacon roundtrip
+    if (interruptQueue.empty() || interruptQueue.front().dueCycle >= currentCycle + Hardware::DELAY_CDROM_ACK_ROUNDTRIP) return;
+
+    PendingInterrupt front = std::move(interruptQueue.front());
+    interruptQueue.pop_front();
+    front.dueCycle = currentCycle + Hardware::DELAY_CDROM_ACK_ROUNDTRIP;
+    auto position = std::upper_bound(interruptQueue.begin(), interruptQueue.end(), front.dueCycle, [](uint64_t newDue, const PendingInterrupt& queued) { return newDue < queued.dueCycle; });
+    interruptQueue.insert(position, std::move(front));
+}
+
+
+void CDROM::runCommand(uint8_t command) {
     /// @todo (unimplemented): stat only reflects isPlayingAudio/isReading. Not tracked: Spindle Motor bit 1 (stays 1 after Stop and with no disc), Seek bit 6 (only ONE of Seek/Play/Read may be set; Read/Play appear after the seek completes, which Gran Turismo 1 relies on), ShellOpen bit 4 (cleared by Nop), IdError bit 3, SeekError bit 2, and the INT5 08h lid-open event.
-    uint8_t defaultHardwareStatus = isPlayingAudio ? 0x82 : (isReading ? 0x22 : 0x02);
+    uint8_t defaultHardwareStatus = (isPlayingAudio ? 0x82 : (isReading ? 0x22 : (motorOn ? 0x02 : 0x00))) | (shellOpenFlag ? 0x10 : 0x00) | (seekErrorFlag ? 0x04 : 0x00);
+
+    // Exact parameter count per command; -1 = variable or unimplemented (the command checks for itself).
+    // A wrong count answers INT5(stat|1, 20h) and the command has no effect (tests: cdlNopTooManyArgs, cdlInitWithArgs, cdlGetTNWithArgs...).
+    static constexpr int8_t EXPECTED_PARAMETER_COUNT[0x20] = {
+        -1, 0, 3, -1, 0, 0, 0, 0,    // 00 Sync, 01 Getstat, 02 Setloc, 03 Play, 04 Forward, 05 Backward, 06 ReadN, 07 MotorOn
+         0, 0, 0, 0, 0, 2, 1, 0,     // 08 Stop, 09 Pause, 0A Init, 0B Mute, 0C Demute, 0D Setfilter, 0E Setmode, 0F Getparam
+         0, 0, 1, 0, 1, 0, 0, -1,    // 10 GetlocL, 11 GetlocP, 12 SetSession, 13 GetTN, 14 GetTD, 15 SeekL, 16 SeekP, 17 unused
+        -1, -1, 0, 0, -1, -1, 0, -1  // 18 unused, 19 Test, 1A GetID, 1B ReadS, 1C Reset, 1D GetQ, 1E ReadTOC, 1F VideoCD
+    };
+    if (command < 0x20 && EXPECTED_PARAMETER_COUNT[command] >= 0 && parameterQueue.size() != static_cast<size_t>(EXPECTED_PARAMETER_COUNT[command])) {
+        queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
+        while (!parameterQueue.empty()) parameterQueue.pop();
+        return;
+    }
+
+    // Anything that reads, plays or seeks spins the motor up (the first response still shows the status from before)
+    if (command == 0x03 || command == 0x06 || command == 0x15 || command == 0x16 || command == 0x1B) motorOn = true;
 
     switch (command) {
         case 0x01: { // Getstat (Get Status)
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
+            // Shell-open (bit 4) and SeekError (bit 2) are reported once and cleared by Getstat (tests: cdlResetMode)
+            shellOpenFlag = false;
+            seekErrorFlag = false;
             break;
         }
         case 0x02: { // Setloc (Set Target Location)
-            if (parameterQueue.size() >= 3) {
-                uint8_t binaryCodedMinutes = parameterQueue.front(); parameterQueue.pop();
-                uint8_t binaryCodedSeconds = parameterQueue.front(); parameterQueue.pop();
-                uint8_t binaryCodedFrames = parameterQueue.front(); parameterQueue.pop();
+            uint8_t binaryCodedMinutes = parameterQueue.front(); parameterQueue.pop();
+            uint8_t binaryCodedSeconds = parameterQueue.front(); parameterQueue.pop();
+            uint8_t binaryCodedFrames = parameterQueue.front(); parameterQueue.pop();
 
-                int decimalMinutes = binaryCodedDecimalToDecimal(binaryCodedMinutes);
-                int decimalSeconds = binaryCodedDecimalToDecimal(binaryCodedSeconds);
-                int decimalFrames = binaryCodedDecimalToDecimal(binaryCodedFrames);
-
-                /// @todo (accuracy): amm:ass:asect below 00:02:00 underflows the unsigned LBA (minus 150). Also validate BCD: ass < 60h, asect < 75h, valid packed BCD, else INT5(stat|1, 10h).
-                seekTargetLogicalBlockAddress = (decimalMinutes * 60 + decimalSeconds) * 75 + decimalFrames - 150;
-                setLocationPending = true;
-
-                queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
+            // Not packed BCD, seconds >= 60h or frames >= 75h: INT5(stat|1, 10h) and the old target is kept (tests: cdlSetLocInvalid1/2)
+            if (!isValidBinaryCodedDecimal(binaryCodedMinutes) || !isValidBinaryCodedDecimal(binaryCodedSeconds) || !isValidBinaryCodedDecimal(binaryCodedFrames)
+                || binaryCodedSeconds >= 0x60 || binaryCodedFrames >= 0x75) {
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x10});
+                break;
             }
-            else {
-				queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
-			}
+
+            int absoluteFrames = (binaryCodedDecimalToDecimal(binaryCodedMinutes) * 60 + binaryCodedDecimalToDecimal(binaryCodedSeconds)) * 75 + binaryCodedDecimalToDecimal(binaryCodedFrames);
+            /// @todo (accuracy): targets below 00:02:00 (the lead-in) are clamped to LBA 0; the doc has nothing on what the drive does there.
+            seekTargetLogicalBlockAddress = absoluteFrames >= 150 ? static_cast<uint32_t>(absoluteFrames - 150) : 0;
+            setLocationPending = true;
+
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
         case 0x03: { // Play (Play Compact Disc Digital Audio)
@@ -451,13 +535,21 @@ void CDROM::executeCommand(uint8_t command) {
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x82});
             break;
         }
-        /// @todo (unimplemented): Forward/Backward are stubs. Needed: skipping sectors, only valid once Play has started (otherwise INT5(stat+1, 80h)), Report INT1s, Backward switching to Play at the start of track 1, and Forward stopping with INT4 at the end of the last track.
+        /// @todo (unimplemented): Forward/Backward while playing are still stubs. Needed: skipping sectors, Report INT1s, Backward switching to Play at the start of track 1, Forward stopping with INT4 at the end of the last track, and the error when sent immediately after Play (Play must have actually started).
         case 0x04: { // Forward (Fast Forward Audio)
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x82});
+            if (!isPlayingAudio) {
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x80});
+                break;
+            }
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
         case 0x05: { // Backward (Fast Backward Audio)
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x82});
+            if (!isPlayingAudio) {
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x80});
+                break;
+            }
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
         case 0x06: { // ReadN (Read Data Sectors With Retry)
@@ -473,42 +565,64 @@ void CDROM::executeCommand(uint8_t command) {
                 setLocationPending = false;
             }
 
+            if (queueFailedSeekIfAny(currentReadLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) {
+                isReading = false;
+                isPlayingAudio = false;
+                break;
+            }
+
             isReading = true;
             isPlayingAudio = false;
             readCycleTimer = calculateReadDelayCycles() + seekCycles;
 
-            /// @todo (accuracy): the first response is hardcoded 22h, but during the seek only the Seek bit may be set (42h); Read gets set after the seek completes. No disc must give INT5(stat|1, 80h).
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x22}); 
+            /// @todo (accuracy): the status bits while the seek is in progress (only the Seek bit, 42h) aren't modelled; INT1 carries 22h once the seek is done. No disc must give INT5(stat|1, 80h).
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
         case 0x07: { // MotorOn (Spin Up Drive Motor)
-            /// @todo (accuracy): MotorOn only works if the motor was off; otherwise INT5(stat, 20h) with no second response (and it does NOT pause reading/playing). No disc: INT5(stat, 80h). Needs a motor-on flag. The INT2 delay (DELAY_CDROM_MOTOR_SPINUP) isn't documented in psx-spx.
+            /// @todo (accuracy): MotorOn does NOT pause reading/playing. No disc: INT5(stat, 80h).
+            if (motorOn) {
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK,
+                    {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
+                break;
+            }
+
+            motorOn = true;
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
-            queueInterrupt(0x02, Hardware::DELAY_CDROM_MOTOR_SPINUP, {0x02});
+            queueInterrupt(0x02, Hardware::DELAY_CDROM_MOTORON_SECOND_RESPONSE, {0x02});
             break;
         }
         case 0x08: { // Stop (Stop Drive Motor)
-            bool wasHardwareActive = isReading || isPlayingAudio;
+            const bool wasSpinning = motorOn;
             isReading = false;
             isPlayingAudio = false;
-            
+            motorOn = false;
+
             while (!dataQueue.empty()) {
                 dataQueue.pop();
             }
-            
-            /// @todo (accuracy): (1) the first response must already have stat bit 5 cleared; defaultHardwareStatus was captured before isReading was cleared (L374), so it still shows 22h/82h. (2) INT2 should arrive after ~0xD38ACA cycles (single speed) / ~0x18A6076 (double) when running, ~0x1D7B when already stopped; this uses MOTOR_SPINUP (5 ms) / PAUSE_WHEN_PAUSED. (3) Stop moves the head to the start of the first track (currentReadLogicalBlockAddress isn't reset) and leaves the motor off (stat bit 1 = 0; not tracked).
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
-            queueInterrupt(0x02, wasHardwareActive ? Hardware::DELAY_CDROM_MOTOR_SPINUP : Hardware::DELAY_CDROM_PAUSE_WHEN_PAUSED, {0x00});
+
+            currentReadLogicalBlockAddress = 0;
+
+            // The first response is the status without the Play/Read/Seek bits
+            // (02h while spinning, 00h when already stopped); INT2 shows the motor off
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK,
+                {static_cast<uint8_t>(defaultHardwareStatus & ~0xE0)});
+
+            int stopDelay = Hardware::DELAY_CDROM_STOP_WHEN_STOPPED;
+
+            if (wasSpinning) {
+                stopDelay = isDoubleSpeed()
+                    ? Hardware::DELAY_CDROM_STOP_DOUBLE_SPEED
+                    : Hardware::DELAY_CDROM_STOP_SINGLE_SPEED;
+            }
+
+            queueInterrupt(0x02, stopDelay, {0x00});
             break;
         }        
         case 0x09: { // Pause (Pause Reading or Playing)
             bool wasReadingPreviously = isReading;
             isPlayingAudio = false;
-
-            while (!dataQueue.empty()) {
-                dataQueue.pop();
-            }
-
             isReading = false;
 
             int secondResponseDelayTime = Hardware::DELAY_CDROM_PAUSE_WHEN_PAUSED;
@@ -517,14 +631,16 @@ void CDROM::executeCommand(uint8_t command) {
                 secondResponseDelayTime = isDoubleSpeed() ? Hardware::DELAY_CDROM_PAUSE_DOUBLE_SPEED : Hardware::DELAY_CDROM_PAUSE_SINGLE_SPEED;
             }
 
-            /// @todo (accuracy): the first response is hardcoded 02h. The doc (and its Pause test cases) show it keeps bit 5 set if a Read was active (22h); only the second response is 02h. Pause also fails with INT5(stat|1, 80h) during a seek phase and with no disc. No timing is documented for Pause while playing audio.
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x02});
+            /// @todo (accuracy): Pause also fails with INT5(stat|1, 80h) during a seek phase and with no disc. No timing is documented for Pause while playing audio.
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             queueInterrupt(0x02, secondResponseDelayTime, {0x02});
             break;
         }
         /// @todo (accuracy): an Init sent while a previous Init's second response is pending is silently dropped (no INT3, no INT5). Init also aborts all commands, but pending second responses in interruptQueue aren't cleared. The 0.70 s speed-change + seek-back penalty (L495-500) and Init clearing mute (L490) are not in psx-spx (it only says mode=20h, motor on, Standby, commands aborted).
         case 0x0A: { // Init (Initialize Drive State)
             operatingMode = 0x20;
+            motorOn = true;
+            headerValid = true; // quirk: GetlocL works right after a reset (cdlGetLocL test)
             isPlayingAudio = false;
             isAudioMuted = false;
             extendedArchitectureFrames.clear();
@@ -539,8 +655,11 @@ void CDROM::executeCommand(uint8_t command) {
             pendingInitializationCycles = static_cast<int>(0.70 * Hardware::CPU_CLOCK_SPEED_HERTZ) + seekBackCycles;
             currentReadLogicalBlockAddress = 0;
 
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_INIT_ACK, {defaultHardwareStatus});
-            queueInterrupt(0x02, Hardware::DELAY_CDROM_MOTOR_SPINUP, {0x02});
+            // Init resets the status bits: the shell-open and SeekError flags are gone and don't show in its own response either
+            shellOpenFlag = false;
+            seekErrorFlag = false;
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_INIT_ACK, {static_cast<uint8_t>(defaultHardwareStatus & ~0x14)});
+            queueInterrupt(0x02, Hardware::DELAY_CDROM_INIT_SECOND_RESPONSE, {0x02});
             break;
         }
         case 0x0B: { // Mute (Mute Audio Output)
@@ -554,25 +673,21 @@ void CDROM::executeCommand(uint8_t command) {
             break;
         }
         case 0x0D: { // Setfilter (Set Extended Architecture Audio Filter)
-            if (parameterQueue.size() >= 2) {
-                extendedArchitectureFilterFile = parameterQueue.front(); parameterQueue.pop();
-                extendedArchitectureFilterChannel = parameterQueue.front(); parameterQueue.pop();
-            }
+            extendedArchitectureFilterFile = parameterQueue.front(); parameterQueue.pop();
+            extendedArchitectureFilterChannel = parameterQueue.front(); parameterQueue.pop();
 
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
         /// @todo (unimplemented): Setmode bit 4 (Ignore: keeps previous sector size, ignores exact Setloc position, INT1 stat gets bit 3) and bit 0 (CDDA, needed for L346) aren't modelled.
         case 0x0E: { // Setmode (Set Drive Operating Mode)
-            if (!parameterQueue.empty()) {
-                uint8_t newMode = parameterQueue.front();
-                parameterQueue.pop();
+            uint8_t newMode = parameterQueue.front();
+            parameterQueue.pop();
 
-                // Switching between single and double speed (bit 7) on an idle drive costs a one-time penalty
-                if (((newMode ^ operatingMode) & 0x80) && !isReading) speedChangePending = true;
+            // Switching between single and double speed (bit 7) on an idle drive costs a one-time penalty
+            if (((newMode ^ operatingMode) & 0x80) && !isReading) speedChangePending = true;
 
-                operatingMode = newMode;
-            }
+            operatingMode = newMode;
 
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
@@ -582,7 +697,11 @@ void CDROM::executeCommand(uint8_t command) {
             break;
         }
         case 0x10: { // GetlocL (Get Logical Location Data Sector Header)
-            /// @todo (accuracy): GetlocL fails with INT5(stat|1, 80h) while playing audio (CD-DA has no header/subheader), while seeking (e.g. right after ReadN/ReadS) and with no disc; here it always answers from sectorBuffer. psx-spx says it reports the NEWEST buffered sector (see "Sector Buffer VS GetlocL" tests).
+            /// @todo (accuracy): GetlocL also fails while a ReadN/ReadS seek is in progress and with no disc, and should report the NEWEST buffered sector (see "Sector Buffer VS GetlocL" tests).
+            if (isPlayingAudio || !headerValid) {
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x80});
+                break;
+            }
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK , {
                 sectorBuffer[12], sectorBuffer[13], sectorBuffer[14], sectorBuffer[15],  // MM SS FF mode
                 sectorBuffer[16], sectorBuffer[17], sectorBuffer[18], sectorBuffer[19]   // file channel submode coding
@@ -597,7 +716,7 @@ void CDROM::executeCommand(uint8_t command) {
             uint32_t trackStart = track ? static_cast<uint32_t>(track->startLogicalBlockAddress) : 0;
 
             bool inPregap = position < trackStart;
-            uint32_t relative = inPregap ? (trackStart - position - 1) : (position - trackStart); // counts down inside a pregap
+            uint32_t relative = inPregap ? (trackStart - position) : (position - trackStart);
             uint32_t absolute = position + 150;
 
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {
@@ -613,11 +732,6 @@ void CDROM::executeCommand(uint8_t command) {
             break;
         }
         case 0x12: { // Setsession (Set Active Disc Session)
-            if (parameterQueue.empty()) {
-                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20}); 
-                break;
-            }
-            
             uint8_t targetSession = parameterQueue.front();
             parameterQueue.pop();
             
@@ -628,13 +742,13 @@ void CDROM::executeCommand(uint8_t command) {
             
             /// @todo (accuracy): only session 0 and "OK" are handled. Missing: on a non-multisession disc, session 02h+ must answer INT3(stat) then INT5(06h,40h) twice (drive then spins down); during active read/play the command returns error 80h; Play spin-up is aborted.
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
-            queueInterrupt(0x02, Hardware::DELAY_CDROM_MOTOR_SPINUP, {defaultHardwareStatus});
+            queueInterrupt(0x02, Hardware::DELAY_CDROM_SETSESSION_SECOND_RESPONSE, {defaultHardwareStatus});
             break;
         }
         case 0x13: { // GetTN (Get Track Numbers First and Last)
-            /// @todo (accuracy): the no-disc response should be INT5(stat|1, 80h) ("cannot respond yet"). {08h,40h} is GetID's second-response format.
+
             if (!compactDisc.isLoaded()) {
-                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {0x08, 0x40});
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x80}); // "cannot respond yet"
                 break;
             }
 
@@ -644,14 +758,14 @@ void CDROM::executeCommand(uint8_t command) {
             break;
         }
         case 0x14: { // GetTD (Get Track Duration or Start Address)
-            /// @todo (accuracy): a non-BCD track parameter must return INT5(stat|1, 10h); binaryCodedDecimalToDecimal accepts anything.
-            if (parameterQueue.empty()) {
-				queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
-				break;
-			}
 
-            uint8_t targetTrackNumber = binaryCodedDecimalToDecimal(parameterQueue.front());
+            uint8_t binaryCodedTrackNumber = parameterQueue.front();
             parameterQueue.pop();
+            if (!isValidBinaryCodedDecimal(binaryCodedTrackNumber)) {
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x10});
+                break;
+            }
+            uint8_t targetTrackNumber = binaryCodedDecimalToDecimal(binaryCodedTrackNumber);
 
             uint32_t absoluteTotalFrames = 0;
             if (targetTrackNumber == 0) {
@@ -660,7 +774,7 @@ void CDROM::executeCommand(uint8_t command) {
             else {
                 const Disc::Track* trackReference = compactDisc.getTrack(targetTrackNumber);
                 if (trackReference == nullptr) {
-                    queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {0x03, 0x10});
+                    queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x10});
                     break;
                 }
                 absoluteTotalFrames = trackReference->startLogicalBlockAddress + 150;
@@ -680,38 +794,46 @@ void CDROM::executeCommand(uint8_t command) {
         case 0x15: { // SeekL (Seek to Logical Data Sector)
             int seekCycles = calculateSeekCycles(currentReadLogicalBlockAddress, seekTargetLogicalBlockAddress);
             currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress;
+            headerValid = false;
             setLocationPending = false;
             isReading = false;
             isPlayingAudio = false;
 
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x42});
+            if (queueFailedSeekIfAny(seekTargetLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) break; // data seek: audio tracks and the end of the disc fail
+            /// @todo (accuracy): the Seek bit (42h) shows in the status while the seek is in progress (cdlSeekP2to85AndDelayedNop); the first response is plain 02h.
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             queueInterrupt(0x02, seekCycles, {0x02});
             break;
         }
         case 0x16: { // SeekP (Seek to Physical Audio Track)
             int seekCycles = calculateSeekCycles(currentReadLogicalBlockAddress, seekTargetLogicalBlockAddress);
-            currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress;
+            const uint32_t undershoot = isDoubleSpeed() ? 1 : 5; // doc: N-9..N-1 single speed, N-2..N double
+            currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress >= undershoot ? seekTargetLogicalBlockAddress - undershoot : 0;
+            headerValid = false;
             setLocationPending = false;
             isReading = false;
             isPlayingAudio = false;
 
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x42});
+            if (queueFailedSeekIfAny(seekTargetLogicalBlockAddress, false, seekCycles, defaultHardwareStatus)) break; // only the end of the disc fails
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             queueInterrupt(0x02, seekCycles, {0x02});
             break;
         }
         case 0x19: { // Test (Execute Internal Drive Tests)
-            if (parameterQueue.empty()) break;
+            if (parameterQueue.empty()) { // no subfunction byte
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
+                break;
+            }
             uint8_t subCommand = parameterQueue.front(); parameterQueue.pop();
-            
-            /// @todo (accuracy): sub 22h must return the ASCII region string with no status byte ("for U/C" for NTSC-U), not stat + "SCEA". Sub 21h (drive switches: bit0 POS0, bit1 DOOR) hits the generic else, and every unknown sub must answer INT5(11h, 10h) (11h,20h if params were given) instead of INT3(stat). Also, 20h reports vC0 (94h,09h,19h,C0h), but vC0 doesn't support 22h, ReadTOC or the Unlock commands; vC2 (97h,01h,10h,C2h, PU-18 US/EUR) would be consistent. Unimplemented: 00h-05h/10h-18h motor/lens tests, 23h-25h chip IDs, 50h/51h, 60h, 71h-76h.
-            if (subCommand == 0x20) {
-                queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x94, 0x09, 0x19, 0xC0}); 
-            } 
-            else if (subCommand == 0x22) {
-                queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus, 'S', 'C', 'E', 'A'});
-            } 
+            /// @todo (unimplemented): the report is vC0 (94h,09h,19h,C0h), which has no 22h-25h; those answer INT5(stat|1, 10h) like every unknown sub. Missing: 05h SCEx counters, 21h drive switches (bit0 POS0, bit1 DOOR), 25h decoder chip, the 00h-04h/10h-18h motor/lens tests, 50h/51h, 60h, 71h-76h. A vC2 console (97h,01h,10h,C2h) would add 22h "for U/C" and the chip strings.
+            if (subCommand == 0x20 && parameterQueue.empty()) {
+                queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x94, 0x09, 0x19, 0xC0});
+            }
+            else if (subCommand == 0x20) { // 20h takes no further parameters
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
+            }
             else {
-                queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
+                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x10});
             }
             break;
         }
@@ -739,21 +861,43 @@ void CDROM::executeCommand(uint8_t command) {
                 setLocationPending = false;
             }
 
+            if (queueFailedSeekIfAny(currentReadLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) {
+                isReading = false;
+                isPlayingAudio = false;
+                break;
+            }
+
             isReading = true;
             isPlayingAudio = false;
             readCycleTimer = calculateReadDelayCycles() + seekCycles;
 
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x22}); 
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus}); 
+            break;
+        }
+        case 0x1C: { // Reset
+            /// @todo (accuracy): after Reset the drive is unresponsive for ~1/8 s; commands are answered immediately here. Not supported on vC0.
+            // INT3 only. The drive restarts: default mode, head home, and the shell-open bit set until a Getstat clears it (cdlResetMode)
+            operatingMode = 0x20;
+            isReading = false;
+            isPlayingAudio = false;
+            isAudioMuted = false;
+            extendedArchitectureFrames.clear();
+            extendedArchitecturePhase = 0;
+            setLocationPending = false;
+            headerValid = true;
+            currentReadLogicalBlockAddress = 0;
+            shellOpenFlag = true;
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus}); // the status from before the reset
             break;
         }
         case 0x1E: { // ReadTOC (Read Table of Contents)
-            /// @todo (timing): ReadTOC's first response is "late" (similar to Init, ~DELAY_CDROM_INIT_ACK) and INT2 arrives after ~1 second; this uses DELAY_CDROM_ACK and MOTOR_SPINUP (5 ms). Not supported on vC0.
+            /// @todo (timing): ReadTOC's first response is "late" (similar to Init, ~DELAY_CDROM_INIT_ACK); this uses DELAY_CDROM_ACK. Not supported on vC0.
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
-            queueInterrupt(0x02, Hardware::DELAY_CDROM_MOTOR_SPINUP, {defaultHardwareStatus});
+            queueInterrupt(0x02, Hardware::DELAY_CDROM_READTOC_SECOND_RESPONSE, {defaultHardwareStatus});
             break;
         }
         default: {
-            /// @todo (accuracy): unused/invalid commands (00h, 17h-18h, 20h-4Fh, 60h-FFh) answer INT5(11h, 40h), not stat|1. Unimplemented: 00h Sync, 1Ch Reset (INT3, then software needs ~1/8 s), 1Dh GetQ, 1Fh VideoCD (SCPH-5903 only), 50h-57h Unlock/Lock (still INT5 11h,40h but change lock state), 58h-5Fh (crash the HC05, no response). For unsupported commands the parameter FIFO is NOT cleared, but L706-708 always clears it.
+            /// @todo (unimplemented): 00h Sync, 1Ch Reset (INT3, then software needs ~1/8 s), 1Dh GetQ, 1Fh VideoCD (SCPH-5903 only), 50h-57h Unlock/Lock (still INT5 stat|1,40h but change lock state), 58h-5Fh (crash the HC05, no response). Invalid commands answer INT5(stat|1, 40h) (tests: invalid0, invalidUnused); psx-spx's "11h" is just the stat of a console that was measured with the lid open.
             std::cout << "WARNING: CDROM: Unhandled command 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(2) << (int)command << std::dec << "\n";
             queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x40});
             break;
@@ -766,6 +910,36 @@ void CDROM::executeCommand(uint8_t command) {
 }
 
 /// @todo (timing): psx-spx says seek timings are unknown, so these breakpoints and the 0.6 s speed-change / 0.7 s Init penalties are heuristics, not doc values.
+bool CDROM::queueFailedSeekIfAny(uint32_t targetLogicalBlockAddress, bool isDataSeek, int seekCycles, uint8_t statusBeforeCommand) {
+    if (!compactDisc.isLoaded()) return false;
+
+    const double clock = Hardware::CPU_CLOCK_SPEED_HERTZ;
+    uint8_t errorCode = 0;
+    int failureDelay = 0;
+
+    if (targetLogicalBlockAddress >= compactDisc.getTotalSectors()) {
+        // Past the end of the disc: the drive gives up quickly, roughly the seek plus a small retry (SeekL/SeekP 85:00:00: 500-650 ms, ReadN 600+ ms)
+        errorCode = 0x10;
+        failureDelay = std::max(seekCycles, static_cast<int>(0.55 * clock)) + static_cast<int>(0.10 * clock);
+    }
+    else if (isDataSeek && (operatingMode & 0x01) == 0) {
+        // Data seeks and reads onto an audio track keep retrying to find a data header for about 4 seconds (cdlSeekL2to71, cdlReadNInAudio)
+        const Disc::Track* track = compactDisc.getTrack(findTrackNumber(targetLogicalBlockAddress));
+        if (track == nullptr || track->type != Disc::TrackType::Audio) return false;
+        errorCode = 0x04;
+        failureDelay = seekCycles + static_cast<int>(4.0 * clock);
+    }
+    else {
+        return false;
+    }
+
+    /// @todo (accuracy): the retry time varies on hardware; these are the lower bounds the tests accept plus a little. Also not modelled: the stat while retrying (Seek bit).
+    queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {statusBeforeCommand});
+    queueInterrupt(0x05, failureDelay, {0x06, errorCode}, true); // 06h = motor on + SeekError
+    return true;
+}
+
+
 int CDROM::calculateSeekCycles(uint32_t fromLogicalBlockAddress, uint32_t toLogicalBlockAddress) {
     const int initializationExtraCycles = pendingInitializationCycles;
     pendingInitializationCycles = 0;
@@ -786,7 +960,7 @@ int CDROM::calculateSeekCycles(uint32_t fromLogicalBlockAddress, uint32_t toLogi
         seconds = 0.100;
     }
     else {
-        seconds = 0.328 + distance * 0.00000179;
+        seconds = 0.328 + distance * 0.0000023; // 71:00:00 from the start of the disc must take over a full second (cdlSeekP2to71)
     } 
 
     int cycles = static_cast<int>(seconds * Hardware::CPU_CLOCK_SPEED_HERTZ) + initializationExtraCycles;

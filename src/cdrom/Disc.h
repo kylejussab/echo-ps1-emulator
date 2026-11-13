@@ -26,6 +26,7 @@ public:
         uint32_t indexLogicalBlockAddress = 0;      // INDEX 01 as written in the CUE: relative to the start of the file
         uint32_t index0LogicalBlockAddress = 0;      // INDEX 00 as written in the CUE: relative to the start of the file
         uint32_t fileByteOffset = 0;
+        uint32_t fileCutSectors = 0;                 // leading sectors of the file that are NOT on the disc (see loadCue)
         std::string filename;
         bool hasIndex0 = false;
         uint32_t pregapStartLogicalBlockAddress = 0; // first sector of this track's pregap (== startLogicalBlockAddress when there is none)
