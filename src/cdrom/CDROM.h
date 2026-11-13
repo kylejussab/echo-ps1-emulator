@@ -134,6 +134,9 @@ private:
     uint32_t currentReadLogicalBlockAddress = 0;
     uint8_t sectorBuffer[2352] = {};
     bool speedChangePending = false;
+    uint64_t seekEndCycle = 0; // until this cycle the drive reports the Seek status bit (40h) instead of Read/Play
+    uint64_t driveSettleEndCycle = 0; // until this cycle a new seek/read still reports the idle status (a Nop right after it sees 02h)
+    static constexpr uint64_t DRIVE_SETTLE_CYCLES = 169344; // ~5 ms
     int pendingInitializationCycles = 0;
     uint8_t playingTrackNumber = 0;
 
@@ -246,4 +249,9 @@ private:
     /// @param logicalBlockAddress The absolute Logical Block Address of the target sector.
     /// @return The corresponding track number (1 through 99), or 0 if the disc contains no tracks.
     uint8_t findTrackNumber(uint32_t logicalBlockAddress);
+
+
+    /// @brief Starts the status window of a seek, read or play: the idle status first, then the Seek bit until the seek ends.
+    /// @param seekCycles The estimated seek time.
+    void beginDriveMovement(int seekCycles);
 };

@@ -274,7 +274,6 @@ bool CDROM::readExtendedArchitectureSample(int16_t& leftChannel, int16_t& rightC
 }
 
 
-/// @todo (unimplemented): CD-DA ignores Setmode bit 7. During Play, double speed gives a fast-forward effect with audible output.
 bool CDROM::readCompactDiscDigitalAudioSample(int16_t& leftChannel, int16_t& rightChannel) {
     if (compactDiscDigitalAudioFrame >= 588) {
         // AutoPause (Setmode bit 1): playback stops when it runs into the next track, and the drive reports end of data (INT4).
@@ -337,7 +336,7 @@ bool CDROM::readCompactDiscDigitalAudioSample(int16_t& leftChannel, int16_t& rig
     leftChannel = static_cast<int16_t>(currentAudioFrame[0] | (currentAudioFrame[1] << 8));
     rightChannel = static_cast<int16_t>(currentAudioFrame[2] | (currentAudioFrame[3] << 8));
     
-    compactDiscDigitalAudioFrame++;
+    compactDiscDigitalAudioFrame += isDoubleSpeed() ? 2 : 1;
     return true;
 }
 
@@ -464,8 +463,12 @@ void CDROM::bumpFrontInterruptAfterAcknowledge() {
 
 
 void CDROM::runCommand(uint8_t command) {
-    /// @todo (unimplemented): stat only reflects isPlayingAudio/isReading. Not tracked: Spindle Motor bit 1 (stays 1 after Stop and with no disc), Seek bit 6 (only ONE of Seek/Play/Read may be set; Read/Play appear after the seek completes, which Gran Turismo 1 relies on), ShellOpen bit 4 (cleared by Nop), IdError bit 3, SeekError bit 2, and the INT5 08h lid-open event.
-    uint8_t defaultHardwareStatus = (isPlayingAudio ? 0x82 : (isReading ? 0x22 : (motorOn ? 0x02 : 0x00))) | (shellOpenFlag ? 0x10 : 0x00) | (seekErrorFlag ? 0x04 : 0x00);
+    /// @todo (unimplemented): stat only reflects isPlayingAudio/isReading. Not tracked: Spindle Motor bit 1 (stays 1 after Stop and with no disc), ShellOpen bit 4 (cleared by Nop), IdError bit 3, SeekError bit 2, and the INT5 08h lid-open event.
+    const uint8_t motorStatus = motorOn ? 0x02 : 0x00;
+    uint8_t activityStatus = isPlayingAudio ? 0x82 : (isReading ? 0x22 : motorStatus);
+    if (currentCycle < seekEndCycle) activityStatus = 0x42;
+    if (currentCycle < driveSettleEndCycle) activityStatus = motorStatus;
+    uint8_t defaultHardwareStatus = activityStatus | (shellOpenFlag ? 0x10 : 0x00) | (seekErrorFlag ? 0x04 : 0x00);
 
     // Exact parameter count per command; -1 = variable or unimplemented (the command checks for itself).
     // A wrong count answers INT5(stat|1, 20h) and the command has no effect (tests: cdlNopTooManyArgs, cdlInitWithArgs, cdlGetTNWithArgs...).
@@ -532,7 +535,7 @@ void CDROM::runCommand(uint8_t command) {
             isPlayingAudio = true;
             compactDiscDigitalAudioFrame = 588; 
             
-            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x82});
+            queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
         /// @todo (unimplemented): Forward/Backward while playing are still stubs. Needed: skipping sectors, Report INT1s, Backward switching to Play at the start of track 1, Forward stopping with INT4 at the end of the last track, and the error when sent immediately after Play (Play must have actually started).
@@ -565,6 +568,8 @@ void CDROM::runCommand(uint8_t command) {
                 setLocationPending = false;
             }
 
+            beginDriveMovement(seekCycles);
+
             if (queueFailedSeekIfAny(currentReadLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) {
                 isReading = false;
                 isPlayingAudio = false;
@@ -575,7 +580,7 @@ void CDROM::runCommand(uint8_t command) {
             isPlayingAudio = false;
             readCycleTimer = calculateReadDelayCycles() + seekCycles;
 
-            /// @todo (accuracy): the status bits while the seek is in progress (only the Seek bit, 42h) aren't modelled; INT1 carries 22h once the seek is done. No disc must give INT5(stat|1, 80h).
+            /// @todo (accuracy): No disc must give INT5(stat|1, 80h).
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             break;
         }
@@ -646,6 +651,8 @@ void CDROM::runCommand(uint8_t command) {
             extendedArchitectureFrames.clear();
             extendedArchitecturePhase = 0;
             isReading = false;
+            seekEndCycle = 0; 
+            driveSettleEndCycle = 0;
 
             // Init resets the drive: a speed change (0.7 s) plus the head returning to the start of the disc.
             // Charged to the next seek or read, so the BIOS doesn't time out and re-send Init.
@@ -790,7 +797,6 @@ void CDROM::runCommand(uint8_t command) {
             });
             break;
         }
-        /// @todo (unimplemented): SeekL on an Audio track passes INT3 but the second response is an error INT5(stat+4, 04h) and the motor stops; here it always succeeds. SeekL (data header position) and SeekP (SubQ position) share identical code.
         case 0x15: { // SeekL (Seek to Logical Data Sector)
             int seekCycles = calculateSeekCycles(currentReadLogicalBlockAddress, seekTargetLogicalBlockAddress);
             currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress;
@@ -798,6 +804,8 @@ void CDROM::runCommand(uint8_t command) {
             setLocationPending = false;
             isReading = false;
             isPlayingAudio = false;
+
+            beginDriveMovement(seekCycles);
 
             if (queueFailedSeekIfAny(seekTargetLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) break; // data seek: audio tracks and the end of the disc fail
             /// @todo (accuracy): the Seek bit (42h) shows in the status while the seek is in progress (cdlSeekP2to85AndDelayedNop); the first response is plain 02h.
@@ -813,6 +821,8 @@ void CDROM::runCommand(uint8_t command) {
             setLocationPending = false;
             isReading = false;
             isPlayingAudio = false;
+
+            beginDriveMovement(seekCycles);
 
             if (queueFailedSeekIfAny(seekTargetLogicalBlockAddress, false, seekCycles, defaultHardwareStatus)) break; // only the end of the disc fails
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
@@ -861,6 +871,8 @@ void CDROM::runCommand(uint8_t command) {
                 setLocationPending = false;
             }
 
+            beginDriveMovement(seekCycles);
+
             if (queueFailedSeekIfAny(currentReadLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) {
                 isReading = false;
                 isPlayingAudio = false;
@@ -887,6 +899,8 @@ void CDROM::runCommand(uint8_t command) {
             headerValid = true;
             currentReadLogicalBlockAddress = 0;
             shellOpenFlag = true;
+            seekEndCycle = 0; 
+            driveSettleEndCycle = 0;
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus}); // the status from before the reset
             break;
         }
@@ -933,7 +947,9 @@ bool CDROM::queueFailedSeekIfAny(uint32_t targetLogicalBlockAddress, bool isData
         return false;
     }
 
-    /// @todo (accuracy): the retry time varies on hardware; these are the lower bounds the tests accept plus a little. Also not modelled: the stat while retrying (Seek bit).
+    seekEndCycle = currentCycle + failureDelay;
+
+    /// @todo (accuracy): the retry time varies on hardware; these are the lower bounds the tests accept plus a little.
     queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {statusBeforeCommand});
     queueInterrupt(0x05, failureDelay, {0x06, errorCode}, true); // 06h = motor on + SeekError
     return true;
@@ -982,4 +998,10 @@ uint8_t CDROM::findTrackNumber(uint32_t logicalBlockAddress) {
         if (static_cast<uint32_t>(track->pregapStartLogicalBlockAddress) <= logicalBlockAddress) foundTrackNumber = trackNumber;
     }
     return foundTrackNumber;
+}
+
+
+void CDROM::beginDriveMovement(int seekCycles) {
+	driveSettleEndCycle = currentCycle + DRIVE_SETTLE_CYCLES;
+	seekEndCycle = currentCycle + seekCycles;
 }
