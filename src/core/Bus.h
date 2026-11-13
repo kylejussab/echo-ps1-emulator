@@ -7,6 +7,7 @@
 #include "Constants.h"
 #include "DMA.h"
 #include "Timers.h"
+#include "core/EmulatorFatal.h"
 #include "../cdrom/CDROM.h"
 #include "../gpu/GPU.h"
 #include "../mdec/MDEC.h"
@@ -139,12 +140,27 @@ private:
     // Video mode last selected through GP1 (08h) bit 3: false = NTSC, true = PAL. Drives the timers' scanline length.
     bool palMode = false;
 
+    static constexpr uint32_t CACHE_CONTROL_ADDRESS = 0xFFFE0130;
+
 
     /// @brief Handles a CPU 8/16-bit store to a 32-bit I/O register, which hardware executes as a 32-bit store of the full GPR value (psx-spx, CPU spec).
     /// @param address The address of the store.
     /// @param registerValue The full value of the GPR being stored.
     /// @return True if the address belongs to such a register and the store was handled, false if the caller should do a normal byte/halfword write.
     bool tryWideRegisterStore(uint32_t address, uint32_t registerValue);
+
+
+    /// @brief Narrow (8/16-bit) read of a Bus-owned 32-bit register: returns the addressed byte lane / halfword lane of the 32-bit value.
+    /// @param address Physical address inside a register accepted by isBusOwnedRegister.
+    /// @param laneMask 0xFF for a byte read, 0xFFFF for a halfword read.
+    uint32_t readBusRegisterNarrow(uint32_t address, uint32_t laneMask);
+
+
+    /// @brief Narrow (8/16-bit) write to a Bus-owned 32-bit register, lane based: only the addressed lane changes (I_STAT acknowledges only bits inside that lane).
+    /// @param address Physical address inside a register accepted by isBusOwnedRegister.
+    /// @param value The value being written (low byte / halfword is used).
+    /// @param laneMask 0xFF for a byte write, 0xFFFF for a halfword write.
+    void writeBusRegisterNarrow(uint32_t address, uint32_t value, uint32_t laneMask);
     
     
     /// @brief Checks if a physical address belongs to an unconnected expansion region.
@@ -158,6 +174,15 @@ private:
             || (address >= 0x1FA00000 && address < 0x1FC00000);  // Expansion region 3
     }
 
+    /// @brief Checks if a physical address belongs to a 32-bit register the Bus owns itself: memory control (1F801000h-1F801023h), RAM_SIZE (1F801060h-1F801063h) and I_STAT/I_MASK (1F801070h-1F801077h).
+    /// @param address The 32-bit physical memory address (any byte of the register).
+    /// @return True if a narrow (8/16-bit) access to this address should be routed through readBusRegisterNarrow / writeBusRegisterNarrow.
+    static bool isBusOwnedRegister(uint32_t address) {
+        return (address >= 0x1F801000 && address < 0x1F801024)
+            || (address >= 0x1F801060 && address < 0x1F801064)
+            || (address >= 0x1F801070 && address < 0x1F801078);
+    }
+
     /// @brief Checks if a physical address belongs to a read-only or unconnected region.
     /// @param address The 32-bit physical memory address.
     /// @return True if writes to this address should be safely ignored by the hardware.
@@ -165,4 +190,16 @@ private:
         return isOpenBus(address)
             || (address >= 0x1FC00000 && address < 0x1FC00000 + 512 * 1024); // BIOS ROM
     }
+
+
+
+    /// @brief Translates a CPU address into a physical bus address.
+    /// @param address The original 32-bit CPU address.
+    /// @param physicalAddress Receives the translated address on success.
+    /// @return True if the CPU address is in a directly mapped segment.
+    static bool normalizeAddress(uint32_t address, uint32_t& physicalAddress);
+
+
+    /// @brief Reports an unhandled bus access and terminates emulation.
+    [[noreturn]] void reportUnhandledAccess(const char* operation, uint32_t address) { emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled " << operation << " at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address); };
 };

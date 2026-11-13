@@ -4,7 +4,6 @@
 #include <iostream>
 #include <string>
 #include "Bus.h"
-#include "core/EmulatorFatal.h"
 
 
 Bus::Bus() : dma(this) {
@@ -46,7 +45,10 @@ bool Bus::loadBIOS(const std::string& filepath) {
 
 
 void Bus::loadRAMBlock(uint32_t address, const uint8_t* data, size_t size) {
-    address &= 0x1FFFFFFF;
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("loadRAMBlock", address); }
+    address = physicalAddress;
+
     for (size_t i = 0; i < size; i++) {
         ram[(address + i) & 0x001FFFFF] = data[i];
     }
@@ -54,8 +56,17 @@ void Bus::loadRAMBlock(uint32_t address, const uint8_t* data, size_t size) {
 
 
 uint8_t Bus::read8(uint32_t address) {
-    /// @todo (bug): `& 0x1FFFFFFF` throws the segment away. psx-spx: the scratchpad is mirrored only in KUSEG/KSEG0 (not KSEG1); KUSEG above 512MB and KSEG2 other than FFFE0130h fault instead of aliasing onto physical memory; the write queue and i-cache apply only to KUSEG/KSEG0. Needs the unmasked address.
-    address &= 0x1FFFFFFF; // KSEG masking
+    /// @todo (bug): Address normalization discards the original virtual segment.
+    /// Preserve segment identity for segment-dependent behaviour:
+    /// - Scratchpad is accessible through KUSEG/KSEG0, but not KSEG1.
+    /// - KUSEG/KSEG0 writes use the write queue; KSEG1 accesses flush it.
+    /// - Instruction-cache behaviour differs between cached and uncached segments.
+    
+    if (address >= CACHE_CONTROL_ADDRESS && address <= CACHE_CONTROL_ADDRESS + 3) { return (cacheControlRegister >> ((address & 3) * 8)) & 0xFF; }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("read8", address); }
+    address = physicalAddress;
 
     // Main RAM with 8MB Mirroring (0x00000000 - 0x007FFFFF)
     if (address >= Hardware::RAM_STARTING_ADDRESS && address < Hardware::RAM_STARTING_ADDRESS + (8 * 1024 * 1024)) {
@@ -63,8 +74,7 @@ uint8_t Bus::read8(uint32_t address) {
     }
 
     // Expansion Region 1 (0x1F000000)
-    /// @todo off by one: 1F080000h is past the 512KB DEV0 window (see the isOpenBus todo in Bus.h).
-    else if (address >= 0x1F000000 && address <= 0x1F080000) {
+    else if (address >= 0x1F000000 && address < 0x1F080000) {
         return 0xFF; // No cart plugged in
     }
 
@@ -74,14 +84,18 @@ uint8_t Bus::read8(uint32_t address) {
     }
 
     // Hardware Registers: SIO0 (0x1F801040)
-    /// @todo SIO0_BR occupies 1F80104Eh-1F80104Fh (iomap.md) but this range stops at 1F80104Eh, so an 8-bit access to 1F80104Fh hits the FATAL.
-    else if (address >= 0x1F801040 && address <= 0x1F80104E) {
+    else if (address >= 0x1F801040 && address <= 0x1F80104F) {
         return sio0.read8(address);
     }
 
     // Hardware Registers: SIO1 (0x1F801050 - 0x1F80105F)
     else if (address >= 0x1F801050 && address <= 0x1F80105F) {
         return sio1.read8(address);
+    }
+
+    // Bus-owned 32-bit registers: memory control, RAM_SIZE, I_STAT, I_MASK (a byte read returns that byte lane)
+    else if (isBusOwnedRegister(address)) {
+        return static_cast<uint8_t>(readBusRegisterNarrow(address, 0xFF));
     }
 
     // Hardware Registers: DMA (0x1F801080 - 0x1F8010FF)
@@ -99,6 +113,22 @@ uint8_t Bus::read8(uint32_t address) {
         return cdrom.read8(address);
     }
 
+    // Hardware Registers: GPU (0x1F801810 - 0x1F801817)
+    // GPU uses a 32-bit data bus; extract the requested byte lane.
+    else if ((address & ~3u) == Hardware::REG_GPU_GP0) {
+        return static_cast<uint8_t>(gpu.readGP0() >> ((address & 3) * 8));
+    }
+    else if ((address & ~3u) == Hardware::REG_GPU_GP1) {
+        return static_cast<uint8_t>(gpu.readGP1() >> ((address & 3) * 8));
+    }
+
+    // Hardware Registers: MDEC (0x1F801820 - 0x1F801827)
+    else if (address >= 0x1F801824 && address <= 0x1F801827) {
+        return static_cast<uint8_t>(
+            mdec.readStatus() >> ((address & 3) * 8)
+        );
+    }
+
     // Hardware Registers: SPU (0x1F801C00 - 0x1F801FFF), byte reads return half of a halfword
     else if (address >= 0x1F801C00 && address <= 0x1F801FFF) {
         return spu.read8(address);
@@ -114,13 +144,21 @@ uint8_t Bus::read8(uint32_t address) {
     }
 
     /// @todo psx-spx: unused regions (including gaps in the I/O region) raise a Bus Error (DBE, ExcCode 07h); this prints and exit(1)s. Switch once crash-loud debugging is no longer needed (the CPU needs a way to receive the fault, see the CPU DBE todo). Per iomap.md the I/O gaps are 1F801024h-1F80103Fh, 1F801064h-1F80106Fh, 1F801078h-1F80107Fh, 1F801140h-1F8017FFh, 1F801804h-1F80180Fh, 1F801818h-1F80181Fh and 1F801828h-1F801BFFh (plus 1F8010F8h/FCh, listed as unknown). 1F801130h-1F80113Fh is the 4th timer slot (decoded as (A>>4)&3): it reads 0 and ignores writes instead of faulting, because Gran Turismo 2 reads 1F801130h.
-    emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
+    reportUnhandledAccess("read8", address);
 }
 
 
 void Bus::write8(uint32_t address, uint8_t value) {
-    /// @todo (bug): segment info is lost here, see the segment masking todo in Bus::read8.
-    address &= 0x1FFFFFFF; // KSEG masking
+    if (address >= CACHE_CONTROL_ADDRESS && address <= CACHE_CONTROL_ADDRESS + 3) {
+        uint32_t shift = (address & 3) * 8;
+        uint32_t mask = 0xFFu << shift;
+        cacheControlRegister = (cacheControlRegister & ~mask) | ((value << shift) & mask);
+        return;
+    }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("write8", address); }
+    address = physicalAddress;
 
     // Scratchpad RAM (0x1F800000 - 0x1F8003FF)
     if (address >= 0x1F800000 && address <= 0x1F8003FF) {
@@ -135,14 +173,18 @@ void Bus::write8(uint32_t address, uint8_t value) {
     }
 
     // Hardware Registers: SIO0 (0x1F801040)
-    /// @todo SIO0_BR occupies 1F80104Eh-1F80104Fh (iomap.md) but this range stops at 1F80104Eh, so an 8-bit access to 1F80104Fh hits the FATAL.
-    else if (address >= 0x1F801040 && address <= 0x1F80104E) {
+    else if (address >= 0x1F801040 && address <= 0x1F80104F) {
         sio0.write8(address, value);
     }
 
     // Hardware Registers: SIO1 (0x1F801050 - 0x1F80105F)
     else if (address >= 0x1F801050 && address <= 0x1F80105F) {
         sio1.write8(address, value);
+    }
+
+    // Bus-owned 32-bit registers: memory control, RAM_SIZE, I_STAT, I_MASK (lane based, see writeBusRegisterNarrow)
+    else if (isBusOwnedRegister(address)) {
+        writeBusRegisterNarrow(address, value, 0xFF);
     }
 
     // Hardware Registers: DMA (0x1F801080 - 0x1F8010FF)
@@ -192,14 +234,17 @@ void Bus::write8(uint32_t address, uint8_t value) {
     }
     else {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-        emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write8 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
+        reportUnhandledAccess("write8", address);
     }
 }
 
 
 uint16_t Bus::read16(uint32_t address) {
-    /// @todo (bug): segment info is lost here, see the segment masking todo in Bus::read8.
-    address &= 0x1FFFFFFF; // KSEG masking
+    if (address >= CACHE_CONTROL_ADDRESS && address <= CACHE_CONTROL_ADDRESS + 2) { return (cacheControlRegister >> ((address & 2) * 8)) & 0xFFFF; }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("read16", address); }
+    address = physicalAddress;
 
     // Scratchpad RAM (0x1F800000 - 0x1F8003FF)
     if (address >= 0x1F800000 && address <= 0x1F8003FF) {
@@ -229,12 +274,9 @@ uint16_t Bus::read16(uint32_t address) {
 		return dma.read16(address);
 	}
 
-    // Hardware Registers: Interrupts (0x1F801070)
-    else if (address == Hardware::REG_INTERRUPT_STATUS) {
-        return interruptStatus;
-    }
-    else if (address == Hardware::REG_INTERRUPT_MASK) {
-        return interruptMask;
+    // Bus-owned 32-bit registers: memory control, RAM_SIZE, I_STAT, I_MASK (a halfword read returns that halfword lane)
+    else if (isBusOwnedRegister(address)) {
+        return static_cast<uint16_t>(readBusRegisterNarrow(address, 0xFFFF));
     }
 
     // Hardware Registers: Timers (0x1F801100)
@@ -242,7 +284,35 @@ uint16_t Bus::read16(uint32_t address) {
         return timers.read(address);
     }
 
-    /// @todo (bug): no CD-ROM route in read16/read32, so any 16/32-bit access to 1F801800h-1F801803h hits the FATAL below. psx-spx (cdromdrive.md): RDDATA (1F801802h) can be read with 16-bit loads (LSB = first byte, MSB = second byte), and a 32-bit read of 1F801800h returns the HSTS byte repeated four times, because the BIU auto-increment flag (1F801018h) is off by default. CD-ROM DMA relies on each 32-bit word transfer being split into four byte reads of RDDATA.
+    // Hardware Registers: CD-ROM (0x1F801800 - 0x1F801803)
+    else if (address >= Hardware::REG_CDROM_BASE && address <= Hardware::REG_CDROM_BASE + 3) {
+        if (address == Hardware::REG_CDROM_BASE + 2) {
+            // RDDATA: a halfword load consumes two consecutive FIFO bytes.
+            uint16_t low = cdrom.read8(address);
+            uint16_t high = cdrom.read8(address);
+            return low | (high << 8);
+        }
+
+        // Other CD-ROM registers use the 8-bit bus.
+        // With BIU auto-increment disabled, the same register is read for both byte lanes.
+        uint16_t value = cdrom.read8(address);
+        return value | (value << 8);
+    }
+
+    // Hardware Registers: GPU (0x1F801810 - 0x1F801817)
+    else if (address == Hardware::REG_GPU_GP0) {
+        return static_cast<uint16_t>(gpu.readGP0());
+    }
+    else if (address == Hardware::REG_GPU_GP1) {
+        return static_cast<uint16_t>(gpu.readGP1());
+    }
+
+    // Hardware Registers: MDEC (0x1F801820 - 0x1F801827)
+    else if (address >= 0x1F801824 && address <= 0x1F801827) {
+        return static_cast<uint16_t>(
+            mdec.readStatus() >> ((address & 2) * 8)
+        );
+    }
 
     // Hardware Registers: SPU (0x1F801C00)
     else if (address >= 0x1F801C00 && address <= 0x1F801FFF) {
@@ -260,13 +330,21 @@ uint16_t Bus::read16(uint32_t address) {
     }
 
     /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-    emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
+    reportUnhandledAccess("read16", address);
 }
 
 
 void Bus::write16(uint32_t address, uint16_t value) {
-    /// @todo (bug): segment info is lost here, see the segment masking todo in Bus::read8.
-    address &= 0x1FFFFFFF; // KSEG masking
+    if (address >= CACHE_CONTROL_ADDRESS && address <= CACHE_CONTROL_ADDRESS + 2) {
+        uint32_t shift = (address & 2) * 8;
+        uint32_t mask = 0xFFFFu << shift;
+        cacheControlRegister = (cacheControlRegister & ~mask) | ((value << shift) & mask);
+        return;
+    }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("write16", address); }
+    address = physicalAddress;
 
     // Scratchpad RAM (0x1F800000 - 0x1F8003FF)
     if (address >= 0x1F800000 && address <= 0x1F8003FF) {
@@ -300,13 +378,10 @@ void Bus::write16(uint32_t address, uint16_t value) {
         dma.write8(address + 1, value >> 8);
     }
 
-    // Hardware Registers: Interrupts (0x1F801070)
-    /// @todo 8/16-bit stores to the other 32-bit I/O registers (interrupt registers, memory control, GPU, MDEC) still only see the stored halfword. DMA and the timers are handled in cpuStore16 (see tryWideRegisterStore). Verify each register before adding it there, since the rule isn't known to hold for every I/O device (the SPU, for one, takes halfwords natively).
-    else if (address == Hardware::REG_INTERRUPT_STATUS) {
-        interruptStatus &= value;
-    }
-    else if (address == Hardware::REG_INTERRUPT_MASK) {
-        interruptMask = value;
+    // Bus-owned 32-bit registers: memory control, RAM_SIZE, I_STAT, I_MASK (lane based, see writeBusRegisterNarrow)
+    /// @todo 8/16-bit stores to the Bus-owned registers (memory control, RAM_SIZE, I_STAT, I_MASK) only change the addressed lane. Whether hardware instead takes the full GPR on a CPU SB/SH (like DMA and the timers, see tryWideRegisterStore) is unverified: compare the IRQ_STAT/IRQ_MASK rows of jaczekanski io-access-bitwidth against a hardware run. GPU and MDEC narrow stores are still unrouted.
+    else if (isBusOwnedRegister(address)) {
+        writeBusRegisterNarrow(address, value, 0xFFFF);
     }
 
     /// @todo psx-spx (cdromdrive.md) doesn't document 16-bit writes to the CD-ROM registers, but there is no route here, so one hits the FATAL below. See the todo in Bus::read16.
@@ -325,7 +400,7 @@ void Bus::write16(uint32_t address, uint16_t value) {
     }
     else {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-        emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write16 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
+        reportUnhandledAccess("write16", address);
     }
 }
 
@@ -343,8 +418,11 @@ void Bus::cpuStore16(uint32_t address, uint32_t registerValue) {
 
 
 uint32_t Bus::read32(uint32_t address) {
-    /// @todo (bug): segment info is lost here, see the segment masking todo in Bus::read8.
-    address &= 0x1FFFFFFF; // KSEG masking
+    if (address == CACHE_CONTROL_ADDRESS) { return cacheControlRegister; }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("read32", address); }
+    address = physicalAddress;
 
     // Main RAM first: nearly every instruction fetch and data access lands here, and this range overlaps none of the others
     if (address < 8 * 1024 * 1024) {
@@ -354,7 +432,6 @@ uint32_t Bus::read32(uint32_t address) {
     }
 
     /// @todo (bug): BCC (FFFE0130h) is raw storage, 32-bit only. psx-spx: bits 6 and 10 always read 0; TAG(2)/INV(1)/LOCK(0)/IS1(11) steer isolated-cache stores (see the CPU.cpp isolate todo); IBLKSZ (8-9) sets the i-cache refill burst; RAM(3)/DS(7) control the scratchpad mapping (clearing bit 3 unmaps it: loads update it but never hit).
-    if (address == 0x1FFE0130) return cacheControlRegister;
 
     // Scratchpad RAM (0x1F800000 - 0x1F8003FF)
     if (address >= 0x1F800000 && address <= 0x1F8003FF) {
@@ -393,15 +470,18 @@ uint32_t Bus::read32(uint32_t address) {
     }
 
     // Hardware Registers: Interrupts (0x1F801070)
-    /// @todo psx-spx: I_STAT/I_MASK bits 11-15 read as zero and 16-31 are garbage; the raw stored values are returned.
     else if (address == Hardware::REG_INTERRUPT_STATUS) {
-        return interruptStatus;
+        return interruptStatus & 0x7FF;
     }
     else if (address == Hardware::REG_INTERRUPT_MASK) {
-        return interruptMask;
+        return interruptMask & 0x7FF;
     }
 
-    /// @todo (bug): no CD-ROM route, see the todo in Bus::read16. A 32-bit read of 1F801800h returns HSTS four times (1F801018h auto-increment off).
+    // Hardware Registers: CD-ROM (0x1F801800)
+    else if (address == Hardware::REG_CDROM_BASE) {
+        uint32_t value = cdrom.read8(address);
+        return value * 0x01010101u;
+    }
 
     // Hardware Registers: DMA (0x1F801080 - 0x1F8010FF)
     else if (address >= 0x1F801080 && address <= 0x1F8010FF) {
@@ -447,13 +527,19 @@ uint32_t Bus::read32(uint32_t address) {
     }
 
     /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-    emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled read32 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
+    reportUnhandledAccess("read32", address);
 }
 
 
 void Bus::write32(uint32_t address, uint32_t value) {
-    /// @todo (bug): segment info is lost here, see the segment masking todo in Bus::read8.
-    address &= 0x1FFFFFFF; // KSEG masking
+    if (address == CACHE_CONTROL_ADDRESS) {
+        cacheControlRegister = value;
+        return;
+    }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) { reportUnhandledAccess("write32", address); }
+    address = physicalAddress;
 
     // Scratchpad RAM (0x1F800000 - 0x1F8003FF)
     if (address >= 0x1F800000 && address <= 0x1F8003FF) {
@@ -492,7 +578,7 @@ void Bus::write32(uint32_t address, uint32_t value) {
     }
 
     // RAM Size Configuration (0x1F801060)
-    /// @todo RAM_SIZE is stored and read back, but its fields have no effect. psx-spx: bits 8-11 set the /RAS0 and /RAS1 bank sizes (1/2/4/8MB), bit 10 enables bank 1, and unmapped areas fault instead of mirroring. The 2MB-in-8MB mirrors exist only because the BIOS programs an 8MB bank (Wipeout shrinks it with SetMem). Bits 0-2 and 7 affect DMA/RAM timing. 16-bit accesses still hit the FATAL.
+    /// @todo RAM_SIZE is stored and read back, but its fields have no effect. psx-spx: bits 8-11 set the /RAS0 and /RAS1 bank sizes (1/2/4/8MB), bit 10 enables bank 1, and unmapped areas fault instead of mirroring. The 2MB-in-8MB mirrors exist only because the BIOS programs an 8MB bank (Wipeout shrinks it with SetMem). Bits 0-2 and 7 affect DMA/RAM timing.
     else if (address == 0x1F801060) {
         ramSizeRegister = value;
     }
@@ -502,7 +588,7 @@ void Bus::write32(uint32_t address, uint32_t value) {
         interruptStatus &= value;
     }
     else if (address == Hardware::REG_INTERRUPT_MASK) {
-        interruptMask = value;
+        interruptMask = value & 0x7FF;
     }
 
     /// @todo psx-spx (cdromdrive.md) doesn't document 32-bit writes to the CD-ROM registers, but there is no route here, so one hits the FATAL below. See the todo in Bus::read16.
@@ -545,16 +631,12 @@ void Bus::write32(uint32_t address, uint32_t value) {
     }
 
     // Cache Control (0x1FFE0130)
-    /// @todo (bug): BCC (FFFE0130h) is raw storage, 32-bit only. psx-spx: bits 6 and 10 always read 0; TAG(2)/INV(1)/LOCK(0)/IS1(11) steer isolated-cache stores (see the CPU.cpp isolate todo); IBLKSZ (8-9) sets the i-cache refill burst; RAM(3)/DS(7) control the scratchpad mapping (clearing bit 3 unmaps it: loads update it but never hit).
-    else if (address == 0x1FFE0130) {
-        cacheControlRegister = value; // not modelled, but it reads back what was written
-    }
     else if (isIgnoredWrite(address)) {
         // The hardware ignores these writes
     }
     else {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
-        emulatorFatal(FatalCategory::Bus, FatalMessage() << "Unhandled write32 at address: 0x" << std::hex << std::uppercase << std::setfill('0') << std::setw(8) << address);
+        reportUnhandledAccess("write32", address);
     }
 }
 
@@ -604,9 +686,33 @@ void Bus::advanceClock(int cycles) {
 };
 
 
+uint32_t Bus::readBusRegisterNarrow(uint32_t address, uint32_t laneMask) {
+    uint32_t shift = (address & 3) * 8;
+    return (read32(address & ~3u) >> shift) & laneMask;
+}
+
+
+void Bus::writeBusRegisterNarrow(uint32_t address, uint32_t value, uint32_t laneMask) {
+    uint32_t alignedAddress = address & ~3u;
+    uint32_t shift = (address & 3) * 8;
+    uint32_t lane = laneMask << shift;         // the bits of the 32-bit register this access covers
+    uint32_t placed = (value << shift) & lane; // the written value moved into that lane
+
+    if (alignedAddress == Hardware::REG_INTERRUPT_STATUS) {
+        interruptStatus &= (placed | ~lane);   // I_STAT is write-0-to-acknowledge: bits outside the lane are left alone
+    } else {
+        write32(alignedAddress, (read32(alignedAddress) & ~lane) | placed); // read-modify-write through the 32-bit path
+    }
+}
+
+
 /// @todo psx-spx (CPU spec): only "certain" 32-bit I/O registers take the full GPR value on an 8/16-bit store, and the doc doesn't list them. Known so far: DICR byte stores are lane based (RE2), and soundscope's `sh` stores to DMA registers need the full value (which registers is unknown). Everything else routed here is a guess. Narrow the list as tests or games show which registers behave which way.
 bool Bus::tryWideRegisterStore(uint32_t address, uint32_t registerValue) {
-    uint32_t physicalAddress = address & 0x1FFFFFFF; // KSEG masking, see the segment masking todo in Bus::read8
+    if (address >= CACHE_CONTROL_ADDRESS && address <= CACHE_CONTROL_ADDRESS + 3) { return false; }
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) return false;
+
     uint32_t alignedAddress = physicalAddress & ~3u;
 
     // DMA (0x1F801080 - 0x1F8010FF), except DICR. RE2 stores the DICR channel-enable byte with SB (1F8010F6) and needs it to land in that byte lane only, a full-register write zeroes the other lanes.
@@ -619,6 +725,23 @@ bool Bus::tryWideRegisterStore(uint32_t address, uint32_t registerValue) {
     // Timers (0x1F801100 - 0x1F80113F)
     if (physicalAddress >= 0x1F801100 && physicalAddress < 0x1F801140) {
         timers.write(alignedAddress, registerValue);
+        return true;
+    }
+
+    return false;
+}
+
+
+bool Bus::normalizeAddress(uint32_t address, uint32_t& physicalAddress){
+    // KUSEG: directly mapped.
+    if (address <= 0x1FFFFFFF){
+        physicalAddress = address;
+        return true;
+    }
+
+    // KSEG0 and KSEG1: map to the lower 512 MB.
+    if (address >= 0x80000000 && address <= 0xBFFFFFFF){
+        physicalAddress = address & 0x1FFFFFFF;
         return true;
     }
 

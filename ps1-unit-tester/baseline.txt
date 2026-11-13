@@ -31,7 +31,7 @@ echo-tests/timers_diff | PASS | 0
 echo-tests/timers_unit | PASS | 0
 jaczekanski/cdrom/getloc/getloc.exe | INFO | 0
 jaczekanski/cdrom/timing/timing.exe | TIMING | 0
-jaczekanski/cpu/access-time/access-time.exe | CRASH | 0
+jaczekanski/cpu/access-time/access-time.exe | TIMING | 0
 jaczekanski/cpu/code-in-io/code-in-io.exe | PASS | 0
 jaczekanski/cpu/cop/cop.exe | PASS | 0
 jaczekanski/cpu/io-access-bitwidth/io-access-bitwidth.exe | CRASH | 0
