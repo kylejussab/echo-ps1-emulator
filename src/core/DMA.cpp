@@ -24,8 +24,8 @@ void DMA::write8(uint32_t address, uint8_t value) {
 
         switch (byteIndex) {
             case 0x00:
-				// Bits 0-6 are writable, bit 7 is always 0
-                interruptControlRegister = (interruptControlRegister & ~0x0000007Fu) | (value & 0x7Fu);
+				// Bits 0-5 are writable, bits 6-7 are always 0
+                interruptControlRegister = (interruptControlRegister & ~0x0000003Fu) | (value & 0x3Fu);
                 break;
             case 0x01:
                 // Only bit 15 (force IRQ) is writable, bits 8-14 are always 0
@@ -119,8 +119,8 @@ void DMA::write32(uint32_t address, uint32_t value) {
         uint32_t flagsToClear = value & 0x7F000000;
         interruptControlRegister &= ~flagsToClear;
         
-        // Bits 0-6 (per-channel slice/node controls), 15 (force IRQ) and 16-23 (enables) are writable, bits 7-14 are hardwired to 0
-        interruptControlRegister = (interruptControlRegister & 0xFF000000) | (value & 0x00FF807F);
+        // Bits 0-5, 15 (force IRQ) and 16-23 (enables) are writable, bits 6-14 are hardwired to 0
+        interruptControlRegister = (interruptControlRegister & 0xFF000000) | (value & 0x00FF803F);
         updateInterruptLine();
         return;
     }

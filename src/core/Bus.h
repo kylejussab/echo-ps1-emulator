@@ -147,7 +147,7 @@ private:
     /// @param address The address of the store.
     /// @param registerValue The full value of the GPR being stored.
     /// @return True if the address belongs to such a register and the store was handled, false if the caller should do a normal byte/halfword write.
-    bool tryWideRegisterStore(uint32_t address, uint32_t registerValue);
+    bool tryWideRegisterStore(uint32_t address, uint32_t registerValue, int storeBytes);
 
 
     /// @brief Narrow (8/16-bit) read of a Bus-owned 32-bit register: returns the addressed byte lane / halfword lane of the 32-bit value.
@@ -161,6 +161,13 @@ private:
     /// @param value The value being written (low byte / halfword is used).
     /// @param laneMask 0xFF for a byte write, 0xFFFF for a halfword write.
     void writeBusRegisterNarrow(uint32_t address, uint32_t value, uint32_t laneMask);
+
+
+    /// @brief 16/32-bit write to the CD-ROM registers. The CD-ROM sits on an 8-bit bus, so the access is split into byte writes, low byte first.
+    /// @param address Address inside 1F801800h-1F801803h.
+    /// @param value The value being written.
+    /// @param byteCount 2 for a halfword write, 4 for a word write.
+    void writeCDROMWide(uint32_t address, uint32_t value, int byteCount);
     
     
     /// @brief Checks if a physical address belongs to an unconnected expansion region.

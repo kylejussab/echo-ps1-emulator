@@ -44,8 +44,8 @@ uint32_t SIO0::read32(uint32_t address) {
 		case 0x1F801044: { // SIO_STAT (Status)
 			return statusRegister;
         }	
-		case 0x1F801048: { // SIO_MODE (lower 16) & SIO_CTRL (upper 16)
-			return modeRegister | (static_cast<uint32_t>(controlRegister) << 16);
+		case 0x1F801048: { // SIO_MODE
+            return modeRegister;
         }	
 		case 0x1F80104C: { // SIO_BAUD (upper 16 bits, lower 16 unused/zero)
 			return static_cast<uint32_t>(baudRegister) << 16;
@@ -63,14 +63,22 @@ void SIO0::write8(uint32_t address, uint8_t value) {
         if (controlRegister & (1 << 0)) { // Transmit Enable
             processTransmit(value);
         }
+        return;
     }
+    if (address < 0x1F801048) return; // STAT is read-only, upper DATA bytes unused
+
+    // Byte store into a 16-bit register: merge into the existing halfword
+    uint16_t halfword = read16(address & ~1u);
+    if (address & 1) halfword = (halfword & 0x00FF) | (static_cast<uint16_t>(value) << 8);
+    else             halfword = (halfword & 0xFF00) | value;
+    write16(address & ~1u, halfword);
 }
 
 
 void SIO0::write16(uint32_t address, uint16_t value) {
     switch (address) {
-        case 0x1F801048: { // SIO_MODE
-            modeRegister = value;
+        case 0x1F801048: { // SIO_MODE, only bits 0-5 and 8 are stored
+            modeRegister = value & 0x013F;
             break;
         }
         case 0x1F80104A: { // SIO_CTRL (Control)
@@ -108,10 +116,8 @@ void SIO0::write32(uint32_t address, uint32_t value) {
             write8(address, value & 0xFF);
             break;
         }
-        case 0x1F801048: { // SIO_MODE
-            // 32-bit store covers MODE (low half) and CTRL (high half)
+        case 0x1F801048: { // SIO_MODE only, the upper half does not reach SIO_CTRL
             write16(0x1F801048, value & 0xFFFF);
-            write16(0x1F80104A, value >> 16);
             break;
         }
         case 0x1F80104C: {

@@ -299,7 +299,9 @@ bool CDROM::readCompactDiscDigitalAudioSample(int16_t& leftChannel, int16_t& rig
         // Report (Setmode bit 2): about 8 INT1 reports per second while playing, alternating between the absolute position
         // and the position relative to the track (seconds byte has bit 7 set). Format from memory, unverified.
         // Skipped while an earlier interrupt is still unacknowledged so reports never pile up in the queue.
-        if ((operatingMode & 0x04) != 0) {
+        const bool isReportHeldOff = reportHoldoffSectors > 0;
+        if (isReportHeldOff) reportHoldoffSectors--;
+        if ((operatingMode & 0x04) != 0 && !isReportHeldOff) {
             uint32_t absoluteTotalFrames = playedSector + 150;
             uint32_t absoluteFrameInSecond = absoluteTotalFrames % 75;
 
@@ -325,9 +327,9 @@ bool CDROM::readCompactDiscDigitalAudioSample(int16_t& leftChannel, int16_t& rig
                     frames = decimalToBinaryCodedDecimal(absoluteTotalFrames % 75);
                 }
 
-                // Status, track, index, position (3 bytes), peak level (left unreported)
-                /// @todo (unimplemented): the last two Report bytes (peaklo/peakhi) are the CXD2510Q peak value (15-bit level + L/R flag); always 0 here.
-                queueInterrupt(0x01, 0, {0x82, decimalToBinaryCodedDecimal(playingTrackNumber), 0x01, minutes, seconds, frames, 0x00, 0x00});
+                // Status, track, index, position (3 bytes), peak level (15-bit level + L/R flag)
+                const uint16_t peakWord = static_cast<uint16_t>(calculateSectorPeak() | (((absoluteTotalFrames & 1) != 0) ? 0x8000 : 0x0000)); // the L/R flag toggles per SubQ read, so with reports 10 frames apart it flips once per second
+                queueInterrupt(0x01, 0, {0x82, decimalToBinaryCodedDecimal(playingTrackNumber), 0x01, minutes, seconds, frames, static_cast<uint8_t>(peakWord & 0xFF), static_cast<uint8_t>(peakWord >> 8)});
             }
         }
     }
@@ -385,13 +387,19 @@ void CDROM::advanceClockSlowly(int cycles) {
                     return; 
                 }
 
+                /// @todo (accuracy): The hardware keeps just the oldest undelivered sector plus the newest (see "Sector Buffer" test cases: INT1 jumps from sector 1 to 6, 9, ...). Here every sector queues an INT1 and overwrites dataQueue.
+                const bool isDataReadyAlreadyQueued = std::any_of(interruptQueue.begin(), interruptQueue.end(), [](const PendingInterrupt& queuedInterrupt) { return queuedInterrupt.interruptFlag == 0x01; });
+                if ((interruptFlag & 0x07) != 0 || isDataReadyAlreadyQueued) {
+                    currentReadLogicalBlockAddress++; // the drive keeps spinning, this sector is lost
+                    return;
+                }
+
                 /// @todo (unimplemented): ReadN/ReadS on an Audio track needs Setmode bit 0 (CDDA), otherwise INT5 error 40h. Region-mismatched discs give 40h too unless CDDA is set, and unlicensed discs need the drive unlocked (commands 50h-57h).
                 bool isSectorSize2340Bytes = (operatingMode & 0x20) != 0;
                 int bytesToRead = isSectorSize2340Bytes ? 2340 : 2048;
 
                 int startingOffset = isSectorSize2340Bytes ? 12 : 24;
 
-                /// @todo (accuracy): INT1 + data may only be delivered when no other INT is pending, otherwise the sector is skipped. The hardware keeps just the oldest undelivered sector plus the newest (see "Sector Buffer" test cases: INT1 jumps from sector 1 to 6, 9, ...). Here every sector queues an INT1 and overwrites dataQueue.
                 while (!dataQueue.empty()) {
                     dataQueue.pop();
                 }
@@ -533,6 +541,7 @@ void CDROM::runCommand(uint8_t command) {
             
             isReading = false;
             isPlayingAudio = true;
+            reportHoldoffSectors = REPORT_HOLDOFF_SECTORS;
             compactDiscDigitalAudioFrame = 588; 
             
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
@@ -641,8 +650,10 @@ void CDROM::runCommand(uint8_t command) {
             queueInterrupt(0x02, secondResponseDelayTime, {0x02});
             break;
         }
-        /// @todo (accuracy): an Init sent while a previous Init's second response is pending is silently dropped (no INT3, no INT5). Init also aborts all commands, but pending second responses in interruptQueue aren't cleared. The 0.70 s speed-change + seek-back penalty (L495-500) and Init clearing mute (L490) are not in psx-spx (it only says mode=20h, motor on, Standby, commands aborted).
+        /// @todo (accuracy): an Init sent while a previous Init's second response is pending is silently dropped (no INT3, no INT5). The 0.70 s speed-change + seek-back penalty (L495-500) and Init clearing mute (L490) are not in psx-spx (it only says mode=20h, motor on, Standby, commands aborted).
         case 0x0A: { // Init (Initialize Drive State)
+            interruptQueue.clear(); // Init aborts everything in flight, including responses still waiting to be delivered
+            busyCommandCount = 0;
             operatingMode = 0x20;
             motorOn = true;
             headerValid = true; // quirk: GetlocL works right after a reset (cdlGetLocL test)
@@ -815,7 +826,7 @@ void CDROM::runCommand(uint8_t command) {
         }
         case 0x16: { // SeekP (Seek to Physical Audio Track)
             int seekCycles = calculateSeekCycles(currentReadLogicalBlockAddress, seekTargetLogicalBlockAddress);
-            const uint32_t undershoot = isDoubleSpeed() ? 1 : 5; // doc: N-9..N-1 single speed, N-2..N double
+            const uint32_t undershoot = isDoubleSpeed() ? 3 : 5; // simplePlayingUntilEndDoubleTime needs at least N-3 (the doc says N-2..N)
             currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress >= undershoot ? seekTargetLogicalBlockAddress - undershoot : 0;
             headerValid = false;
             setLocationPending = false;
@@ -1004,4 +1015,14 @@ uint8_t CDROM::findTrackNumber(uint32_t logicalBlockAddress) {
 void CDROM::beginDriveMovement(int seekCycles) {
 	driveSettleEndCycle = currentCycle + DRIVE_SETTLE_CYCLES;
 	seekEndCycle = currentCycle + seekCycles;
+}
+
+
+uint16_t CDROM::calculateSectorPeak() const {
+	int32_t peakLevel = 0;
+	for (uint32_t byteIndex = 0; byteIndex < sizeof(compactDiscDigitalAudioBuffer); byteIndex += 2) {
+		const int32_t sampleLevel = std::abs(static_cast<int16_t>(compactDiscDigitalAudioBuffer[byteIndex] | (compactDiscDigitalAudioBuffer[byteIndex + 1] << 8)));
+		if (sampleLevel > peakLevel) peakLevel = sampleLevel;
+	}
+	return static_cast<uint16_t>(peakLevel > 0x7FFF ? 0x7FFF : peakLevel);
 }

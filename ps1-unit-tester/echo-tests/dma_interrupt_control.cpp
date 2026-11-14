@@ -37,7 +37,7 @@ constexpr uint32_t CHANNEL_REGISTERS = 0x1F801080;  // channel n: + n * 0x10 (ad
 constexpr uint32_t FORCE_IRQ = 1u << 15;
 constexpr uint32_t MASTER_ENABLE = 1u << 23;
 constexpr uint32_t MASTER_FLAG = 1u << 31;
-constexpr uint32_t WRITABLE_BITS = 0x00FF807F;      // bits 0-6, 15 and 16-23. 7-14 are unused, 24-30 clear by writing 1, 31 is read only
+constexpr uint32_t WRITABLE_BITS = 0x00FF803F;      // bits 0-5, 15 and 16-23. 6-14 are not stored, 24-30 clear by writing 1, 31 is read only
 
 constexpr uint32_t GPU_GP1 = 0x1F801814;
 constexpr uint32_t GP1_DMA_CPU_TO_GP0 = 0x04000002;  // GP1(04h), DMA direction 2
@@ -78,14 +78,14 @@ void checkBitLayout() {
 	};
 	const Case cases[] = {
 		{0x0000003F, 0x0000003F, "bits 0-5 hold what is written"},
-		{0x00000040, 0x00000040, "bit 6 (channel 6's completion-interrupt control) holds what is written"},
+		{0x00000040, 0x00000000, "bit 6 is not stored and reads 0 (io-access-bitwidth on hardware: 78h reads back 38h)"},   // CHANGED
 		{0x00007F80, 0x00000000, "bits 7-14 are unused and read 0"},
 		{0x00008000, 0x80008000, "bit 15 (force IRQ) holds what is written, and sets bit 31"},
 		{0x007F0000, 0x007F0000, "bits 16-22 (the channel enables) hold what is written"},
 		{0x00800000, 0x00800000, "bit 23 (master enable) holds what is written; with no flag it does not set bit 31"},
 		{0x7F000000, 0x00000000, "bits 24-30 (the flags) cannot be set by writing"},
 		{0x80000000, 0x00000000, "bit 31 cannot be set by writing"},
-		{0xFFFFFFFF, 0x80FF807F, "writing all ones: only the writable bits (0-6, 15, 16-23) are set, and bit 31 follows the force bit"},
+		{0xFFFFFFFF, 0x80FF803F, "writing all ones: only the writable bits (0-5, 15, 16-23) are set, and bit 31 follows the force bit"},   // CHANGED
 	};
 	for (const Case& testCase : cases) {
 		Bus bus;

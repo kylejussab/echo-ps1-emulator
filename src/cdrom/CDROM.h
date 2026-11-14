@@ -163,6 +163,9 @@ private:
     uint8_t activeCompactDiscVolume[4] = { 0x80, 0x00, 0x80, 0x00 };
 
 
+    uint32_t reportHoldoffSectors = 0; // Play's seek-busy phase: reports only start this many sectors after Play begins
+    static constexpr uint32_t REPORT_HOLDOFF_SECTORS = 50;
+
     // Constants
     static constexpr int32_t EXTENDED_ARCHITECTURE_FILTER_POSITIVE[4] = { 0, 60, 115, 98 };
     static constexpr int32_t EXTENDED_ARCHITECTURE_FILTER_NEGATIVE[4] = { 0, 0, -52, -55 };
@@ -254,4 +257,9 @@ private:
     /// @brief Starts the status window of a seek, read or play: the idle status first, then the Seek bit until the seek ends.
     /// @param seekCycles The estimated seek time.
     void beginDriveMovement(int seekCycles);
+
+
+    /// @brief Finds the loudest sample of the CD-DA sector currently in the audio buffer, as the CXD2510Q reports it.
+    /// @return The peak level, 0 to 7FFFh.
+    uint16_t calculateSectorPeak() const;
 };

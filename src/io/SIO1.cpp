@@ -51,7 +51,7 @@ uint32_t SIO1::read32(uint32_t address) {
 	switch (address & ~3u) {
 		case SIO1_DR:   return readData(4, 4); // previews four entries and removes all four
 		case SIO1_SR:   return getStatus();
-		case SIO1_MR:   return modeRegister | (static_cast<uint32_t>(controlRegister) << 16);
+		case SIO1_MR:   return modeRegister;
 		case SIO1_MISC: return miscRegister | (static_cast<uint32_t>(baudRegister) << 16);
 		default:        return 0;
 	}
@@ -93,7 +93,6 @@ void SIO1::write32(uint32_t address, uint32_t value) {
 		case SIO1_DR:   writeData(value & 0xFF); break;
 		case SIO1_MR:
 			write16(SIO1_MR, value & 0xFFFF);
-			write16(SIO1_CR, value >> 16);
 			break;
 		case SIO1_MISC:
 			write16(SIO1_MISC, value & 0xFFFF);

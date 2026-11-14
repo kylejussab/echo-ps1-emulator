@@ -34,7 +34,7 @@ jaczekanski/cdrom/timing/timing.exe | TIMING | 0
 jaczekanski/cpu/access-time/access-time.exe | TIMING | 0
 jaczekanski/cpu/code-in-io/code-in-io.exe | PASS | 0
 jaczekanski/cpu/cop/cop.exe | PASS | 0
-jaczekanski/cpu/io-access-bitwidth/io-access-bitwidth.exe | CRASH | 0
+jaczekanski/cpu/io-access-bitwidth/io-access-bitwidth.exe | INFO | 0
 jaczekanski/dma/chain-looping/chain-looping.exe | INFO | 0
 jaczekanski/dma/chopping/chopping.exe | TIMING | 0
 jaczekanski/dma/dpcr/dpcr.exe | PASS | 0
@@ -61,7 +61,7 @@ jaczekanski/spu/memory-transfer/memory-transfer.exe | PASS | 0
 jaczekanski/timer-dump/timer-dump.exe | TIMING | 0
 jaczekanski/timers/timers.exe | TIMING | 0
 pcsx-redux/basic/basic.ps-exe | PASS | 0
-pcsx-redux/cdrom/cdrom.ps-exe | FAIL | 30
+pcsx-redux/cdrom/cdrom.ps-exe | FAIL | 15
 pcsx-redux/cop-branch/cop-branch.ps-exe | CRASH | 0
 pcsx-redux/cop0/cop0.ps-exe | FAIL | 2
 pcsx-redux/cpu/cpu.ps-exe | PASS | 0

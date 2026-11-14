@@ -9,9 +9,6 @@
 //     it receives (reload * factor) / 2.
 //   - DR, read: bits 0-7 are the oldest RX FIFO entry and bits 8-15, 16-23 and 24-31 preview the next three. A 16-bit read removes ONE entry
 //     and a 32-bit read removes FOUR.
-// Left out on purpose because the page says "probably" or "eventually" or gives no value: the SIO1_MISC register at 0x1F80105C, the power-on
-// values of STAT bits 0 and 2 (they depend on TXEN and CTS), the RX input level in STAT bit 6, the value of a read from an empty RX FIFO, narrow
-// WRITES, and what a reset does to BAUD.
 #include "io/SIO1.h"
 #include "support/echo_check.h"
 #include <cstdint>
@@ -82,12 +79,12 @@ void checkRegisterReadback() {
 		SIO1 sio;
 		sio.write16(SIO1_MR, MODE_8N1_MUL16);
 		sio.write16(SIO1_CR, 0x1003);
-		checkEqual(sio.read32(SIO1_MR), 0x1003004E, "a 32-bit read at MODE returns MODE in the low half and CTRL in the high half");
+		checkEqual(sio.read32(SIO1_MR), 0x0000004E, "a 32-bit read at MODE returns only MODE (io-access-bitwidth on hardware)");
 	}
 	{
 		SIO1 sio;
 		sio.write32(SIO1_MR, 0x1003004E);
-		check(sio.read16(SIO1_MR) == 0x004E && sio.read16(SIO1_CR) == 0x1003, "a 32-bit write at MODE sets MODE (low half) and CTRL (high half)",
+		check(sio.read16(SIO1_MR) == 0x004E && sio.read16(SIO1_CR) == 0, "a 32-bit write at MODE sets MODE only and leaves CTRL alone (io-access-bitwidth on hardware)",
 			"MODE " + hex(sio.read16(SIO1_MR), 4) + ", CTRL " + hex(sio.read16(SIO1_CR), 4));
 	}
 	{

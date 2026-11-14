@@ -16,6 +16,5 @@ psxcd: Init Ok!
 ! Expected success but GetlocL failed
 > GetlocP succeeded - track 01 index 01 [00:00:16] absolute [00:02:00]
 > Testing read
-> GetStat -> 0x22
-! Expected stat bits 0x42, got 0x22
+> GetStat -> 0x42
 > Waiting for read to complete

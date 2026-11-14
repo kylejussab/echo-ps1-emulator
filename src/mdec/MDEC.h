@@ -129,6 +129,8 @@ private:
 	int32_t pipelineOutputWords = 0;      // Words currently sitting in the (modelled) output FIFO
 	std::vector<uint16_t> pipelineHalfwords;
 
+	bool commandReceived = false;
+
 
 	/// @brief Sign-extends a 10-bit value to a 32-bit integer.
 	/// @param value The 10-bit value extracted from a compressed halfword.

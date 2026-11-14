@@ -23,6 +23,7 @@ void MDEC::writeCommand(uint32_t value) {
 		return;
 	}
 
+	commandReceived = true;
 	uint32_t command = value >> 29;
 
 	switch (command) {
@@ -106,6 +107,7 @@ void MDEC::writeControl(uint32_t value) {
 		state = State::Idle;
 		parameterWordsRemaining = 0;
 		parameterIndex = 0;
+		commandReceived = false;
 		statusLowIsReflected = false;
 		resetDecoderState();
 		return;
@@ -231,11 +233,12 @@ void MDEC::refreshStatus() {
 
 	updatedStatus |= currentBlock << 16;
 
-	// Bits 0-15: remaining parameter words minus 1, 0xFFFF when none (or the reflected bits of MDEC(0))
+	// Bits 0-15: remaining parameter words minus 1 (0xFFFF when none, once a command has run), or the reflected bits of MDEC(0).
+	// After reset or power-on, before the first command, the field reads 0.
 	if (statusLowIsReflected && !waitingForParameters) {
 		updatedStatus |= statusLowReflected;
 	}
-	else {
+	else if (commandReceived) {
 		updatedStatus |= (parameterWordsRemaining - 1) & 0xFFFF;
 	}
 

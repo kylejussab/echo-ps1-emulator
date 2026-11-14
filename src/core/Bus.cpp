@@ -379,12 +379,15 @@ void Bus::write16(uint32_t address, uint16_t value) {
     }
 
     // Bus-owned 32-bit registers: memory control, RAM_SIZE, I_STAT, I_MASK (lane based, see writeBusRegisterNarrow)
-    /// @todo 8/16-bit stores to the Bus-owned registers (memory control, RAM_SIZE, I_STAT, I_MASK) only change the addressed lane. Whether hardware instead takes the full GPR on a CPU SB/SH (like DMA and the timers, see tryWideRegisterStore) is unverified: compare the IRQ_STAT/IRQ_MASK rows of jaczekanski io-access-bitwidth against a hardware run. GPU and MDEC narrow stores are still unrouted.
+    /// @todo 8/16-bit stores to the Bus-owned registers (memory control, RAM_SIZE, I_STAT, I_MASK) only change the addressed lane. Whether hardware instead takes the full GPR on a CPU SB/SH (like DMA and the timers, see tryWideRegisterStore) is unverified: compare the IRQ_STAT/IRQ_MASK rows of jaczekanski io-access-bitwidth against a hardware run.
     else if (isBusOwnedRegister(address)) {
         writeBusRegisterNarrow(address, value, 0xFFFF);
     }
 
-    /// @todo psx-spx (cdromdrive.md) doesn't document 16-bit writes to the CD-ROM registers, but there is no route here, so one hits the FATAL below. See the todo in Bus::read16.
+    // Hardware Registers: CD-ROM (0x1F801800 - 0x1F801803)
+    else if (address >= Hardware::REG_CDROM_BASE && address <= Hardware::REG_CDROM_BASE + 3) {
+        writeCDROMWide(address, value, 2);
+    }
 
     // Hardware Registers: Timers (0x1F801100)
     else if (address >= 0x1F801100 && address < 0x1F801140) {
@@ -406,13 +409,13 @@ void Bus::write16(uint32_t address, uint16_t value) {
 
 
 void Bus::cpuStore8(uint32_t address, uint32_t registerValue) {
-    if (tryWideRegisterStore(address, registerValue)) return;
+    if (tryWideRegisterStore(address, registerValue, 1)) return;
     write8(address, registerValue & 0xFF);
 }
 
 
 void Bus::cpuStore16(uint32_t address, uint32_t registerValue) {
-    if (tryWideRegisterStore(address, registerValue)) return;
+    if (tryWideRegisterStore(address, registerValue, 2)) return;
     write16(address, registerValue & 0xFFFF);
 }
 
@@ -474,7 +477,7 @@ uint32_t Bus::read32(uint32_t address) {
         return interruptStatus & 0x7FF;
     }
     else if (address == Hardware::REG_INTERRUPT_MASK) {
-        return interruptMask & 0x7FF;
+        return interruptMask;
     }
 
     // Hardware Registers: CD-ROM (0x1F801800)
@@ -588,11 +591,13 @@ void Bus::write32(uint32_t address, uint32_t value) {
         interruptStatus &= value;
     }
     else if (address == Hardware::REG_INTERRUPT_MASK) {
-        interruptMask = value & 0x7FF;
+        interruptMask = value & 0xFFFF07FF;
     }
 
-    /// @todo psx-spx (cdromdrive.md) doesn't document 32-bit writes to the CD-ROM registers, but there is no route here, so one hits the FATAL below. See the todo in Bus::read16.
-
+    // Hardware Registers: CD-ROM (0x1F801800)
+    else if (address == Hardware::REG_CDROM_BASE) {
+        writeCDROMWide(address, value, 4);
+    }
 
     // Hardware Registers: DMA (0x1F801080 - 0x1F8010FF)
     /// @todo psx-spx (memorymap.md, "Write queue"): in KUSEG/KSEG0 a store to a DMA register sits in the CPU's 4-entry write queue and reaches the hardware later than the store instruction itself (the doc's flash example shows loads overtaking queued stores). Sony code writes 4 dummy values to force a flush, and any KSEG1 access flushes the whole queue. DMA starts at the CHCR store here, so a transfer begins earlier than on hardware. The queue isn't modelled, see the segment masking todo in Bus::read8.
@@ -706,25 +711,67 @@ void Bus::writeBusRegisterNarrow(uint32_t address, uint32_t value, uint32_t lane
 }
 
 
+void Bus::writeCDROMWide(uint32_t address, uint32_t value, int byteCount) {
+    // DEV5 delay/size bit 13: address auto-increment. Off by default, so every byte hits the same register.
+    bool autoIncrement = (memoryControlRegisters[6] & (1u << 13)) != 0;
+    for (int i = 0; i < byteCount; ++i) {
+        uint32_t byteAddress = autoIncrement ? Hardware::REG_CDROM_BASE + ((address + i) & 3) : address;
+        cdrom.write8(byteAddress, (value >> (8 * i)) & 0xFF);
+    }
+}
+
+
 /// @todo psx-spx (CPU spec): only "certain" 32-bit I/O registers take the full GPR value on an 8/16-bit store, and the doc doesn't list them. Known so far: DICR byte stores are lane based (RE2), and soundscope's `sh` stores to DMA registers need the full value (which registers is unknown). Everything else routed here is a guess. Narrow the list as tests or games show which registers behave which way.
-bool Bus::tryWideRegisterStore(uint32_t address, uint32_t registerValue) {
+bool Bus::tryWideRegisterStore(uint32_t address, uint32_t registerValue, int storeBytes) {
     if (address >= CACHE_CONTROL_ADDRESS && address <= CACHE_CONTROL_ADDRESS + 3) { return false; }
 
     uint32_t physicalAddress;
     if (!normalizeAddress(address, physicalAddress)) return false;
 
     uint32_t alignedAddress = physicalAddress & ~3u;
+    // What the CPU puts on the bus for an SB/SH: the register shifted into the addressed lane.
+    uint32_t busWord = registerValue << ((physicalAddress & (storeBytes == 1 ? 3u : 2u)) * 8);
 
-    // DMA (0x1F801080 - 0x1F8010FF), except DICR. RE2 stores the DICR channel-enable byte with SB (1F8010F6) and needs it to land in that byte lane only, a full-register write zeroes the other lanes.
-    bool isInterruptControl = physicalAddress >= 0x1F8010F4 && physicalAddress < 0x1F8010F8;
-    if (physicalAddress >= 0x1F801080 && physicalAddress <= 0x1F8010FF && !isInterruptControl) {
+    // DICR (1F8010F4h)
+    if (physicalAddress >= 0x1F8010F4 && physicalAddress < 0x1F8010F8) {
+        dma.write32(0x1F8010F4, busWord);
+        return true;
+    }
+
+    // DMA (rest of 1F801080h - 1F8010FFh)
+    if (physicalAddress >= 0x1F801080 && physicalAddress <= 0x1F8010FF) {
         dma.write32(alignedAddress, registerValue);
         return true;
     }
 
-    // Timers (0x1F801100 - 0x1F80113F)
+    // Timers
     if (physicalAddress >= 0x1F801100 && physicalAddress < 0x1F801140) {
         timers.write(alignedAddress, registerValue);
+        return true;
+    }
+
+    // I_MASK
+    if (alignedAddress == Hardware::REG_INTERRUPT_MASK) {
+        write32(alignedAddress, busWord);
+        return true;
+    }
+
+    // GPU
+    if (physicalAddress >= 0x1F801810 && physicalAddress < 0x1F801818) {
+        write32(alignedAddress, registerValue);
+        return true;
+    }
+
+    // MDEC
+    if (physicalAddress >= 0x1F801820 && physicalAddress < 0x1F801828) {
+        write32(alignedAddress, registerValue);
+        return true;
+    }
+
+    // SPU
+    if (physicalAddress >= 0x1F801C00 && physicalAddress <= 0x1F801FFF) {
+        uint32_t half = (storeBytes == 1 && (physicalAddress & 1)) ? (registerValue & 0xFF) << 8 : registerValue & 0xFFFF;
+        spu.write16(physicalAddress & ~1u, static_cast<uint16_t>(half));
         return true;
     }
 

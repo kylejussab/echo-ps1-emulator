@@ -8,8 +8,6 @@
 // by an /ACK while the DSR interrupt is enabled (JOY_CTRL bit 12) and cleared by writing JOY_CTRL bit 4; a bit takes reload * multiplier cycles and a byte is 8 bits.
 // The narrow reads rely on one assumption rather than a documented bit: reading part of a 32-bit-aligned register through a byte or halfword
 // access returns that part of it (the same assumption as the DICR / DPCR narrow reads in dma_interrupt_control).
-// Left out on purpose because the hardware behaviour is not confirmed: what a narrow WRITE to JOY_CTRL or JOY_MODE does to the other half, the baud
-// timer in JOY_STAT bits 11-31, writing JOY_DATA while transmit is disabled, and what a baud reload of 0 does.
 #include "core/Bus.h"
 #include "io/SIO0.h"
 #include "support/echo_check.h"
@@ -108,13 +106,18 @@ void checkRegisterReadback() {
 		SIO0 sio;
 		sio.write16(JOY_MODE, 0x000D);
 		sio.write16(JOY_CTRL, 0x1003);
-		checkEqual(sio.read32(JOY_MODE), 0x1003000D, "a 32-bit read at JOY_MODE returns JOY_MODE in the low half and JOY_CTRL in the high half");
+		checkEqual(sio.read32(JOY_MODE), 0x0000000D, "a 32-bit read at JOY_MODE returns only JOY_MODE (io-access-bitwidth on hardware: JOY_CTRL is not in the high half)");
 	}
 	{
 		SIO0 sio;
 		sio.write32(JOY_MODE, 0x1003000D);
-		check(sio.read16(JOY_MODE) == 0x000D && sio.read16(JOY_CTRL) == 0x1003, "a 32-bit write at JOY_MODE sets JOY_MODE (low half) and JOY_CTRL (high half)",
+		check(sio.read16(JOY_MODE) == 0x000D && sio.read16(JOY_CTRL) == 0, "a 32-bit write at JOY_MODE sets JOY_MODE only and leaves JOY_CTRL alone (io-access-bitwidth on hardware)",
 			"JOY_MODE " + hex(sio.read16(JOY_MODE), 4) + ", JOY_CTRL " + hex(sio.read16(JOY_CTRL), 4));
+	}
+	{
+		SIO0 sio;
+		sio.write16(JOY_MODE, 0x5678);
+		checkEqual(sio.read16(JOY_MODE), 0x0038, "JOY_MODE stores only bits 0-5 and 8 (io-access-bitwidth: 5678h reads back 0038h)");
 	}
 }
 
