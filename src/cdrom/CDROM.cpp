@@ -22,9 +22,9 @@ bool CDROM::mount(const std::string& cuePath) {
 uint8_t CDROM::read8(uint32_t address) {
     switch (address & 0x03) {
         case 0x00: { // Status Register
-            /// @todo (accuracy): ADPBUSY (bit 2, 1 = XA-ADPCM playing) is never set. See "HSTS".
             uint8_t hardwareStatus = registerIndex;
             if (parameterQueue.empty())     hardwareStatus |= 0x08; // PRMEMPT
+            if (extendedArchitectureFrames.size() >= 2) hardwareStatus |= 0x04; // ADPBUSY: XA-ADPCM samples are still waiting to be played
             if (parameterQueue.size() < 16) hardwareStatus |= 0x10; // PRMWRDY
             if (responseReadIndex != (responseLength & 0x0F)) hardwareStatus |= 0x20; // RSLRRDY
             if (!dataQueue.empty())         hardwareStatus |= 0x40; // DRQSTS
@@ -130,7 +130,7 @@ void CDROM::write8(uint32_t address, uint8_t value) {
 void CDROM::advanceClock(int cycles) {
     currentCycle += static_cast<uint64_t>(cycles);
 
-    if (commandPending && currentCycle >= pendingCommandDue) {
+    if (commandPending && currentCycle >= pendingCommandDue && (interruptFlag & 0x07) == 0) {
         commandPending = false;
         executeCommand(pendingCommand);
     }
@@ -158,9 +158,22 @@ bool CDROM::readAudioSample(int16_t& leftChannel, int16_t& rightChannel) {
     const int32_t inputLeftChannel = leftChannel;
     const int32_t inputRightChannel = rightChannel;
     
-    /// @todo (accuracy): hardware saturation only works up to double volume (e.g. FFh,0,FFh,0 or 80h,80h,80h,80h); beyond that (e.g. FFh,FFh,FFh,FFh mono) it does not work properly. This clamps every case.
-    leftChannel = clampAudioSample((inputLeftChannel * activeCompactDiscVolume[0] + inputRightChannel * activeCompactDiscVolume[3]) >> 7);
-    rightChannel = clampAudioSample((inputRightChannel * activeCompactDiscVolume[2] + inputLeftChannel * activeCompactDiscVolume[1]) >> 7);
+    // Q15 gains measured on a real SCPH-9002 (same figures pcsx-redux uses).
+    // CD-DA: 0.950 before the 16-bit clamp. XA: ~0.929 flat. That stands in for the SPU zigzag
+    // resampler's ~0.905 DC gain, since your linear interpolator has unity gain.
+    // Both: 0.973 after the clamp, so a saturated signal peaks at 31880, not 32767.
+    static constexpr int64_t CDDA_PRE_CLAMP_GAIN_Q15 = 31130;
+    static constexpr int64_t XA_PRE_CLAMP_GAIN_Q15   = 30441;
+    static constexpr int32_t POST_CLAMP_GAIN_Q15     = 31880;
+
+    const int64_t preGain = isPlayingAudio ? CDDA_PRE_CLAMP_GAIN_Q15 : XA_PRE_CLAMP_GAIN_Q15;
+    auto applyGain = [&](int32_t atvSum) -> int16_t {
+        // atvSum is sample*ATV (ATV 0x80 = 1.0): 7 fractional bits + 15 gain bits = shift 22
+        int32_t clamped = clampAudioSample(static_cast<int32_t>((atvSum * preGain) >> 22));
+        return static_cast<int16_t>((clamped * POST_CLAMP_GAIN_Q15) >> 15);
+    };
+    leftChannel  = applyGain(inputLeftChannel  * activeCompactDiscVolume[0] + inputRightChannel * activeCompactDiscVolume[3]);
+    rightChannel = applyGain(inputRightChannel * activeCompactDiscVolume[2] + inputLeftChannel  * activeCompactDiscVolume[1]);
     
     return true;
 }
@@ -378,13 +391,12 @@ void CDROM::advanceClockSlowly(int cycles) {
             readCycleTimer += calculateReadDelayCycles();
 
             if (compactDisc.readSector(currentReadLogicalBlockAddress, sectorBuffer)) {
-                /// @todo (accuracy): sector routing differs from "Data/ADPCM Sector Filtering/Delivery": (1) a sector must be MODE2 and not CD-DA to go to the ADPCM decoder (only submode bits 2+6 are checked here); (2) with XA-Filter (Setmode bit 3) on and XA (bit 6) off, audio+realtime sectors are rejected from data delivery too, here they get INT1; (3) the two data-delivery attempts (first ignoring file/channel, second applying the filter) aren't modelled.
-                bool isExtendedArchitectureAudioSector = (operatingMode & 0x40) != 0 && (sectorBuffer[18] & 0x44) == 0x44;
-                
-                if (isExtendedArchitectureAudioSector) {
+                const bool isMode2          = sectorBuffer[15] == 2;
+                const bool isRealTimeAudio  = isMode2 && (sectorBuffer[18] & 0x44) == 0x44;
+                if (isRealTimeAudio && (operatingMode & 0x48) != 0) {   // XA-ADPCM (0x40) OR XA-Filter (0x08)
                     currentReadLogicalBlockAddress++;
-                    decodeExtendedArchitectureSector();
-                    return; 
+                    if ((operatingMode & 0x40) != 0) decodeExtendedArchitectureSector(); // file/channel filter is applied inside
+                    return; // withheld from the host regardless of filter match
                 }
 
                 /// @todo (accuracy): The hardware keeps just the oldest undelivered sector plus the newest (see "Sector Buffer" test cases: INT1 jumps from sector 1 to 6, 9, ...). Here every sector queues an INT1 and overwrites dataQueue.
@@ -569,20 +581,38 @@ void CDROM::runCommand(uint8_t command) {
                 dataQueue.pop();
             }
 
-            /// @todo (accuracy): ReadN/ReadS with no unprocessed Setloc after a Pause must resume at the most recently received sector (returned once more). Here reading continues at currentReadLogicalBlockAddress, which is already the next sector.
             int seekCycles = 0;
+            bool tookOverSeekP = false;
+            if (seekPEndCycle != 0 && currentCycle < seekPEndCycle) {
+                // The read takes over: the seek never completes and its INT2 is dropped.
+                seekCycles = static_cast<int>(seekPEndCycle - currentCycle);
+                const uint64_t due = seekPEndCycle;
+                interruptQueue.erase(std::remove_if(interruptQueue.begin(), interruptQueue.end(),
+                    [due](const PendingInterrupt& i) { return i.interruptFlag == 0x02 && i.dueCycle == due; }),
+                    interruptQueue.end());
+                currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress; // exactly the target, no undershoot
+                tookOverSeekP = true;
+            }
+            seekPEndCycle = 0;
             if (setLocationPending) {
                 seekCycles = calculateSeekCycles(currentReadLogicalBlockAddress, seekTargetLogicalBlockAddress);
                 currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress;
                 setLocationPending = false;
             }
 
-            beginDriveMovement(seekCycles);
+            beginDriveMovement(seekCycles, seekCycles > 0 ? READ_SETTLE_CYCLES : DRIVE_SETTLE_CYCLES);
 
             if (queueFailedSeekIfAny(currentReadLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) {
                 isReading = false;
                 isPlayingAudio = false;
                 break;
+            }
+
+            // a successful read never spends more than 1.9 s seeking
+            const int maxReadSeekCycles = static_cast<int>(1.9 * Hardware::CPU_CLOCK_SPEED_HERTZ);
+            if (seekCycles > maxReadSeekCycles) {
+                seekCycles = maxReadSeekCycles;
+                seekEndCycle = currentCycle + seekCycles;   // beginDriveMovement already set it from the uncapped value
             }
 
             isReading = true;
@@ -663,6 +693,7 @@ void CDROM::runCommand(uint8_t command) {
             extendedArchitecturePhase = 0;
             isReading = false;
             seekEndCycle = 0; 
+            seekPEndCycle = 0;
             driveSettleEndCycle = 0;
 
             // Init resets the drive: a speed change (0.7 s) plus the head returning to the start of the disc.
@@ -838,6 +869,7 @@ void CDROM::runCommand(uint8_t command) {
             if (queueFailedSeekIfAny(seekTargetLogicalBlockAddress, false, seekCycles, defaultHardwareStatus)) break; // only the end of the disc fails
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
             queueInterrupt(0x02, seekCycles, {0x02});
+            seekPEndCycle = lastCommandInterruptDue;
             break;
         }
         case 0x19: { // Test (Execute Internal Drive Tests)
@@ -876,18 +908,37 @@ void CDROM::runCommand(uint8_t command) {
             }
 
             int seekCycles = 0;
+            bool tookOverSeekP = false;
+            if (seekPEndCycle != 0 && currentCycle < seekPEndCycle) {
+                // The read takes over: the seek never completes and its INT2 is dropped.
+                seekCycles = static_cast<int>(seekPEndCycle - currentCycle);
+                const uint64_t due = seekPEndCycle;
+                interruptQueue.erase(std::remove_if(interruptQueue.begin(), interruptQueue.end(),
+                    [due](const PendingInterrupt& i) { return i.interruptFlag == 0x02 && i.dueCycle == due; }),
+                    interruptQueue.end());
+                currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress; // exactly the target, no undershoot
+                tookOverSeekP = true;
+            }
+            seekPEndCycle = 0;
             if (setLocationPending) {
                 seekCycles = calculateSeekCycles(currentReadLogicalBlockAddress, seekTargetLogicalBlockAddress);
                 currentReadLogicalBlockAddress = seekTargetLogicalBlockAddress;
                 setLocationPending = false;
             }
 
-            beginDriveMovement(seekCycles);
+            beginDriveMovement(seekCycles, seekCycles > 0 ? READ_SETTLE_CYCLES : DRIVE_SETTLE_CYCLES);
 
             if (queueFailedSeekIfAny(currentReadLogicalBlockAddress, true, seekCycles, defaultHardwareStatus)) {
                 isReading = false;
                 isPlayingAudio = false;
                 break;
+            }
+
+            // a successful read never spends more than 1.9 s seeking
+            const int maxReadSeekCycles = static_cast<int>(1.9 * Hardware::CPU_CLOCK_SPEED_HERTZ);
+            if (seekCycles > maxReadSeekCycles) {
+                seekCycles = maxReadSeekCycles;
+                seekEndCycle = currentCycle + seekCycles;   // beginDriveMovement already set it from the uncapped value
             }
 
             isReading = true;
@@ -910,7 +961,8 @@ void CDROM::runCommand(uint8_t command) {
             headerValid = true;
             currentReadLogicalBlockAddress = 0;
             shellOpenFlag = true;
-            seekEndCycle = 0; 
+            seekEndCycle = 0;
+            seekPEndCycle = 0;
             driveSettleEndCycle = 0;
             queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus}); // the status from before the reset
             break;
@@ -1012,9 +1064,9 @@ uint8_t CDROM::findTrackNumber(uint32_t logicalBlockAddress) {
 }
 
 
-void CDROM::beginDriveMovement(int seekCycles) {
-	driveSettleEndCycle = currentCycle + DRIVE_SETTLE_CYCLES;
-	seekEndCycle = currentCycle + seekCycles;
+void CDROM::beginDriveMovement(int seekCycles, uint64_t settleCycles) {
+    driveSettleEndCycle = currentCycle + settleCycles;
+    seekEndCycle = currentCycle + seekCycles;
 }
 
 

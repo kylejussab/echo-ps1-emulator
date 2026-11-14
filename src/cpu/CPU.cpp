@@ -6,6 +6,19 @@
 namespace {
     constexpr uint32_t BCC_TAG = 0x00000004; // bit 2
     constexpr uint32_t BCC_IS1 = 0x00000800; // bit 11, enables the instruction cache
+
+    // DCIC (COP0 r7)
+    constexpr uint32_t DCIC_HIT_ANY   = 1u << 0;
+    constexpr uint32_t DCIC_HIT_DATA  = 1u << 2;
+    constexpr uint32_t DCIC_HIT_READ  = 1u << 3;
+    constexpr uint32_t DCIC_HIT_WRITE = 1u << 4;
+    constexpr uint32_t DCIC_DE        = 1u << 23; // super-master enable 1
+    constexpr uint32_t DCIC_DATA_EN   = 1u << 25;
+    constexpr uint32_t DCIC_READ_EN   = 1u << 26;
+    constexpr uint32_t DCIC_WRITE_EN  = 1u << 27;
+    constexpr uint32_t DCIC_KD        = 1u << 29; // applies to kseg addresses
+    constexpr uint32_t DCIC_UD        = 1u << 30; // applies to kuseg addresses
+    constexpr uint32_t DCIC_TR        = 1u << 31; // super-master enable 2
 }
 
 
@@ -591,8 +604,15 @@ void CPU::execute(uint32_t instruction) {
             break;
         }
         case 0x10: { // Coprocessor 0
-            /// @todo COP0 debug registers (r3 BPC, r5 BDA, r7 DCIC, r9 BDAM, r11 BPCM) are plain storage. psx-spx: breakpoint/trace matches set DCIC status bits and jump to 80000040h (ExcCode 09h), and DCIC has jump-redirect bits. None of that exists.
+            /// @todo COP0 code breakpoints (BPC/BPCM), the any-jump breakpoint and DCIC jump redirection (bits 12-13, 28) are plain storage. Only data write breakpoints (BDA/BDAM) are modelled. Data read breakpoints are not hooked into loads yet.
             /// @todo (bug): psx-spx says cop0r0-r2, r4 and r10 raise RI (ExcCode 0Ah) when read, and cop0r16-r31 return garbage WITHOUT an exception, even in user mode with CU0=0 (the CU0 check above would raise CpU for them).
+
+
+            // BC0F/BC0T checks CU0 even in kernel mode, so it goes before the kernel-mode bypass below
+            if (((instruction >> 21) & 0x1F) == 0x08) {
+                executeCoprocessorBranch(instruction, 0);
+                break;
+            }
 
             // Kernel mode (Status.KUc = bit 1 clear) can always use COP0; user mode needs Status.CU0
             if ((coprocessor0Registers[12] & 0x2) && !isCoprocessorEnabled(0)) {
@@ -650,6 +670,10 @@ void CPU::execute(uint32_t instruction) {
         }
         case 0x11: { // Coprocessor 1 (doesn't exist on the PS1): no-op when enabled, CpU when disabled
             uint32_t coprocessorNumber = (instruction >> 26) & 0x3;
+            if (((instruction >> 21) & 0x1F) == 0x08) {
+                executeCoprocessorBranch(instruction, coprocessorNumber);
+                break;
+            }
             if (!isCoprocessorEnabled(coprocessorNumber)) triggerCoprocessorUnusable(coprocessorNumber);
             break;
         }
@@ -699,6 +723,10 @@ void CPU::execute(uint32_t instruction) {
                     gte.writeControlRegister(gteRegisterTarget, getRegister(cpuRegisterSource));
                     break;
                 }
+                case 0x08: { // BC2F / BC2T (Branch on Coprocessor 2 Condition)
+                    executeCoprocessorBranch(instruction, 2);
+                    break;
+                }
                 default: {
                     emulatorFatal(FatalCategory::Cpu, FatalMessage() << "Unimplemented COP2 instruction: 0x" << std::hex << coprocessor2Opcode << " at PC: 0x" << std::hex << (programCounter - Hardware::INSTRUCTION_SIZE));
                 }  
@@ -707,6 +735,10 @@ void CPU::execute(uint32_t instruction) {
         }
         case 0x13: { // Coprocessor 3 (doesn't exist on the PS1): no-op when enabled, CpU when disabled
             uint32_t coprocessorNumber = (instruction >> 26) & 0x3;
+            if (((instruction >> 21) & 0x1F) == 0x08) {
+                executeCoprocessorBranch(instruction, coprocessorNumber);
+                break;
+            }
             if (!isCoprocessorEnabled(coprocessorNumber)) triggerCoprocessorUnusable(coprocessorNumber);
             break;
         }
@@ -852,8 +884,11 @@ void CPU::execute(uint32_t instruction) {
 
             if (isInstructionCacheIsolated()) break;
 
+            uint32_t address = getRegister(registerSource) + immediate;
             // I/O registers see the whole GPR on the bus, not just the low byte (see Bus::cpuStore8)
-            bus->cpuStore8(getRegister(registerSource) + immediate, getRegister(registerTarget));
+            bus->cpuStore8(address, getRegister(registerTarget));
+            checkDataBreakpoint(address, true);
+
             break;
         }
         case 0x29: { // SH (Store Halfword)
@@ -871,6 +906,7 @@ void CPU::execute(uint32_t instruction) {
 
             // I/O registers see the whole GPR on the bus, not just the low halfword (see Bus::cpuStore16)
             bus->cpuStore16(address, getRegister(registerTarget));
+            checkDataBreakpoint(address, true);
             break;
         }
         case 0x2A: { // SWL (Store Word Left)
@@ -889,6 +925,7 @@ void CPU::execute(uint32_t instruction) {
             if (isInstructionCacheIsolated()) break;
 
             bus->write32(alignedAddress, newValue);
+            checkDataBreakpoint(address, true);
             break;
         }
         case 0x2B: { // SW (Store Word)
@@ -909,6 +946,7 @@ void CPU::execute(uint32_t instruction) {
             }
 
             bus->write32(address, getRegister(registerTarget));
+            checkDataBreakpoint(address, true);
             break;
         }
         case 0x2E: { // SWR (Store Word Right)
@@ -927,6 +965,7 @@ void CPU::execute(uint32_t instruction) {
             if (isInstructionCacheIsolated()) break;
 
             bus->write32(alignedAddress, newValue);
+            checkDataBreakpoint(address, true);
             break;
         }
         /// @todo (bug): psx-spx says LWC0/SWC0 are unsupported and ALWAYS raise Coprocessor Unusable (ExcCode 0Bh). Here CpU only fires when CU0 is clear. If this was hardware-verified, replace this todo with a "hardware-verified" note.
@@ -969,6 +1008,7 @@ void CPU::execute(uint32_t instruction) {
 
             
             bus->write32(address, gte.readDataRegister(coprocessor2RegisterSource));
+            checkDataBreakpoint(address, true);
             break;
         }
         default: {  // The Safety Net Crash
@@ -1012,7 +1052,27 @@ void CPU::triggerCoprocessorUnusable(uint32_t coprocessorNumber) {
 }
 
 
-void CPU::triggerException(uint32_t cause) {
+/// @todo BC0 applies the CU0 check even in kernel mode, per a PCSX-Redux PR that says "COP0 included" (cop-branch hardware measurements). That wording doesn't say explicitly whether kernel mode is exempt, so verify against the test output.
+void CPU::executeCoprocessorBranch(uint32_t instruction, uint32_t coprocessorNumber) {
+    if (!isCoprocessorEnabled(coprocessorNumber)) {
+        triggerCoprocessorUnusable(coprocessorNumber);
+        return;
+    }
+
+    bool branchOnTrue = (instruction >> 16) & 0x1; // rt bit 0: BCzT when set, BCzF when clear
+    int32_t immediate = signExtend16(instruction & 0xFFFF);
+    uint32_t offset = immediate << 2;
+
+    nextIsDelaySlot = true;
+
+    // Condition line always reads false: BCzF is always taken, BCzT never is
+    if (!branchOnTrue) {
+        nextProgramCounter = programCounter + offset;
+    }
+}
+
+
+void CPU::triggerException(uint32_t cause, bool useDebugVector) {
     /// @todo BadVaddr (COP0 r8) must be set on AdEL/AdES (the faulting address). Never set today.
     /// @todo CAUSE.BT (bit 30) and TAR (cop0r6) are never written. psx-spx: for an exception in a delay slot, BT says whether the branch is taken and TAR holds its destination.
 
@@ -1038,14 +1098,32 @@ void CPU::triggerException(uint32_t cause) {
     coprocessor0Registers[12] = (status & 0xFFFFFFC0) | ((status << 2) & 0x0000003F);
 
     if (status & 0x00400000) {
-        programCounter = 0xBFC00180;
+        programCounter = useDebugVector ? 0xBFC00140 : 0xBFC00180;
     } 
     else {
-        programCounter = 0x80000080;
+        programCounter = useDebugVector ? 0x80000040 : 0x80000080;
     }
     
     nextProgramCounter = programCounter + Hardware::INSTRUCTION_SIZE;
 
+}
+
+
+void CPU::checkDataBreakpoint(uint32_t address, bool isWrite) {
+    uint32_t& dcic = coprocessor0Registers[7];
+
+    if ((dcic & (DCIC_TR | DCIC_DE)) != (DCIC_TR | DCIC_DE)) return;
+    if (!(dcic & DCIC_DATA_EN)) return;
+    if (!(dcic & (isWrite ? DCIC_WRITE_EN : DCIC_READ_EN))) return;
+
+    // KD/UD is picked by the address segment, not by the CPU's current mode
+    if (!(dcic & ((address & 0x80000000) ? DCIC_KD : DCIC_UD))) return;
+
+    // Break condition: ((addr XOR BDA) AND BDAM) == 0, on the virtual address
+    if (((address ^ coprocessor0Registers[5]) & coprocessor0Registers[9]) != 0) return;
+
+    dcic |= DCIC_HIT_ANY | DCIC_HIT_DATA | (isWrite ? DCIC_HIT_WRITE : DCIC_HIT_READ);
+    triggerException(0x09, true);
 }
 
 

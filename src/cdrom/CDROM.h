@@ -135,8 +135,10 @@ private:
     uint8_t sectorBuffer[2352] = {};
     bool speedChangePending = false;
     uint64_t seekEndCycle = 0; // until this cycle the drive reports the Seek status bit (40h) instead of Read/Play
+    uint64_t seekPEndCycle = 0; // due time of the in-flight SeekP's INT2; 0 = none
     uint64_t driveSettleEndCycle = 0; // until this cycle a new seek/read still reports the idle status (a Nop right after it sees 02h)
     static constexpr uint64_t DRIVE_SETTLE_CYCLES = 169344; // ~5 ms
+    static constexpr uint64_t READ_SETTLE_CYCLES  = 677376; // ~20 ms
     int pendingInitializationCycles = 0;
     uint8_t playingTrackNumber = 0;
 
@@ -256,7 +258,7 @@ private:
 
     /// @brief Starts the status window of a seek, read or play: the idle status first, then the Seek bit until the seek ends.
     /// @param seekCycles The estimated seek time.
-    void beginDriveMovement(int seekCycles);
+    void beginDriveMovement(int seekCycles, uint64_t settleCycles = DRIVE_SETTLE_CYCLES);
 
 
     /// @brief Finds the loudest sample of the CD-DA sector currently in the audio buffer, as the CXD2510Q reports it.

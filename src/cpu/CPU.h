@@ -98,9 +98,24 @@ private:
     void triggerCoprocessorUnusable(uint32_t coprocessorNumber);
 
 
+    /// @brief Executes BCzF/BCzT (rs = 0x08). Hardware-measured: the condition input always reads false,
+    /// so BCzF always branches and BCzT never does; rt bit 1 (the "likely" bit) is ignored.
+    /// Raises CpU if Status.CUz is clear, COP0 included (no kernel-mode bypass).
+    /// @param instruction The 32-bit opcode.
+    /// @param coprocessorNumber Coprocessor index (0-3).
+    void executeCoprocessorBranch(uint32_t instruction, uint32_t coprocessorNumber);
+
+
     /// @brief Triggers a general exception (Syscall, Break, Overflow, etc.).
     /// @param cause The exception cause code.
-    void triggerException(uint32_t cause);
+    /// @param useDebugVector Jump to the COP0 breakpoint vector (80000040h / BFC00140h) instead of the general one.
+    void triggerException(uint32_t cause, bool useDebugVector = false);
+
+    
+    /// @brief Raises a data breakpoint exception if DCIC/BDA/BDAM match this access. Called after the access completes.
+    /// @param address The virtual address of the access.
+    /// @param isWrite True for stores, false for loads.
+    void checkDataBreakpoint(uint32_t address, bool isWrite);
 
 
     /// @brief Services pending hardware interrupts if the IEc bit is active.
