@@ -1,5 +1,4 @@
 #include <algorithm>
-//#include <iostream>
 #include <limits>
 #include "Bus.h"
 #include "Constants.h"
@@ -247,10 +246,10 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 	/// @todo psx-spx: slice mode transfers one block per DREQ and burst starts after DREQ is first asserted. DMA0 and DMA2 now wait for their device's enable (MDEC control bit 30, GP1(04h) != 0), but the finer request conditions (GPU FIFO / block-ready per direction, MDEC FIFO level) aren't modelled, and slice transfers still run every block back to back instead of paced per DREQ.
 	switch (channelIndex) {
 		case 0x00: {
-			// The MDEC only asks for data once control bit 30 enables it, until then the channel waits and advanceClockSlow retries
 			if (!bus->getMDEC().DMAInRequest()) { waitingForRequest |= 1u << 0; break; }
 			channel.transferActive = true;
-			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
+			channel.channelControl &= ~TRIGGER_BIT;
+			if (syncMode == 2 || (channel.channelControl & 1) == 0) break; // unsupported combination: stays busy
 			beginCompletion(0, performMDECInTransfer(), syncMode);
 			break;
 		}
@@ -277,12 +276,14 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			break;
 		}
 		case 0x02: {
-			// GP1(04h) = 0 holds the GPU's DMA request low, so the channel waits until a direction is selected
 			if (!bus->getGPU().DMARequest()) { waitingForRequest |= 1u << 2; break; }
+
 			linkedListStalled = false;
-			uint32_t wordsTransferred = performGPUTransfer((channel.channelControl & 0x00000001) == 0);
+			bool directionToRAM = (channel.channelControl & 0x00000001) == 0;
 			channel.transferActive = true;
-			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
+			channel.channelControl &= ~TRIGGER_BIT;
+			if (syncMode == 2 && directionToRAM) break; // there is no linked list going to RAM: stays busy
+			uint32_t wordsTransferred = performGPUTransfer(directionToRAM);
 			if (!linkedListStalled) beginCompletion(2, wordsTransferred, syncMode);
 			break;
 		}
@@ -297,6 +298,10 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 
 			channel.transferActive = true;
 			channel.channelControl &= ~TRIGGER_BIT; // bit 28 is cleared when the transfer begins
+
+			// The SPU channel isn't used in linked-list mode. What silicon does is unknown (dma-modes is a probe), so the channel stays busy and never completes, like a stalled GPU linked list. Software clears bit 24 to stop it.
+			if (syncMode == 2) break;
+
 			uint32_t wordsTransferred = performSPUTransfer();
 
 			// Burst mode would complete instantly in beginCompletion(), but the SPU can't take data that fast, so every
@@ -306,7 +311,10 @@ void DMA::tryStartChannel(uint32_t channelIndex) {
 			break;
 		}
 		case 0x05: {
-			emulatorFatal(FatalCategory::Dma, FatalMessage() << "PIO DMA (Channel 5) transfer started. CHCR 0x" << std::hex << channel.channelControl);
+			// PIO channel: nothing is connected, the transfer never completes
+			channel.transferActive = true;
+			channel.channelControl &= ~TRIGGER_BIT;
+			break;
 		}
 		case 0x06: {
 			channel.transferActive = true;
@@ -619,6 +627,7 @@ uint32_t DMA::performMDECOutTransfer() {
 		totalWords = bus->getMDEC().outputWordsAvailable();
 	}
 
+
 	for (uint32_t wordIndex = 0; wordIndex < totalWords; wordIndex++) {
 		writeRAM(channel, currentAddress, bus->getMDEC().readData());
 		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
@@ -699,6 +708,10 @@ void DMA::scheduleCompletion(uint8_t channel, uint32_t wordsTransferred) {
 	if (rate == 0) rate = 2 * 256;
 
 	uint64_t delay = std::max<uint64_t>(wordsTransferred * rate / 256, MIN_DELAY_CYCLES);
+
+	// GPU DMA is paced by the GPU: the channel stays busy until the drawing it was handed has drained, like the real command FIFO backing up the DMA.
+	if (channel == 2) delay = std::max<uint64_t>(delay, static_cast<uint64_t>(bus->getGPU().getBusyCycles()));
+
 	delay = std::min<uint64_t>(delay, std::numeric_limits<int>::max());
 	pendingCompletions.push_back({static_cast<int>(delay), channel});
 }

@@ -19,6 +19,8 @@ namespace {
     constexpr uint32_t DCIC_KD        = 1u << 29; // applies to kseg addresses
     constexpr uint32_t DCIC_UD        = 1u << 30; // applies to kuseg addresses
     constexpr uint32_t DCIC_TR        = 1u << 31; // super-master enable 2
+    constexpr uint32_t BCC_DS  = 0x00000080; // bit 7
+    constexpr uint32_t BCC_RAM = 0x00000008; // bit 3
 }
 
 
@@ -812,10 +814,12 @@ void CPU::execute(uint32_t instruction) {
                 break;
             }
 
-            chargeLoad(getRegister(registerSource) + immediate);
+            chargeLoad(address);
 
+            uint32_t loadedValue = bus->read32(address);
             pendingLoadRegister = registerTarget;
-            pendingLoadValue = bus->read32(getRegister(registerSource) + immediate);
+            pendingLoadValue = loadedValue;
+            fillDataCacheOnLoad(address, loadedValue);
 
             break;
         }
@@ -1164,6 +1168,16 @@ void CPU::triggerAddressError(uint32_t cause, uint32_t badVirtualAddress) {
 
 void CPU::chargeLoad(uint32_t address) {
     if ((address & 0x1FFFFFFF) < 0x00800000) bus->advanceClock(Hardware::RAM_LOAD_EXTRA_CYCLES);
+}
+
+
+void CPU::fillDataCacheOnLoad(uint32_t address, uint32_t value) {
+    if (isInstructionCacheIsolated()) return;
+    if (address >= 0xA0000000) return;                     // KSEG1 and KSEG2 are uncached
+    if ((address & 0x1FFFFFFF) >= 0x00800000) return;      // RAM only
+    if ((bus->getCacheControlRegister() & (BCC_DS | BCC_RAM)) != BCC_DS) return; // DS set, bit 3 clear
+
+    bus->write32(0x1F800000 | (address & 0x3FC), value);
 }
 
 

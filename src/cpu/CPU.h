@@ -111,7 +111,7 @@ private:
     /// @param useDebugVector Jump to the COP0 breakpoint vector (80000040h / BFC00140h) instead of the general one.
     void triggerException(uint32_t cause, bool useDebugVector = false);
 
-    
+
     /// @brief Raises a data breakpoint exception if DCIC/BDA/BDAM match this access. Called after the access completes.
     /// @param address The virtual address of the access.
     /// @param isWrite True for stores, false for loads.
@@ -131,6 +131,12 @@ private:
     /// @warning The extra cycle count is an empirical hack, not a measured hardware RAM latency. 
     /// It is the smallest value (7) that allows Resident Evil 2's second FMV to start.
     void chargeLoad(uint32_t address);
+
+
+    /// @brief D-cache "ds-only" mode (BCC bit 7 set, bit 3 clear): a cacheable word load also writes the loaded word into the D-cache line (scratchpad word) (address >> 2) & 0xFF. Inferred from the pcsx-redux dcache test, no tags or hits are modelled.
+    /// @param address The virtual address that was loaded.
+    /// @param value The word the load returned.
+    void fillDataCacheOnLoad(uint32_t address, uint32_t value);
     
 
     /// @brief Checks if a specific coprocessor is usable (Status.CU0-CU3 = bits 28-31).

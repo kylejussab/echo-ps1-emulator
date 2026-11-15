@@ -5,7 +5,6 @@
 #include "MDEC.h"
 #include "core/EmulatorFatal.h"
 
-
 uint32_t MDEC::readData() {
 	return readOutputWord(outputBytes);
 }
@@ -45,7 +44,6 @@ void MDEC::writeCommand(uint32_t value) {
 			outputDepth = (value >> 27) & 0x03;
 			outputSigned = (value & (1u << 26)) != 0;
 			outputBit15 = (value & (1u << 25)) != 0;
-
 			// Status bits 26-23 mirror command bits 28-25
 			status = (status & ~0x07800000u) | (((value >> 25) & 0x0F) << 23);
 
@@ -79,6 +77,7 @@ void MDEC::writeCommand(uint32_t value) {
 			state = State::ReceivingQuantizationTables;
 			parameterWordsRemaining = includesChrominance ? 32 : 16;
 			parameterIndex = 0;
+
 			break;
 		}
 		case 0x03: {
@@ -88,6 +87,7 @@ void MDEC::writeCommand(uint32_t value) {
 			state = State::ReceivingScaleTable;
 			parameterWordsRemaining = 32;
 			parameterIndex = 0;
+
 			break;
 		}
 		default: {

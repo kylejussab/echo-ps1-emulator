@@ -65,8 +65,8 @@ pcsx-redux/cdrom/cdrom.ps-exe | PASS | 0
 pcsx-redux/cop-branch/cop-branch.ps-exe | PASS | 0
 pcsx-redux/cop0/cop0.ps-exe | PASS | 0
 pcsx-redux/cpu/cpu.ps-exe | PASS | 0
-pcsx-redux/dcache/dcache.ps-exe | FAIL | 3
-pcsx-redux/dma-modes/dma-modes.ps-exe | CRASH | 0
+pcsx-redux/dcache/dcache.ps-exe | PASS | 0
+pcsx-redux/dma-modes/dma-modes.ps-exe | INFO | 0
 pcsx-redux/dma-priority/dma-priority.ps-exe | INFO | 0
 pcsx-redux/dma/dma.ps-exe | PASS | 0
 pcsx-redux/gpu-fifo/gpu-fifo.ps-exe | INFO | 0

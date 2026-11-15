@@ -92,6 +92,9 @@ public:
     /// @brief Checks whether the GPU is requesting DMA. GP1(04h) = 0 holds the request low, so DMA2 waits until a direction is selected. For the other directions the request is assumed to be asserted, the FIFO and block-ready conditions aren't modelled.
     bool DMARequest() const { return DMADirection != 0; }
 
+    
+    int64_t getBusyCycles() const { return busyCycles; }
+
 private:
     VRAM vram;
     Rasterizer rasterizer;

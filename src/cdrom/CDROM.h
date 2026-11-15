@@ -264,4 +264,5 @@ private:
     /// @brief Finds the loudest sample of the CD-DA sector currently in the audio buffer, as the CXD2510Q reports it.
     /// @return The peak level, 0 to 7FFFh.
     uint16_t calculateSectorPeak() const;
+
 };
