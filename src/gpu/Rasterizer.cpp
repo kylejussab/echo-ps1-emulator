@@ -99,11 +99,13 @@ void Rasterizer::drawRectangle(int16_t x, int16_t y, uint16_t width, uint16_t he
     const int rowFirst = std::max(0, static_cast<int>(static_cast<int16_t>(drawingAreaTop)) - originY);
     const int rowLast = std::min(static_cast<int>(height) - 1, static_cast<int>(static_cast<int16_t>(drawingAreaBottom)) - originY);
 
-	drawCost += Hardware::GPU_COST_PRIMITIVE_SETUP;
+    drawCost += Hardware::GPU_COST_PRIMITIVE_SETUP;
     if (rowLast >= rowFirst && columnLast >= columnFirst) {
-        const double perPixel = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0) + (isSemiTransparent ? Hardware::GPU_COST_PIXEL_BLEND : 0.0);
+        const double perPixel = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0);
         drawCost += double(rowLast - rowFirst + 1) * (double(columnLast - columnFirst + 1) * perPixel + Hardware::GPU_COST_ROW_SETUP);
     }
+
+    int64_t blendedPixels = 0;
 
     for (int row = rowFirst; row <= rowLast; row++) {
         for (int column = columnFirst; column <= columnLast; column++) {
@@ -148,14 +150,17 @@ void Rasterizer::drawRectangle(int16_t x, int16_t y, uint16_t width, uint16_t he
                 continue;
             }
             if (blendThisPixel) {
-				color = blendSemiTransparent(vram.readPixel(pixelX, pixelY), color) | (color & 0x8000);
-			}
+                blendedPixels++;
+                color = blendSemiTransparent(vram.readPixel(pixelX, pixelY), color) | (color & 0x8000);
+            }
             if (maskForceSet) {
                 color |= 0x8000;
             }
             vram.writePixel(pixelX, pixelY, color);
         }
     }
+
+    drawCost += double(blendedPixels) * Hardware::GPU_COST_PIXEL_BLEND;
 }
 
 
@@ -413,7 +418,8 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	const int anchorBlue  = (vertex0.color >> 16) & 0xFF;
 
 	drawCost += Hardware::GPU_COST_PRIMITIVE_SETUP;
-	const double perPixelCost = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0) + (isSemiTransparent ? Hardware::GPU_COST_PIXEL_BLEND : 0.0);
+	const double perPixelCost = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0);
+	int64_t blendedPixels = 0;
 
 
 	for (int pixelY = minY; pixelY <= maxY; pixelY++) {
@@ -505,6 +511,7 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 				continue;
 			}
 			if (blendThisPixel) {
+				blendedPixels++;
 				finalColor = blendSemiTransparent(vram.readPixel(pixelX, pixelY), finalColor) | (finalColor & 0x8000);
 			}
 			if (maskForceSet) {
@@ -513,6 +520,8 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 			vram.writePixel(pixelX, pixelY, finalColor);
 		}
 	}
+
+	drawCost += double(blendedPixels) * Hardware::GPU_COST_PIXEL_BLEND;
 }
 
 

@@ -111,6 +111,8 @@ private:
 
     bool textureDisableAllowed = false;
 
+    enum class DrawCostClass { Other, PolygonTextured, PolygonTexturedBlended };
+
     // Raw register values latched for GP1(10h) reads
     uint32_t textureWindowLatch = 0;          // GP0(E2h), 20 bits
     uint32_t drawingAreaTopLeftLatch = 0;     // GP0(E3h), 20 bits

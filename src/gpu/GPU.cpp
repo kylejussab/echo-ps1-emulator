@@ -920,7 +920,21 @@ void GPU::updateDMARequestBit() {
 
 void GPU::chargeDrawCost() {
     const double gpuClocks = rasterizer.takeDrawCost();
-    const int64_t cycles = static_cast<int64_t>(gpuClocks * Hardware::GPU_COST_SCALE * Hardware::GPU_CLOCKS_TO_CPU_CYCLES);
+
+    // The cost of a draw is scaled by what kind of draw it was, identified from the command's opcode.
+    const uint8_t opcode = currentCommand >> 24;
+    DrawCostClass costClass = DrawCostClass::Other;
+    if (opcode >= 0x20 && opcode < 0x40) { // polygons
+        const bool textured = opcode & 0x04;
+        const bool blended = opcode & 0x02;
+        if (textured) costClass = blended ? DrawCostClass::PolygonTexturedBlended : DrawCostClass::PolygonTextured;
+    }
+
+    // Plain textured polygons are the bulk of a normal 3D frame and were overcharged (Tekken 3 dropped to a few FPS in smoke-heavy scenes). Blended textured polygons stay at full cost, the Resident Evil 2 opening is calibrated on them.
+    constexpr double TEXTURED_POLYGON_COST_FACTOR = 0.5;
+    const double classFactor = (costClass == DrawCostClass::PolygonTextured) ? TEXTURED_POLYGON_COST_FACTOR : 1.0;
+
+    const int64_t cycles = static_cast<int64_t>(gpuClocks * Hardware::GPU_COST_SCALE * classFactor * Hardware::GPU_CLOCKS_TO_CPU_CYCLES);
 
     busyCycles += cycles;
     if (busyCycles > Hardware::GPU_MAX_BACKLOG_CYCLES) busyCycles = Hardware::GPU_MAX_BACKLOG_CYCLES;
