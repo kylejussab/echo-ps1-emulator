@@ -19,11 +19,19 @@ bool PlayStation::powerOn(const std::string& biosPath, const std::string& cuePat
 }
 
 
+// void PlayStation::runFrame() {
+//     /// @todo Move from a fixed per-frame block to a precise cycle-stepped scheduler.
+//     for (int i = 0; i < Hardware::CYCLES_PER_FRAME; i++) {
+//         cpu.step();
+//     }
+// }
+
+
 void PlayStation::runFrame() {
-    /// @todo Move from a fixed per-frame block to a precise cycle-stepped scheduler.
-    for (int i = 0; i < Hardware::CYCLES_PER_FRAME; i++) {
-        cpu.step();
-    }
+	const auto startingFrameCount = bus.getTotalFrames();
+	while (bus.getTotalFrames() == startingFrameCount) {
+		cpu.step();
+	}
 }
 
 

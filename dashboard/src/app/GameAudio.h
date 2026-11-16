@@ -26,6 +26,9 @@ public:
 	// This is what keeps the emulator running at the right speed: the sound card's clock is the pacing.
 	void queue(const std::vector<int16_t>& samples);
 
+	// True while the audio device is open
+	bool isOpen() const { return m_stream != nullptr; }
+
 private:
 	SDL_AudioStream* m_stream = nullptr;
 };

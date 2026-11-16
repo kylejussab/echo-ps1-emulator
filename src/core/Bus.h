@@ -111,6 +111,11 @@ public:
     /// @brief Gets the raw DEV5 (CD-ROM) Delay/Size register (1F801018h), which decides the CD-ROM DMA rate.
     uint32_t getCDROMDelaySize() const { return memoryControlRegisters[6]; }
 
+
+    //EXPERIMENT
+    auto getTotalFrames() const { return totalFrames; }
+    //EXPERIMENT
+
 private:
     GPU gpu;
     CDROM cdrom;

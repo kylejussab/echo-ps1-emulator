@@ -285,11 +285,13 @@ void Dashboard::stepGame() {
 
 	updateFade(deltaSeconds);
 
-	// Frame pacing. The audio queue normally does the waiting, so this only matters when there's no sound.
-	const Uint64 frameBudgetMs = Hardware::MILLISECONDS_PER_FRAME;
-	const Uint64 elapsedMs = SDL_GetTicks() - frameStartMs;
-	if (elapsedMs < frameBudgetMs) {
-		SDL_Delay(static_cast<Uint32>(frameBudgetMs - elapsedMs));
+	// Frame pacing. The audio queue does the waiting, so this only matters when there's no sound.
+	if (!m_audio.isOpen()) {
+		const Uint64 frameBudgetMs = Hardware::MILLISECONDS_PER_FRAME;
+		const Uint64 elapsedMs = SDL_GetTicks() - frameStartMs;
+		if (elapsedMs < frameBudgetMs) {
+			SDL_Delay(static_cast<Uint32>(frameBudgetMs - elapsedMs));
+		}
 	}
 }
 

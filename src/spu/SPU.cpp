@@ -876,10 +876,10 @@ int32_t SPU::stepEnvelope(int32_t& counter, int32_t level, uint32_t shift, int32
 
 
 int32_t SPU::interpolate(int32_t point0, int32_t point1, int32_t point2, int32_t point3, uint32_t fraction) {
-	// Taps are summed first and shifted once (DuckStation formulation).
-	int32_t result = GAUSS_TABLE[0x0FF - fraction] * point0;
-	result += GAUSS_TABLE[0x1FF - fraction] * point1;
-	result += GAUSS_TABLE[0x100 + fraction] * point2;
-	result += GAUSS_TABLE[0x000 + fraction] * point3;
-	return result >> 15;
+	// Matches the hardware captures in the pcsx-redux spu test: the three older taps are summed and shifted once, the newest tap is shifted on its own.
+	int32_t older = GAUSS_TABLE[0x0FF - fraction] * point0;
+	older += GAUSS_TABLE[0x1FF - fraction] * point1;
+	older += GAUSS_TABLE[0x100 + fraction] * point2;
+	int32_t newest = GAUSS_TABLE[0x000 + fraction] * point3;
+	return (older >> 15) + (newest >> 15);
 }
