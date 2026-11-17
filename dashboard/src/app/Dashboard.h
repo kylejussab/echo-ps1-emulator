@@ -94,6 +94,10 @@ class Dashboard {
         // The game, in this process. Creates the console, powers it on and gives it the screen.
         bool startGame(const std::string& cuePath, const std::string& gameId);
 
+        // Hands the console's controller ports the gamepads holding player 1 and 2. Player N is port N, so the dashboard and the game always agree.
+        // Slots 3 to 8 wait until a multitap is emulated.
+        void syncGameControllers();
+
         // PS button: game <-> dashboard
         void toggleGame();
         void pauseGame();

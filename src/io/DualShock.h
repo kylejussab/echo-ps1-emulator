@@ -4,8 +4,8 @@
 #include <SDL3/SDL.h>
 
 /// @brief Emulates a PlayStation DualShock (SCPH-1200) controller on the Serial Input/Output 0 bus, fed by a host SDL3 gamepad.
-/// The class manages both the host side and console side operations.
-/// Host side operations include SDL gamepad hotplug detection, button and axis polling, and rumble motor output.
+/// The class manages both the host side and console side operations. One instance is one controller port, so the console owns one per port.
+/// Host side operations include button and axis polling and rumble motor output. Which host gamepad feeds this port is decided by the host through setHostController.
 /// Console side operations include the controller's serial protocol, such as polling, configuration mode, mode lock, rumble mapping, and status queries. The Serial Input/Output feeds it one byte at a time via the transfer method.
 class DualShock {
 public:
@@ -25,9 +25,10 @@ public:
     DualShock& operator=(const DualShock&) = delete;
 
 
-    /// @brief Processes raw Simple DirectMedia Layer events for gamepad hotplugging and Guide button presses.
-    /// @param event The operating system event to process.
-    void handleEvent(const SDL_Event& event);
+    /// @brief Chooses which host gamepad feeds this controller port. The host decides who is player 1, player 2 and so on, this class just obeys.
+    /// Closes the previous gamepad first. Passing the id that is already attached does nothing.
+    /// @param id The SDL joystick id of the gamepad to use, or 0 to leave the port with no host gamepad.
+    void setHostController(SDL_JoystickID id);
 
 
     /// @brief Polls the active host controller and refreshes buttons, analog sticks, and the Select plus Start analog-toggle timer.

@@ -181,26 +181,28 @@ void SIO0::processTransmit(uint8_t data) {
     bool acknowledgeSignalPulled = false;
 
     const bool selected = (controlRegister & (1 << 1)) != 0;
-    const bool port2    = (controlRegister & (1 << 13)) != 0;
+    const int port = ((controlRegister & (1 << 13)) != 0) ? 1 : 0;
 
-    // Only a selected device on port 1 can answer (port 2 has no pad yet)
-    if (selected && !port2) {
+    // Only a selected device can answer
+    if (selected) {
         if (activeDevice == Device::None) {
-			if (data == 0x01) {
-				// CPU is addressing a controller
+			if (data == 0x01 && isPadPresent(port)) {
+				// CPU is addressing a controller. An empty port stays silent, so no ACK.
 				activeDevice = Device::Pad;
-				controller.resetTransfer();
+				activePort = port;
+				controllers[port].resetTransfer();
 				acknowledgeSignalPulled = true;
 			}
-			else if (data == 0x81 && memoryCard.isInserted()) {
-				// CPU is addressing a memory card. With no card inserted nothing answers, so no ACK.
+			else if (data == 0x81 && port == 0 && memoryCard.isInserted()) {
+				// CPU is addressing a memory card. With no card inserted nothing answers, so no ACK. Only port 1 has a card slot for now.
 				activeDevice = Device::MemoryCard;
+				activePort = port;
 				memoryCard.resetTransfer();
 				acknowledgeSignalPulled = true;
 			}
 		}
 		else if (activeDevice == Device::Pad) {
-			acknowledgeSignalPulled = controller.transfer(data, reply);
+			acknowledgeSignalPulled = controllers[activePort].transfer(data, reply);
 		}
 		else if (activeDevice == Device::MemoryCard) {
 			acknowledgeSignalPulled = memoryCard.transfer(data, reply);
@@ -217,9 +219,14 @@ void SIO0::processTransmit(uint8_t data) {
 }
 
 
+bool SIO0::isPadPresent(int port) const {
+    return port == 0 || controllers[port].hasHostController();
+}
+
+
 void SIO0::deselect() {
     activeDevice = Device::None;
-    controller.resetTransfer();
+    for (DualShock& pad : controllers) pad.resetTransfer();
     memoryCard.resetTransfer();
     acknowledgePending = false;
     acknowledgeDelayCycles = 0;

@@ -34,6 +34,14 @@ void readBattery(SDL_Gamepad* pad, int& percent, bool& charging) {
 	charging = (state == SDL_POWERSTATE_CHARGING);
 }
 
+// SDL sends the Switch Pro controller's Home LED command whenever its hint changes value. The first send, while the controller is still
+// being opened, can be missed, so after opening change the hint between two spellings of "full brightness" to send it again.
+void resendSwitchHomeLED() {
+	static bool alternate = false;
+	alternate = !alternate;
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH_HOME_LED, alternate ? "1.0" : "1");
+}
+
 } // namespace
 
 ControllerInput::~ControllerInput() {
@@ -89,6 +97,9 @@ void ControllerInput::open(SDL_JoystickID id) {
 	if (static_cast<int>(pads.size()) >= maxControllers) return;
 	for (const Pad& pad : pads) if (pad.id == id) return; // already open
 
+	// SDL leaves the Switch Pro controller's Home button LED alone unless asked, so ask for it on
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH_HOME_LED, "1");
+
 	SDL_Gamepad* handle = SDL_OpenGamepad(id);
 	if (!handle) {
 		std::cout << "Failed to open gamepad: " << SDL_GetError() << std::endl;
@@ -101,15 +112,30 @@ void ControllerInput::open(SDL_JoystickID id) {
 
 	pads.push_back({ handle, id, slot });
 
-	const char* name = SDL_GetGamepadName(handle);
-	std::cout << "DUALSHOCK: Controller Connected as player " << slot << " (" << (name ? name : "unknown") << ")" << std::endl;
+	// Controllers with player lights (DualSense, Switch Pro and others) show their number. SDL picks its own on connect, so tell it ours.
+	SDL_SetGamepadPlayerIndex(handle, slot - 1);
+	resendSwitchHomeLED();
 
-	// The first controller to connect drives the menus
-	if (!gamepad) {
-		gamepad = handle;
-		gamepadId = id;
-		stickX = stickY = 0;
+	const char* name = SDL_GetGamepadName(handle);
+	std::cout << "DUALSHOCK: Controller Connected as Player " << slot << " (" << (name ? name : "unknown") << ")" << std::endl;
+
+	assignMenuPad();
+}
+
+// The lowest player number present drives the menus, so player 1 gets them back when they replug
+void ControllerInput::assignMenuPad() {
+	const Pad* best = nullptr;
+	for (const Pad& pad : pads) {
+		if (!best || pad.slot < best->slot) best = &pad;
 	}
+
+	const SDL_JoystickID newId = best ? best->id : 0;
+	if (newId == gamepadId) return;
+
+	gamepad = best ? best->handle : nullptr;
+	gamepadId = newId;
+	stickX = stickY = 0;
+	held = NavInput::None;
 }
 
 NavInput ControllerInput::handleButton(Uint8 button) {
@@ -187,20 +213,13 @@ void ControllerInput::removePad(SDL_JoystickID id) {
 	const auto it = std::find_if(pads.begin(), pads.end(), [id](const Pad& pad) { return pad.id == id; });
 	if (it == pads.end()) return;
 
-	std::cout << "DUALSHOCK: Controller Disconnected (player " << it->slot << ")" << std::endl;
+	std::cout << "DUALSHOCK: Controller Disconnected (Player " << it->slot << ")" << std::endl;
 	SDL_CloseGamepad(it->handle);
 
-	const bool wasMenuPad = (it->id == gamepadId);
 	pads.erase(it);
 
-	if (wasMenuPad) {
-		stickX = stickY = 0;
-		held = NavInput::None;
-
-		// Hand the menus to the next controller, if there is one
-		gamepad = pads.empty() ? nullptr : pads.front().handle;
-		gamepadId = pads.empty() ? 0 : pads.front().id;
-	}
+	// If that was the menu pad, the menus go to the lowest player number left, if there is one
+	assignMenuPad();
 }
 
 std::vector<ControllerInput::ControllerInfo> ControllerInput::getControllers() const {
@@ -215,4 +234,21 @@ std::vector<ControllerInput::ControllerInfo> ControllerInput::getControllers() c
 	std::sort(controllers.begin(), controllers.end(),
 	          [](const ControllerInfo& a, const ControllerInfo& b) { return a.playerNumber < b.playerNumber; });
 	return controllers;
+}
+
+SDL_JoystickID ControllerInput::idForSlot(int slot) const {
+	for (const Pad& pad : pads) {
+		if (pad.slot == slot) return pad.id;
+	}
+	return 0;
+}
+
+void ControllerInput::compactSlots() {
+	std::sort(pads.begin(), pads.end(), [](const Pad& a, const Pad& b) { return a.slot < b.slot; });
+
+	int slot = 1;
+	for (Pad& pad : pads) {
+		pad.slot = slot++;
+		SDL_SetGamepadPlayerIndex(pad.handle, pad.slot - 1); // lowest first, so a number is always free by the time a pad moves onto it
+	}
 }

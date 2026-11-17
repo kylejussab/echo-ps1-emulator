@@ -25,9 +25,14 @@ public:
     void runFrame();
 
 
-    /// @brief Forwards a host SDL event (gamepad hotplug, Guide button) to the emulated controller.
-    /// @param event The event to forward.
-    void handleEvent(const SDL_Event& event);
+    /// @brief The number of controller ports on the console.
+    static constexpr int controllerPortCount = SIO0::portCount;
+
+
+    /// @brief Chooses which host gamepad feeds a controller port. The host decides who is player 1 and 2, so call this again whenever that changes (a gamepad plugged in or out).
+    /// @param port 0 for port 1, 1 for port 2. Anything else is ignored.
+    /// @param joystickId The SDL joystick id of the gamepad, or 0 for none.
+    void setController(int port, SDL_JoystickID joystickId);
 
 
     /// @brief Collects the audio the SPU produced since the last call.

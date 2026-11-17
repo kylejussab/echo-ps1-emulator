@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include "io/DualShock.h"
 #include "io/MemoryCard.h"
 
@@ -48,9 +49,14 @@ public:
     bool advanceClock();
 
 
-    /// @brief Retrieves the active DualShock controller instance connected to port 1.
+    /// @brief The number of controller ports on the console.
+    static constexpr int portCount = 2;
+
+
+    /// @brief Retrieves the DualShock controller instance for a port.
+    /// @param port 0 for port 1 (the default), 1 for port 2.
     /// @return A reference to the DualShock controller.
-    DualShock& getController() { return controller; }
+    DualShock& getController(int port = 0) { return controllers[port]; }
 
 
     /// @brief Retrieves the memory card slot on port 1. Empty until a card is inserted.
@@ -62,8 +68,10 @@ private:
     static constexpr int kDataSetReadyPulseCycles = 100;
 
 
-    /// @todo Instantiate a second DualShock object for Player 2 (port 2 currently reads as "no controller").
-    DualShock controller;
+    /// One controller per port. Port 1 always answers, even with no host gamepad (it just reports nothing pressed).
+    /// Port 2 only answers while a host gamepad is attached, otherwise it reads as an empty port.
+    /// @todo Multitap: up to 4 controllers per port, 8 in total.
+    std::array<DualShock, portCount> controllers;
 
     MemoryCard memoryCard;
 
@@ -84,6 +92,7 @@ private:
     };
 
     Device activeDevice = Device::None;
+    int activePort = 0; // the port the active device sits on, latched when it was addressed
 
 
     int acknowledgeDelayCycles = 0;
@@ -98,6 +107,11 @@ private:
     /// @brief Internal slow-path clock logic executed only when an Acknowledge signal is pending or active.
     /// @return True if the Acknowledge pulse just started, triggering an interrupt.
     bool advanceClockSlowly();
+
+
+    /// @brief Checks if a controller answers on a port. Port 1 always does, port 2 only while a host gamepad is attached.
+    /// @param port 0 for port 1, 1 for port 2.
+    bool isPadPresent(int port) const;
 
 
     /// @brief Processes a byte written to the Transmit First-In-First-Out buffer.

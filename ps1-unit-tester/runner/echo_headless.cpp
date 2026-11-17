@@ -469,10 +469,7 @@ int main(int argumentCount, char* arguments[]) {
 		}
 		SDL_SetJoystickVirtualAxis(virtualPad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);   // triggers rest at the bottom of the range
 		SDL_SetJoystickVirtualAxis(virtualPad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
-		SDL_Event addedEvent = {};
-		addedEvent.type = SDL_EVENT_GAMEPAD_ADDED;
-		addedEvent.gdevice.which = virtualId;
-		bus.getSIO0().getController().handleEvent(addedEvent);
+		bus.getSIO0().getController(0).setHostController(virtualId);
 	}
 
 	TTYCapture tty;

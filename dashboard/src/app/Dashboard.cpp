@@ -83,7 +83,8 @@ bool Dashboard::initialize() {
 		return false;
 	}
 
-	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "0");
+	// SDL's own Switch controller driver. With it off the Pro controller goes through Apple's GameController framework, which SDL can't send the Home LED command through.
+	SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
@@ -163,12 +164,6 @@ void Dashboard::handleEvent(const SDL_Event& event) {
 
 	const bool isHotplug = (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED);
 
-	// The game gets every event while it runs. While it idles behind the dashboard it only hears about controllers
-	// being plugged in or out, so it doesn't miss a replug.
-	if (m_game && (m_state == AppState::GameRunning || isHotplug)) {
-		m_game->handleEvent(event);
-	}
-
 	if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED){
 		m_rasterRebuildAt = SDL_GetTicks() + 150;
 	}
@@ -184,6 +179,10 @@ void Dashboard::handleEvent(const SDL_Event& event) {
 		const NavInput padInput = m_gamepad.handleEvent(event);
 		if (m_state != AppState::GameRunning) navigate(padInput);
 	}
+
+	// The console's controller ports follow the dashboard's player slots. This runs in every state, so a game idling
+	// behind the dashboard doesn't miss a replug. It has to come after m_gamepad has seen the event.
+	if (isHotplug && m_game) syncGameControllers();
 }
 
 
@@ -510,26 +509,31 @@ bool Dashboard::startGame(const std::string& cuePath, const std::string& gameId)
 	// No sound is not fatal, the game just runs without it
 	m_audio.open();
 
-	// The controllers were plugged in before this console existed, so it never saw SDL announce them. Introduce each one now.
-	int gamepadCount = 0;
-	SDL_JoystickID* gamepadIds = SDL_GetGamepads(&gamepadCount);
-	if (gamepadIds) {
-		for (int i = 0; i < gamepadCount; i++) {
-			SDL_Event added = {};
-			added.type = SDL_EVENT_GAMEPAD_ADDED;
-			added.gdevice.which = gamepadIds[i];
-			game->handleEvent(added);
-		}
-		SDL_free(gamepadIds);
-	}
-
 	m_game = std::move(game);
+
+	// Whoever launched the game is the lowest player present, so close any gap below them: a lone player 2 becomes player 1,
+	// in the game and on the dashboard. The widget row shows the new numbers.
+	m_gamepad.compactSlots();
+	m_widgetRow.requestControllerUpdate();
+
+	// The controllers were plugged in before this console existed, so it never saw SDL announce them. Hand it the current players now.
+	syncGameControllers();
 	m_gameCuePath = cuePath;
 	m_state = AppState::GameRunning;
 	m_renderer.setClearColor(gameClearColor);
 
 	std::cout << "Echo: Launching " << cuePath << std::endl;
 	return true;
+}
+
+
+void Dashboard::syncGameControllers() {
+	if (!m_game) return;
+
+	// Player 1 is port 1 and player 2 is port 2. A port with nobody on it gets 0, which leaves it without a host gamepad.
+	for (int port = 0; port < PlayStation::controllerPortCount; ++port) {
+		m_game->setController(port, m_gamepad.idForSlot(port + 1));
+	}
 }
 
 

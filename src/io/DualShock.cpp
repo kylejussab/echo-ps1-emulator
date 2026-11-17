@@ -14,38 +14,11 @@ DualShock::~DualShock() {
 }
 
 
-void DualShock::handleEvent(const SDL_Event& event) {
-    switch (event.type) {
-        case SDL_EVENT_GAMEPAD_ADDED:{
-            if (!controller) openController(event.gdevice.which);
-            break;
-        }
-        case SDL_EVENT_GAMEPAD_REMOVED: {
-            if (controller && event.gdevice.which == instanceIdentifier) {
-                closeController();
+void DualShock::setHostController(SDL_JoystickID id) {
+    if (id == instanceIdentifier) return; // Same pad (or still none), nothing to do
 
-                // Fall back to any other pad that is still plugged in
-                int count = 0;
-                SDL_JoystickID* gamepadIds = SDL_GetGamepads(&count);
-                if (gamepadIds) {
-                    for (int i = 0; i < count && !controller; ++i) openController(gamepadIds[i]);
-                    SDL_free(gamepadIds);
-                }
-            }
-            break;
-        }
-        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
-            // The Guide/PS button acts as the DualShock's Analog button
-            if (controller && event.gbutton.which == instanceIdentifier && event.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) {
-                toggleAnalogMode();
-            }
-            break;
-
-        }
-        default: {
-            break;
-        }
-    }
+    closeController();
+    if (id != 0) openController(id);
 }
 
 

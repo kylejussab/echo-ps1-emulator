@@ -40,6 +40,13 @@ public:
 	// Every connected controller, in player number order
 	std::vector<ControllerInfo> getControllers() const;
 
+	// The SDL joystick id of the controller holding a player number (1 to 8), or 0 when nobody holds it
+	SDL_JoystickID idForSlot(int slot) const;
+
+	// Renumbers the connected controllers 1, 2, 3... in their current order, closing any gaps. Called when a game starts, so a lone player 2
+	// who launches it becomes player 1.
+	void compactSlots();
+
 private:
 	void open(SDL_JoystickID id);
 	NavInput handleButton(Uint8 button);
@@ -67,11 +74,12 @@ private:
 
 
 	void removePad(SDL_JoystickID id);
+	void assignMenuPad();
 
 	struct Pad {
 		SDL_Gamepad* handle;
 		SDL_JoystickID id;
 		int slot;
 	};
-	std::vector<Pad> pads;   // in the order they connected. The first one drives the menus.
+	std::vector<Pad> pads;   // in the order they connected. The lowest player number drives the menus.
 };

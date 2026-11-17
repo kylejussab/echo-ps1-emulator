@@ -19,14 +19,6 @@ bool PlayStation::powerOn(const std::string& biosPath, const std::string& cuePat
 }
 
 
-// void PlayStation::runFrame() {
-//     /// @todo Move from a fixed per-frame block to a precise cycle-stepped scheduler.
-//     for (int i = 0; i < Hardware::CYCLES_PER_FRAME; i++) {
-//         cpu.step();
-//     }
-// }
-
-
 void PlayStation::runFrame() {
 	const auto startingFrameCount = bus.getTotalFrames();
 	while (bus.getTotalFrames() == startingFrameCount) {
@@ -35,9 +27,9 @@ void PlayStation::runFrame() {
 }
 
 
-void PlayStation::handleEvent(const SDL_Event& event) {
-    /// @todo Expand input routing to handle Controller 2 multiplexing.
-    bus.getSIO0().getController().handleEvent(event);
+void PlayStation::setController(int port, SDL_JoystickID joystickId) {
+    if (port < 0 || port >= controllerPortCount) return;
+    bus.getSIO0().getController(port).setHostController(joystickId);
 }
 
 
