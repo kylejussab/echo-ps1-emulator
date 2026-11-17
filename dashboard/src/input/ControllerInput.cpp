@@ -98,6 +98,7 @@ void ControllerInput::close() {
 	held = NavInput::None;
 }
 
+
 void ControllerInput::open(SDL_JoystickID id) {
 	if (static_cast<int>(pads.size()) >= maxControllers) return;
 	for (const Pad& pad : pads) if (pad.id == id) return; // already open
@@ -143,6 +144,7 @@ void ControllerInput::assignMenuPad() {
 	held = NavInput::None;
 }
 
+
 NavInput ControllerInput::handleButton(Uint8 button) {
 	switch (button) {
 	case SDL_GAMEPAD_BUTTON_DPAD_UP:        return NavInput::Up;
@@ -158,6 +160,7 @@ NavInput ControllerInput::handleButton(Uint8 button) {
 	default:                                return NavInput::None;
 	}
 }
+
 
 NavInput ControllerInput::handleStickAxis(Uint8 axis, Sint16 value) {
 	if (axis == SDL_GAMEPAD_AXIS_LEFTX) {
@@ -192,6 +195,7 @@ NavInput ControllerInput::press(NavInput direction) {
 	return direction;
 }
 
+
 void ControllerInput::release(NavInput direction) {
 	if (direction != NavInput::None && direction == held) {
 		held = NavInput::None;
@@ -199,6 +203,7 @@ void ControllerInput::release(NavInput direction) {
 		repeating = false;
 	}
 }
+
 
 NavInput ControllerInput::update(float deltaSeconds) {
 	if (held == NavInput::None) return NavInput::None;
@@ -214,6 +219,7 @@ NavInput ControllerInput::update(float deltaSeconds) {
 	return held;
 }
 
+
 void ControllerInput::removePad(SDL_JoystickID id) {
 	const auto it = std::find_if(pads.begin(), pads.end(), [id](const Pad& pad) { return pad.id == id; });
 	if (it == pads.end()) return;
@@ -226,6 +232,7 @@ void ControllerInput::removePad(SDL_JoystickID id) {
 	// If that was the menu pad, the menus go to the lowest player number left, if there is one
 	assignMenuPad();
 }
+
 
 std::vector<ControllerInput::ControllerInfo> ControllerInput::getControllers() const {
 	std::vector<ControllerInfo> controllers;
@@ -241,12 +248,14 @@ std::vector<ControllerInput::ControllerInfo> ControllerInput::getControllers() c
 	return controllers;
 }
 
+
 SDL_JoystickID ControllerInput::idForSlot(int slot) const {
 	for (const Pad& pad : pads) {
 		if (pad.slot == slot) return pad.id;
 	}
 	return 0;
 }
+
 
 void ControllerInput::compactSlots() {
 	std::sort(pads.begin(), pads.end(), [](const Pad& a, const Pad& b) { return a.slot < b.slot; });

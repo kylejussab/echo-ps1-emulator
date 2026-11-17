@@ -22,6 +22,7 @@
 #include <functional>
 #include "app/UserData.h"
 #include "ui/tiles/MenuTile.h"
+#include "ui/components/ControlCenter.h"
 #include "ui/components/GameBackground.h"
 #include "core/EmulatorFatal.h"
 #include "ui/screens/CrashScreen.h"
@@ -183,4 +184,23 @@ class Dashboard {
 
         std::string m_playingGameName;   // what the window title shows while the game is on screen
 	    void updateWindowTitle();
+
+
+        ControlCenter m_controlCenter;
+
+        bool m_guideHeld = false;
+        bool m_guideHoldFired = false;
+        SDL_JoystickID m_guideSource = 0;
+        Uint64 m_guidePressedNs = 0;
+        int m_playingDiscCount = 0;
+        void buildControlCenter();
+
+        void guidePressed(SDL_JoystickID source);
+        void guideReleased(SDL_JoystickID source);
+        void updateGuideHold();
+        void toggleControlCenter();
+        void openControlCenter();
+        void closeControlCenter(bool immediate = false);
+        void navigateControlCenter(NavInput nav);
+        void stepGameFrozen(float deltaSeconds);
 };

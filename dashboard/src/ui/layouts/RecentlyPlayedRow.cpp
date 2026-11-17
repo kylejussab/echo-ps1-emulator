@@ -13,7 +13,7 @@ constexpr float featuredTileSize = 215.0f; // selected tile only
 constexpr float tileGap = 30.0f;
 
 constexpr float featuredTitleX = 370.0f;
-constexpr float featuredTitleY = 410.0f;
+constexpr float featuredTitleY = 350.0f;
 constexpr int featuredTitleFontSize = 32;
 
 constexpr float titleFadeOutSeconds = 0.08f; // quick, so it clears out of the way
@@ -272,8 +272,8 @@ void RecentlyPlayedRow::updateFeaturedTitle() {
 		m_playtimeShownText = playtime;
 	}
 
-	m_playtimeIcon->setPosition(featuredTitleX, 457.5f)->setDrawOpacity(0.5f);
-	m_playtimeText->setPosition(featuredTitleX + 30.0f, 455.0f)->setDrawOpacity(0.5f);
+	m_playtimeIcon->setPosition(featuredTitleX, featuredTitleY + 47.5f)->setDrawOpacity(0.5f);
+	m_playtimeText->setPosition(featuredTitleX + 30.0f, featuredTitleY + 45.0f)->setDrawOpacity(0.5f);
 
 	const bool showPlaytime = showTitle && !playtime.empty() && playtime == m_playtimeShownText;
 	m_playtimeText->fadeTo(showPlaytime ? 1.0f : 0.0f, showPlaytime ? titleFadeInSeconds : titleFadeOutSeconds);

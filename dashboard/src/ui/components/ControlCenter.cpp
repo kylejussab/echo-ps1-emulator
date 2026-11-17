@@ -1,0 +1,226 @@
+#include "ui/components/ControlCenter.h"
+#include <algorithm>
+
+// How the screen is dressed while the control center is up
+static constexpr float dimAlpha = 0.35f;     // the whole screen darkens a little
+static constexpr float barHeight = 320.0f;   // design units, so it scales with the window like everything else
+static constexpr float barMaxAlpha = 0.92f;  // how black the very bottom gets
+
+static constexpr float fadeInSeconds = 0.18f;
+static constexpr float fadeOutSeconds = 0.12f;
+
+// The icon row, in design units
+static constexpr float iconDiameter = 56.0f;      // the circle
+static constexpr float iconSize = 32.0f;          // the picture inside it
+static constexpr float iconGap = 64.0f;           // between circles
+static constexpr float iconBottomMargin = 50.0f;  // screen edge to the bottom of the circles
+static constexpr float labelGap = 14.0f;          // circle to its label
+static constexpr float borderWidth = 2.0f;
+static constexpr float borderGap = 2.0f;          // clear space between the white circle and its border
+static constexpr float ringReach = borderGap + borderWidth; // how far the border sticks out past the circle
+static constexpr float selectFadeSeconds = 0.12f;
+
+// The icon files are relative to the app's base path, like the menus' icons
+struct ItemInfo { ControlCenterItem item; const char* label; const char* icon; };
+static const ItemInfo itemInfos[] = {
+	{ ControlCenterItem::Home,           "Home",            "icons/home.svg" },
+	{ ControlCenterItem::Switcher,       "Switcher",        "icons/switcher.svg" },
+	{ ControlCenterItem::DiscChanger,    "Disc Changer",    "icons/disc.svg" },
+	{ ControlCenterItem::PostProcessing, "Post Processing", "icons/postprocessing.svg" },
+	{ ControlCenterItem::Sound,          "Sound",           "icons/sound.svg" },
+	{ ControlCenterItem::Accessories,    "Accessories",     "icons/accessories.svg" },
+	{ ControlCenterItem::Media,          "Media",           "icons/media.svg" },
+	{ ControlCenterItem::Trophies,       "Trophies",        "icons/trophy.svg" },
+	{ ControlCenterItem::Power,          "Power",           "icons/power.svg" },
+};
+
+static float smoothstep(float t) { return t * t * (3.0f - 2.0f * t); }
+
+ControlCenter::ControlCenter()
+	: m_dim(0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.0f, 0.0f, 0.0f, dimAlpha })
+{
+	applyVisuals();
+}
+
+
+void ControlCenter::createEntries(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler) {
+	const float padding = (iconDiameter - iconSize) / 2.0f;
+
+	for (const ItemInfo& info : itemInfos) {
+		Entry entry;
+		entry.item = info.item;
+		entry.visible = (info.item != ControlCenterItem::DiscChanger);
+
+		// The tile rounds itself into a circle, and draws its own white fill and ring while it is focused
+		entry.icon = std::make_unique<CircleIconTile>(0.0f, 0.0f, textPipeline, sampler);
+		entry.icon->setSvg(info.icon)->setIconSize(iconSize, iconSize);
+		entry.icon->setPadding(padding, padding, padding, padding)
+			->setBackgroundColor(SDL_FColor{ 1.0f, 1.0f, 1.0f, 0.0f });
+
+		// Tiles default to light grey, so the label needs its background switched off
+		entry.label = std::make_unique<TextTile>(0.0f, 0.0f, textPipeline, sampler);
+		entry.label->setText(info.label)->setFont(m_fontPath, m_fontSize);
+		entry.label->setBackgroundColor(SDL_FColor{ 0.0f, 0.0f, 0.0f, 0.0f });
+		entry.label->setOpacity(0.0f);
+
+		m_entries.push_back(std::move(entry));
+	}
+
+	m_selected = firstVisibleIndex();
+}
+
+
+void ControlCenter::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler) {
+	if (!m_bar) {
+		m_bar = std::make_unique<GradientTile>(0.0f, Renderer::designHeight - barHeight, Renderer::designWidth, barHeight, textPipeline, sampler);
+		m_bar->setGradient(SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f }, 0.0f, barMaxAlpha);
+	}
+	m_bar->build(gpuDevice, uploadCmd); // the gradient doesn't depend on the scale, but this is cheap
+
+	if (m_entries.empty()) createEntries(textPipeline, sampler);
+
+	for (Entry& entry : m_entries) {
+		entry.icon->setRasterScale(m_rasterScale);
+		entry.icon->build(gpuDevice, uploadCmd);
+
+		entry.label->setRasterScale(m_rasterScale);
+		entry.label->build(gpuDevice, uploadCmd);
+	}
+
+	// Label widths are only known now, and they can change a little with the scale
+	layout();
+	applyVisuals();
+}
+
+
+void ControlCenter::release() {
+	m_entries.clear();
+	m_bar.reset();
+}
+
+
+// The visible icons form one row, centred on the screen. Each label is centred above its icon.
+void ControlCenter::layout() {
+	int count = 0;
+	for (const Entry& entry : m_entries) if (entry.visible) ++count;
+	if (count == 0) return;
+
+	const float rowWidth = count * iconDiameter + (count - 1) * iconGap;
+	const float iconTop = Renderer::designHeight - iconBottomMargin - iconDiameter;
+
+	float x = (Renderer::designWidth - rowWidth) / 2.0f;
+	for (Entry& entry : m_entries) {
+		if (!entry.visible) continue;
+
+		entry.icon->setPosition(x, iconTop);
+
+		const float centerX = x + iconDiameter / 2.0f;
+		entry.label->setPosition(centerX - entry.label->getWidth() / 2.0f, iconTop - labelGap - entry.label->getHeight());
+
+		x += iconDiameter + iconGap;
+	}
+}
+
+
+int ControlCenter::firstVisibleIndex() const {
+	for (int index = 0; index < static_cast<int>(m_entries.size()); ++index) {
+		if (m_entries[index].visible) return index;
+	}
+	return 0;
+}
+
+
+void ControlCenter::setDiscChangerVisible(bool visible) {
+	for (Entry& entry : m_entries) {
+		if (entry.item == ControlCenterItem::DiscChanger) entry.visible = visible;
+	}
+
+	if (!m_entries.empty() && !m_entries[m_selected].visible) m_selected = firstVisibleIndex();
+	layout();
+}
+
+
+void ControlCenter::open() {
+	// Every time it opens it starts on the left most icon, with no leftover highlight from last time
+	m_selected = firstVisibleIndex();
+	for (int index = 0; index < static_cast<int>(m_entries.size()); ++index) {
+		m_entries[index].icon->setFocused(index == m_selected);
+		m_entries[index].icon->snapToFocus();
+	}
+
+	m_open = true;
+}
+
+
+void ControlCenter::close(bool immediate) {
+	m_open = false;
+	if (immediate) {
+		m_progress = 0.0f;
+		applyVisuals();
+	}
+}
+
+
+void ControlCenter::moveSelection(int step) {
+	if (m_entries.empty() || step == 0) return;
+
+	// Hidden icons are skipped. Running off either end leaves the selection where it was.
+	const int direction = step > 0 ? 1 : -1;
+	int next = m_selected + direction;
+	while (next >= 0 && next < static_cast<int>(m_entries.size()) && !m_entries[next].visible) next += direction;
+
+	if (next < 0 || next >= static_cast<int>(m_entries.size())) return;
+	m_selected = next;
+}
+
+
+void ControlCenter::update(float deltaSeconds) {
+	if (!m_open && m_progress <= 0.0f) return;
+
+	const float target = m_open ? 1.0f : 0.0f;
+	if (m_progress != target) {
+		const float step = deltaSeconds / (m_open ? fadeInSeconds : fadeOutSeconds);
+		m_progress = (m_progress < target) ? std::min(m_progress + step, target) : std::max(m_progress - step, target);
+	}
+
+	// The highlight eases onto the selected icon and off the one that was left
+	const float selectStep = deltaSeconds / selectFadeSeconds;
+
+	// The highlight eases onto the selected icon and off the one that was left. The tiles do the easing themselves.
+	for (int index = 0; index < static_cast<int>(m_entries.size()); ++index) {
+		m_entries[index].icon->setFocused(index == m_selected);
+		m_entries[index].icon->update(deltaSeconds);
+	}
+
+	applyVisuals();
+}
+
+
+// Idle: clear circle, white icon, faint border. Selected: white circle, black icon, solid border. Everything in between while it fades.
+void ControlCenter::applyVisuals() {
+	const float shown = smoothstep(m_progress);
+
+	m_dim.setDrawOpacity(shown);
+	if (m_bar) m_bar->setDrawOpacity(shown);
+
+	for (Entry& entry : m_entries) {
+		entry.icon->setDrawOpacity(shown); // the tile draws its fill and ring too, so this fades all of it
+
+		// A label's opacity is its own (it ignores the tile draw opacity), so the overall fade is folded in here
+		entry.label->setOpacity(entry.icon->selectedAmount() * shown);
+	}
+}
+
+
+void ControlCenter::draw(Renderer::Frame& frame) {
+	if (m_progress <= 0.0f) return;
+
+	frame.draw(m_dim);
+	if (m_bar) frame.draw(*m_bar);
+
+	for (Entry& entry : m_entries) {
+		if (!entry.visible) continue;
+		frame.draw(*entry.icon);
+		frame.draw(*entry.label);
+	}
+}

@@ -27,6 +27,7 @@ add_executable(Echo
     src/library/GameLibrary.cpp
     src/library/GameScanner.cpp
 
+    src/ui/components/ControlCenter.cpp
     src/ui/components/GameBackground.cpp
     src/ui/components/NavBar.cpp
     src/ui/components/TabFader.cpp
@@ -38,6 +39,8 @@ add_executable(Echo
     src/ui/screens/CrashScreen.cpp
     src/ui/screens/EmptyState.cpp
     
+    src/ui/tiles/CircleIconTile.cpp
+    src/ui/tiles/GradientTile.cpp
     src/ui/tiles/GameTile.cpp
     src/ui/tiles/IconTile.cpp
     src/ui/tiles/MenuTile.cpp

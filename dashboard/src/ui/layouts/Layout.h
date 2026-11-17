@@ -6,7 +6,7 @@ namespace layout {
 
 // Top-left corner of the featured tile. The rest of the row follows from here.
 inline constexpr float rowStartX = 120.0f;
-inline constexpr float rowStartY = 260.0f;
+inline constexpr float rowStartY = 200.0f;
 
 // Content is cut off above this line, so a scrolled grid row slides under the navigation
 inline constexpr float contentClipTop = rowStartY - 24.0f;
