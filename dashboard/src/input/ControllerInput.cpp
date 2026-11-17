@@ -84,6 +84,11 @@ NavInput ControllerInput::handleEvent(const SDL_Event& event) {
 
 // Closes every controller. Dashboard calls this before SDL_Quit().
 void ControllerInput::close() {
+	if (!pads.empty()) {
+		SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH_HOME_LED, "0"); // Home LED off
+		SDL_Delay(50); // let the commands go out before the handles close
+	}
+
 	for (Pad& pad : pads) SDL_CloseGamepad(pad.handle);
 	pads.clear();
 
