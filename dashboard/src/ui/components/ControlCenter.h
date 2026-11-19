@@ -8,6 +8,7 @@
 #include "ui/tiles/CircleIconTile.h"
 #include "ui/tiles/TextTile.h"
 #include "gfx/Renderer.h"
+#include "ui/tiles/GameTile.h"
 
 // Left to right, the order they appear in
 enum class ControlCenterItem {
@@ -25,7 +26,7 @@ enum class ControlCenterItem {
 // The PS5 style overlay that the PS button's tap brings up: the whole screen dims a little, a black gradient rises
 // from the bottom edge, and a row of round icons sits on it. The selected icon fills white and shows its label above it.
 //
-// It never touches the console itself. Dashboard pauses and resumes the game around open() and close().
+// It never touches the console itself. App pauses and resumes the game around open() and close().
 class ControlCenter {
 public:
 	ControlCenter();
@@ -53,6 +54,10 @@ public:
 	void moveSelection(int step);
 	ControlCenterItem selectedItem() const { return m_entries[m_selected].item; }
 
+	// Where a menu for the selected icon goes: centered on the icon, and the top of its label, so the menu sits above both
+	float selectedIconCenterX() const;
+	float selectedLabelTop() const;
+
 	// True from open() until close(). This is what takes the controller and pauses the game.
 	bool isOpen() const { return m_open; }
 
@@ -61,6 +66,19 @@ public:
 
 	void update(float deltaSeconds);
 	void draw(Renderer::Frame& frame);
+
+
+	// For the Switcher icon's box art. Call before setSwitcherArt().
+	void setBoxArtPipelines(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUSampler* sampler) {
+		m_rectanglePipeline = rectanglePipeline;
+		m_imagePipeline = imagePipeline;
+		m_boxArtSampler = sampler;
+	}
+
+	// While a game is loaded, the Switcher icon shows its box art in a circle. A game without box art leaves the normal icon.
+	// Loads the art, so it needs an upload command buffer that the caller submits.
+	void setSwitcherArt(const GameInfo& game, SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd);
+	void clearSwitcherArt();
 
 private:
 	struct Entry {
@@ -87,4 +105,10 @@ private:
 
 	std::vector<Entry> m_entries;
 	int m_selected = 0;
+
+
+	SDL_GPUGraphicsPipeline* m_rectanglePipeline = nullptr;
+	SDL_GPUGraphicsPipeline* m_imagePipeline = nullptr;
+	SDL_GPUSampler* m_boxArtSampler = nullptr;
+	std::unique_ptr<GameTile> m_switcherArt; // drawn over the Switcher icon. Never update() it: GameTile eases back to where it was constructed.
 };

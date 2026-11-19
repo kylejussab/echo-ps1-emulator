@@ -1,9 +1,12 @@
+#include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
 #include <SDL3/SDL.h>
 #include "core/Constants.h"
+#include "core/EnhancementSettings.h"
 #include "core/PlayStation.h"
+
 
 namespace {
 
@@ -22,16 +25,12 @@ public:
         // Lock the internal rendering resolution to a standard 4:3 aspect ratio
         SDL_SetRenderLogicalPresentation(renderer, 640, 480, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
-        texture15Bit = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR1555, SDL_TEXTUREACCESS_STREAMING, Hardware::VRAM_WIDTH, Hardware::VRAM_HEIGHT);
+		texture15Bit = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR1555, SDL_TEXTUREACCESS_STREAMING, Hardware::VRAM_WIDTH * EnhancementSettings::maximumInternalResolutionScale, Hardware::VRAM_HEIGHT * EnhancementSettings::maximumInternalResolutionScale);
         texture24Bit = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, Hardware::VRAM_WIDTH, Hardware::VRAM_HEIGHT);
         if (!texture15Bit || !texture24Bit) {
             std::cerr << "FATAL: could not create the display textures: " << SDL_GetError() << std::endl;
             return;
         }
-
-        // SDL3 smooths scaled textures by default. Keep the sharp pixels SDL2 gave us.
-        SDL_SetTextureScaleMode(texture15Bit, SDL_SCALEMODE_NEAREST);
-        SDL_SetTextureScaleMode(texture24Bit, SDL_SCALEMODE_NEAREST);
 
         // PS1 VRAM bit 15 is the mask bit, not alpha, so don't let SDL blend with it
         SDL_SetTextureBlendMode(texture15Bit, SDL_BLENDMODE_NONE);
@@ -89,8 +88,16 @@ public:
         SDL_RenderClear(renderer);
 
         if (frame.pixels) {
-            SDL_Texture* texture = frame.is24Bit ? texture24Bit : texture15Bit;
-            SDL_UpdateTexture(texture, nullptr, frame.pixels, frame.pitchBytes);
+			SDL_Texture* texture = frame.is24Bit ? texture24Bit : texture15Bit;
+			const int bytesPerPixel = frame.is24Bit ? 3 : 2;
+
+			// Upload only the picture's region. At 5x the whole buffer is 26 MB, the picture itself is a seventh of that.
+			const SDL_Rect sourceArea = { frame.sourceX, frame.sourceY, frame.sourceWidth, frame.sourceHeight };
+			const uint8_t* sourceAreaPixels = frame.pixels + static_cast<size_t>(frame.sourceY) * frame.pitchBytes + static_cast<size_t>(frame.sourceX) * bytesPerPixel;
+			SDL_UpdateTexture(texture, &sourceArea, sourceAreaPixels, frame.pitchBytes);
+
+			// SDL3 smooths scaled textures by default. Native frames keep the sharp pixels SDL2 gave us, an upscaled picture is shrunk to the window, which wants smoothing.
+			SDL_SetTextureScaleMode(texture, frame.resolutionScale > 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 
             // SDL3 draws textures with float rectangles
             const SDL_FRect source = { static_cast<float>(frame.sourceX), static_cast<float>(frame.sourceY),
@@ -158,6 +165,8 @@ int main(int argc, char* argv[]) {
     std::string biosPath = "assets/SCPH1001.BIN";
     std::string cuePath = "";
 
+    EnhancementSettings enhancementSettings;
+
     // Command line overrides, used by the dashboard to launch a game. With no arguments the defaults above are used.
     for (int i = 1; i < argc; i++) {
         std::string argument = argv[i];
@@ -171,6 +180,9 @@ int main(int argc, char* argv[]) {
         else if (argument == "--no-disc") {
 			cuePath.clear();
 		}
+        else if (argument == "--internal-resolution-scale" && i + 1 < argc) {
+            enhancementSettings.internalResolutionScale = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        }
         else {
             std::cout << "Unknown or incomplete argument: " << argument << std::endl;
             return 1;
@@ -187,7 +199,7 @@ int main(int argc, char* argv[]) {
 
     // The console lives inside this block so it (and the controller, window and audio it uses) is destroyed BEFORE SDL_Quit()
     {
-        PlayStation ps1;
+        PlayStation ps1(enhancementSettings);
 
         if (!ps1.powerOn(biosPath, cuePath)) {
             std::cout << "FATAL: Failed to power on the console! Check BIOS and CUE paths." << std::endl;

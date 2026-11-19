@@ -51,7 +51,8 @@ DisplayFrame VideoOutput::capture(GPU& gpu) {
 
     if (gpu.isDisplay24Bit()) {
         // 24-bit mode: pixels are R, G, B byte triplets packed across VRAM halfwords, starting at displayAreaX (measured in halfwords)
-        const uint8_t* vramBytes = reinterpret_cast<const uint8_t*>(gpu.getVRAMRawPointer());
+		gpu.copyVRAMToNativeResolution(nativeVRAM);
+		const uint8_t* vramBytes = reinterpret_cast<const uint8_t*>(nativeVRAM.data());
         const size_t vramRowBytes = Hardware::VRAM_WIDTH * sizeof(uint16_t);
         const size_t startByte = static_cast<size_t>(gpu.getDisplayAreaX()) * 2;
         const size_t byteCount = static_cast<size_t>(vramWidth) * 3;
@@ -77,7 +78,8 @@ DisplayFrame VideoOutput::capture(GPU& gpu) {
     }
     else {
         frame.pixels = reinterpret_cast<const uint8_t*>(gpu.getVRAMRawPointer());
-        frame.pitchBytes = Hardware::VRAM_WIDTH * sizeof(uint16_t);
+		frame.resolutionScale = static_cast<int>(gpu.getResolutionScale());
+		frame.pitchBytes = Hardware::VRAM_WIDTH * frame.resolutionScale * sizeof(uint16_t);
         frame.is24Bit = false;
     }
 
@@ -89,6 +91,11 @@ DisplayFrame VideoOutput::capture(GPU& gpu) {
 
     frame.destinationHeight = frame.sourceHeight * scaleY;
     frame.destinationY = (480 - fullSourceHeight * scaleY) / 2 + topBlankRows * scaleY;
+
+    frame.sourceX *= frame.resolutionScale;
+	frame.sourceY *= frame.resolutionScale;
+	frame.sourceWidth *= frame.resolutionScale;
+	frame.sourceHeight *= frame.resolutionScale;
 
     return frame;
 }

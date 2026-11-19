@@ -435,6 +435,7 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 				payloadAddress += 4;
 			}
 			wordsTransferred += wordCount;
+
 			if (channel.busError) break; // the transfer stops on an error
 
 			channel.memoryAddress = nextAddress; // MADR follows the list and ends on the terminator value
@@ -709,8 +710,14 @@ void DMA::scheduleCompletion(uint8_t channel, uint32_t wordsTransferred) {
 
 	uint64_t delay = std::max<uint64_t>(wordsTransferred * rate / 256, MIN_DELAY_CYCLES);
 
-	// GPU DMA is paced by the GPU: the channel stays busy until the drawing it was handed has drained, like the real command FIFO backing up the DMA.
-	if (channel == 2) delay = std::max<uint64_t>(delay, static_cast<uint64_t>(bus->getGPU().getBusyCycles()));
+	// GPU DMA is paced by the GPU's 16-word command FIFO: the channel stays busy until the last words are accepted, not until all drawing has finished. Only the part of the list that doesn't fit in the FIFO has to wait for the GPU.
+	if (channel == 2) {
+		constexpr uint64_t GPU_FIFO_WORDS = 16;
+		if (wordsTransferred > GPU_FIFO_WORDS) {
+			uint64_t busy = static_cast<uint64_t>(std::max<int64_t>(bus->getGPU().getBusyCycles(), 0));
+			delay = std::max<uint64_t>(delay, busy * (wordsTransferred - GPU_FIFO_WORDS) / wordsTransferred);
+		}
+	}
 
 	delay = std::min<uint64_t>(delay, std::numeric_limits<int>::max());
 	pendingCompletions.push_back({static_cast<int>(delay), channel});

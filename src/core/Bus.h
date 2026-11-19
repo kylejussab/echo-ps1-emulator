@@ -18,7 +18,7 @@
 
 class Bus {
 public:
-    Bus();
+    explicit Bus(const EnhancementSettings& enhancementSettings = EnhancementSettings{});
 
     GPU& getGPU() { return gpu; }
     CDROM& getCDROM() { return cdrom; }

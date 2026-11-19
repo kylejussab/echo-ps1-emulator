@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -7,7 +8,7 @@
 #include "core/EmulatorFatal.h"
 
 
-GPU::GPU() : rasterizer(vram) { writeGP1(0x00000000); }
+GPU::GPU(const EnhancementSettings& enhancementSettings) : vram(std::clamp(enhancementSettings.internalResolutionScale, 1u, EnhancementSettings::maximumInternalResolutionScale)), rasterizer(vram) { writeGP1(0x00000000); }
 
 
 uint32_t GPU::readGP0() {
@@ -503,7 +504,6 @@ void GPU::beginNewCommand(uint32_t value) {
             break;
 		}
         default: {
-            std::cout << "WARNING: Game sent invalid GP0 command " << std::dec << static_cast<int>(commandType) << " (decimal). Hardware ignores this." << std::endl;            
             parametersRemaining = 0;
             wordsRemaining = 0;
             break;
@@ -718,23 +718,36 @@ void GPU::handleCopyVRAMToVRAMWord(uint32_t value) {
         // Execute the copy one row at a time. Each source row is read completely before its destination
         // row is written, so horizontal overlap within a row doesn't smear. Rows still go top to bottom,
         // so vertical overlap does (matching in-order hardware behavior).
-        std::vector<uint16_t> rowBuffer(transferWidth);
+        // A native row is a block of `scale` scaled rows, all read before any is written
+        const uint32_t scale = vram.getResolutionScale();
+        std::vector<uint16_t> rowBuffer(static_cast<size_t>(transferWidth) * scale * scale);
         for (uint32_t y = 0; y < transferHeight; y++) {
             const uint32_t srcY = (readTransferY + y) & 0x1FF;
             const uint32_t dstY = (transferY + y) & 0x1FF;
 
-            for (uint32_t x = 0; x < transferWidth; x++) {
-                rowBuffer[x] = vram.readPixel((readTransferX + x) & 0x3FF, srcY);
+            for (uint32_t subRow = 0; subRow < scale; subRow++) {
+                for (uint32_t x = 0; x < transferWidth; x++) {
+                    const uint32_t sourceX = (readTransferX + x) & 0x3FF;
+                    for (uint32_t subColumn = 0; subColumn < scale; subColumn++) {
+                        rowBuffer[(subRow * transferWidth + x) * scale + subColumn] = vram.readScaledPixel(sourceX * scale + subColumn, srcY * scale + subRow);
+                    }
+                }
             }
 
-            for (uint32_t x = 0; x < transferWidth; x++) {
-                const uint32_t dstX = (transferX + x) & 0x3FF;
-                uint16_t pixel = rowBuffer[x];
+            for (uint32_t subRow = 0; subRow < scale; subRow++) {
+                for (uint32_t x = 0; x < transferWidth; x++) {
+                    const uint32_t dstX = (transferX + x) & 0x3FF;
+                    for (uint32_t subColumn = 0; subColumn < scale; subColumn++) {
+                        const uint32_t scaledX = dstX * scale + subColumn;
+                        const uint32_t scaledY = dstY * scale + subRow;
+                        uint16_t pixel = rowBuffer[(subRow * transferWidth + x) * scale + subColumn];
 
-                bool skipPixel = preserveMaskedPixels && (vram.readPixel(dstX, dstY) & 0x8000);
-                if (!skipPixel) {
-                    if (forceSetMaskBit) pixel |= 0x8000;
-                    vram.writePixel(dstX, dstY, pixel);
+                        bool skipPixel = preserveMaskedPixels && (vram.readScaledPixel(scaledX, scaledY) & 0x8000);
+                        if (!skipPixel) {
+                            if (forceSetMaskBit) pixel |= 0x8000;
+                            vram.writeScaledPixel(scaledX, scaledY, pixel);
+                        }
+                    }
                 }
             }
         }

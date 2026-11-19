@@ -9,7 +9,7 @@ find_package(SDL3_image REQUIRED)
 add_executable(Echo
     src/main.cpp
 
-    src/app/Dashboard.cpp
+    src/app/App.cpp
     src/app/FocusManager.cpp
     src/app/GameAudio.cpp
     src/app/Preferences.cpp
@@ -21,6 +21,7 @@ add_executable(Echo
     src/gfx/Renderer.cpp
 
     src/input/ControllerInput.cpp
+    src/input/GuideButton.cpp
 
     src/library/DiscReader.cpp
     src/library/GameDatabase.cpp
@@ -30,6 +31,7 @@ add_executable(Echo
     src/ui/components/ControlCenter.cpp
     src/ui/components/GameBackground.cpp
     src/ui/components/NavBar.cpp
+    src/ui/components/ScreenFade.cpp
     src/ui/components/TabFader.cpp
 
     src/ui/layouts/CollectionGrid.cpp

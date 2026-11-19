@@ -2,8 +2,7 @@
 #include "PlayStation.h"
 
 
-PlayStation::PlayStation() : cpu(&bus) {
-}
+PlayStation::PlayStation(const EnhancementSettings& enhancementSettings) : bus(enhancementSettings), cpu(&bus) {}
 
 
 bool PlayStation::powerOn(const std::string& biosPath, const std::string& cuePath) {

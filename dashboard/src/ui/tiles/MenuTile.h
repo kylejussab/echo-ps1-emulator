@@ -6,23 +6,30 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <optional>
+#include "library/GameInfo.h"
 
-// What a row does when it is picked. Dashboard decides what each one means.
+// What a row does when it is picked. App decides what each one means.
 enum class MenuAction {
     CloseGame,
 	PlayDisc,
 	ManageSaves,
     ViewTrophies,
 	GameInformation,
-	ToggleFavorite
+	ToggleFavorite,
+	SwitchDisc,
+	QuitEcho,
+	SwitchGame
 };
 
 struct MenuRowInfo {
 	MenuAction action;
 	std::string label;
-	std::string iconPath;                                // svg, relative to the app's base path
+	std::string iconPath;                                // svg, relative to the app's base path. Empty for a row with text only.
 	SDL_FColor iconColor = { 1.0f, 1.0f, 1.0f, 1.0f };
 	int argument = 0;                                    // for rows that need a number, like which disc to play
+	std::optional<GameInfo> game; // a row for a game: its icon is the game's box art, and the action gets the game back
+
 };
 
 class MenuTile : public Tile {
@@ -32,6 +39,9 @@ public:
 	// Call before setRows(), the rows pick the font up when they are created
 	MenuTile* setFont(const std::string& fontPath, int fontSize);
 
+	// The pipeline that draws box art. Only needed for rows that have a game. Call before setRows().
+	MenuTile* setImagePipeline(SDL_GPUGraphicsPipeline* imagePipeline);
+
 	// Replaces every row and resizes the menu to fit them. The selection goes back to the first row.
 	// Call build() afterwards so the icons and text get rasterized.
 	MenuTile* setRows(std::vector<MenuRowInfo> rowInfos);
@@ -39,6 +49,9 @@ public:
 	// Places the menu to the right of the anchor tile, or to the left if there is no room.
 	// Use this instead of setPosition(), because the rows have to move with the menu.
 	void openBeside(const Tile& anchor);
+
+	// Places the menu centered above the given x, with its bottom edge a gap above bottomY. Used by the control center.
+	void openAbove(float centerX, float bottomY);
 
 	// Moves the selection up (negative) or down (positive). Stops at the first and last row.
 	void moveSelection(int step);
@@ -61,8 +74,8 @@ private:
 	struct Row {
 		MenuRowInfo info;
 		std::unique_ptr<Tile> highlight; // fill and focus border, only drawn while the row is selected
-		std::unique_ptr<IconTile> icon;
 		std::unique_ptr<TextTile> label;
+		std::unique_ptr<Tile> icon;      // an IconTile for an svg, a GameTile for box art, null for a text only row
 	};
 
 	void layout();
@@ -70,6 +83,7 @@ private:
 
 	SDL_GPUGraphicsPipeline* m_rectanglePipeline;
 	SDL_GPUGraphicsPipeline* m_textPipeline;
+	SDL_GPUGraphicsPipeline* m_imagePipeline = nullptr;
 	SDL_GPUSampler* m_sampler;
 
 	std::string m_fontPath;

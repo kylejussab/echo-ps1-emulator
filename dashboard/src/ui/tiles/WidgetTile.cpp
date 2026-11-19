@@ -14,7 +14,7 @@ void WidgetTile::setRasterScale(float scale) {
 	for (auto& child : m_children) child->setRasterScale(m_rasterScale);
 }
 
-// Dashboard calls this on first build and again after every window resize
+// App calls this on first build and again after every window resize
 void WidgetTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
 	m_device = gpuDevice;
 	for (auto& child : m_children) child->build(gpuDevice, uploadCmd);

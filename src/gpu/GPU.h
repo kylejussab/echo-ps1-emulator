@@ -6,12 +6,13 @@
 #include "Rasterizer.h"
 #include "VRAM.h"
 #include "../core/Constants.h"
+#include "../core/EnhancementSettings.h"
 
 
 /// @brief Emulates the PS1 Graphics Processing Unit, handling display timing, VRAM management, and rendering primitives.
 class GPU {
 public:
-    GPU();
+    explicit GPU(const EnhancementSettings& enhancementSettings = EnhancementSettings{});
     
     
     /// @brief Reads the next data word from the GP0 port.
@@ -49,8 +50,16 @@ public:
 
 
     /// @brief Gets a direct read-only pointer to the raw VRAM buffer.
-	/// @return Pointer to contiguous 16-bit pixel array (1024x512 elements).
+	/// @return Pointer to contiguous 16-bit pixel array (1024 * scale) x (512 * scale).
     const uint16_t* getVRAMRawPointer() const { return vram.getRawData(); }
+
+
+    /// @brief Gets how many times larger than native the VRAM image is (the size of getVRAMRawPointer's buffer).
+	uint32_t getResolutionScale() const { return vram.getResolutionScale(); }
+
+
+	/// @brief Copies VRAM at native resolution, see VRAM::copyToNativeResolution.
+	void copyVRAMToNativeResolution(std::vector<uint16_t>& destination) const { vram.copyToNativeResolution(destination); }
 
 
     /// @brief Gets the X coordinate of the active display area in VRAM.

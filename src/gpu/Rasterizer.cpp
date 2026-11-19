@@ -67,6 +67,8 @@ void Rasterizer::drawPolygon(const Vertex* vertices, int vertexCount, bool isTex
         offsetVertices[index] = vertices[index];
         offsetVertices[index].x += drawingOffsetX;
         offsetVertices[index].y += drawingOffsetY;
+		offsetVertices[index].x *= internalResolutionScale;
+        offsetVertices[index].y *= internalResolutionScale;
     }
 
     drawTriangle(offsetVertices[0], offsetVertices[1], offsetVertices[2], isTextured, isSemiTransparent, isRawTexture, isGouraud, colorLookupTableX, colorLookupTableY);
@@ -105,9 +107,8 @@ void Rasterizer::drawRectangle(int16_t x, int16_t y, uint16_t width, uint16_t he
         drawCost += double(rowLast - rowFirst + 1) * (double(columnLast - columnFirst + 1) * perPixel + Hardware::GPU_COST_ROW_SETUP);
     }
 
-    int64_t blendedPixels = 0;
-
-    for (int row = rowFirst; row <= rowLast; row++) {
+    // Renders one row of the rectangle. Rows don't depend on each other, so different rows can run on different threads.
+	auto renderRow = [&](int row, int64_t& blendedAccumulator) {
         for (int column = columnFirst; column <= columnLast; column++) {
             int16_t pixelX = originX + column;
             int16_t pixelY = originY + row;
@@ -146,21 +147,55 @@ void Rasterizer::drawRectangle(int16_t x, int16_t y, uint16_t width, uint16_t he
                 }
             }
 
-            if (maskPreserve && (vram.readPixel(pixelX, pixelY) & 0x8000)) {
-                continue;
-            }
-            if (blendThisPixel) {
-                blendedPixels++;
-                color = blendSemiTransparent(vram.readPixel(pixelX, pixelY), color) | (color & 0x8000);
-            }
-            if (maskForceSet) {
-                color |= 0x8000;
-            }
-            vram.writePixel(pixelX, pixelY, color);
-        }
-    }
+            // An opaque, unmasked pixel gives its whole block the same color
+			if (!maskPreserve && !blendThisPixel) {
+				vram.writePixel(pixelX, pixelY, maskForceSet ? (color | 0x8000) : color);
+				continue;
+			}
 
-    drawCost += double(blendedPixels) * Hardware::GPU_COST_PIXEL_BLEND;
+			// Otherwise every scaled pixel of the block reads its own background, so a fade or a shadow keeps the detail drawn underneath it
+			for (int subRow = 0; subRow < internalResolutionScale; subRow++) {
+				for (int subColumn = 0; subColumn < internalResolutionScale; subColumn++) {
+					const int scaledX = pixelX * internalResolutionScale + subColumn;
+					const int scaledY = pixelY * internalResolutionScale + subRow;
+					const uint16_t background = vram.readScaledPixel(scaledX, scaledY);
+
+					if (maskPreserve && (background & 0x8000)) continue;
+
+					uint16_t scaledColor = color;
+					if (blendThisPixel) {
+						if (subRow == 0 && subColumn == 0) blendedAccumulator++; // once per native pixel, so the emulated GPU time doesn't depend on the scale
+						scaledColor = blendSemiTransparent(background, color) | (color & 0x8000);
+					}
+					if (maskForceSet) scaledColor |= 0x8000;
+					vram.writeScaledPixel(scaledX, scaledY, scaledColor);
+				}
+			}
+        }
+    };
+
+    int64_t blendedPixels = 0;
+	const int rowCount = rowLast - rowFirst + 1;
+	const int columnCount = columnLast - columnFirst + 1;
+
+	if (workerPool && rowCount > 0 && columnCount > 0 && int64_t(rowCount) * columnCount * internalResolutionScale * internalResolutionScale >= parallelMinimumPixelCount) {
+		struct alignas(128) ThreadBlendedPixels { int64_t count = 0; };
+		ThreadBlendedPixels threadBlendedPixels[RasterWorkerPool::maximumThreadCount];
+
+		auto renderRowOnThread = [&](int rowIndex, int threadIndex) {
+			renderRow(rowFirst + rowIndex, threadBlendedPixels[threadIndex].count);
+		};
+		workerPool->run(rowCount, renderRowOnThread);
+
+		for (const ThreadBlendedPixels& threadCount : threadBlendedPixels) blendedPixels += threadCount.count;
+	}
+	else {
+		for (int row = rowFirst; row <= rowLast; row++) {
+			renderRow(row, blendedPixels);
+		}
+	}
+
+	drawCost += double(blendedPixels) * Hardware::GPU_COST_PIXEL_BLEND;
 }
 
 
@@ -200,12 +235,19 @@ void Rasterizer::drawLine(const Vertex& vertex0, const Vertex& vertex1, bool isS
 		std::swap(startColor, endColor);
 	}
 
+	// From here on the line lives in scaled coordinates. `stepCount` stays native, the emulated GPU time must not depend on the scale.
+	startX *= internalResolutionScale;
+	startY *= internalResolutionScale;
+	endX *= internalResolutionScale;
+	endY *= internalResolutionScale;
+	const int scaledStepCount = stepCount * internalResolutionScale;
+
 	// Position steps have 32 fractional bits and round away from zero
-	auto divideAwayFromZero = [stepCount](int64_t delta) -> int64_t {
+	auto divideAwayFromZero = [scaledStepCount](int64_t delta) -> int64_t {
 		delta *= (int64_t(1) << 32);
-		if (delta < 0) delta -= stepCount - 1;
-		if (delta > 0) delta += stepCount - 1;
-		return delta / stepCount;
+		if (delta < 0) delta -= scaledStepCount - 1;
+		if (delta > 0) delta += scaledStepCount - 1;
+		return delta / scaledStepCount;
 	};
 
 	int64_t stepX = 0, stepY = 0, stepRed = 0, stepGreen = 0, stepBlue = 0;
@@ -213,16 +255,16 @@ void Rasterizer::drawLine(const Vertex& vertex0, const Vertex& vertex1, bool isS
 		stepX = divideAwayFromZero(endX - startX);
 		stepY = divideAwayFromZero(endY - startY);
 		if (isGouraud) {
-			stepRed   = (int64_t(int(endColor & 0xFF) - int(startColor & 0xFF)) * 4096) / stepCount;
-			stepGreen = (int64_t(int((endColor >> 8) & 0xFF) - int((startColor >> 8) & 0xFF)) * 4096) / stepCount;
-			stepBlue  = (int64_t(int((endColor >> 16) & 0xFF) - int((startColor >> 16) & 0xFF)) * 4096) / stepCount;
+			stepRed   = (int64_t(int(endColor & 0xFF) - int(startColor & 0xFF)) * 4096) / scaledStepCount;
+			stepGreen = (int64_t(int((endColor >> 8) & 0xFF) - int((startColor >> 8) & 0xFF)) * 4096) / scaledStepCount;
+			stepBlue  = (int64_t(int((endColor >> 16) & 0xFF) - int((startColor >> 16) & 0xFF)) * 4096) / scaledStepCount;
 		}
 	}
 
 	// Start at the pixel center minus a tiny epsilon. X always gets the epsilon, Y only when it is decreasing.
 	const int64_t one = int64_t(1) << 32;
-	int64_t currentX = int64_t(startX) * one + (one >> 1) - 1024;
-	int64_t currentY = int64_t(startY) * one + (one >> 1) - (stepY < 0 ? 1024 : 0);
+	int64_t currentX = int64_t(startX) * one + ((int64_t(internalResolutionScale) * one) >> 1) - 1024;
+	int64_t currentY = int64_t(startY) * one + ((int64_t(internalResolutionScale) * one) >> 1) - (stepY < 0 ? 1024 : 0);
 	int64_t currentRed   = (int64_t(startColor & 0xFF) << 12) + 0x800;
 	int64_t currentGreen = (int64_t((startColor >> 8) & 0xFF) << 12) + 0x800;
 	int64_t currentBlue  = (int64_t((startColor >> 16) & 0xFF) << 12) + 0x800;
@@ -231,21 +273,34 @@ void Rasterizer::drawLine(const Vertex& vertex0, const Vertex& vertex1, bool isS
 
 	drawCost += Hardware::GPU_COST_PRIMITIVE_SETUP + double(stepCount) * (Hardware::GPU_COST_PIXEL_BASE + (isSemiTransparent ? Hardware::GPU_COST_PIXEL_BLEND : 0.0));
 
-	for (int step = 0; step <= stepCount; step++, currentX += stepX, currentY += stepY, currentRed += stepRed, currentGreen += stepGreen, currentBlue += stepBlue) {
-		const int pixelX = static_cast<int>(currentX >> 32);
-		const int pixelY = static_cast<int>(currentY >> 32);
+	const bool isHorizontalMajor = absoluteDeltaX >= absoluteDeltaY;
+	const int thicknessStart = -(internalResolutionScale - 1) / 2;
+	const int clipLeft = static_cast<int16_t>(drawingAreaLeft) * internalResolutionScale;
+	const int clipRight = (static_cast<int16_t>(drawingAreaRight) + 1) * internalResolutionScale - 1;
+	const int clipTop = static_cast<int16_t>(drawingAreaTop) * internalResolutionScale;
+	const int clipBottom = (static_cast<int16_t>(drawingAreaBottom) + 1) * internalResolutionScale - 1;
 
-		if (pixelX < static_cast<int16_t>(drawingAreaLeft) || pixelX > static_cast<int16_t>(drawingAreaRight) ||
-			pixelY < static_cast<int16_t>(drawingAreaTop)  || pixelY > static_cast<int16_t>(drawingAreaBottom)) {
-			continue;
+	for (int step = 0; step <= scaledStepCount; step++, currentX += stepX, currentY += stepY, currentRed += stepRed, currentGreen += stepGreen, currentBlue += stepBlue) {
+		const int centerX = static_cast<int>(currentX >> 32);
+		const int centerY = static_cast<int>(currentY >> 32);
+
+		const uint16_t color = packColor(static_cast<int>(currentRed >> 12), static_cast<int>(currentGreen >> 12), static_cast<int>(currentBlue >> 12), centerX, centerY, ditherThisDraw);
+
+		// Horizontal-major lines are thickened vertically, vertical-major ones horizontally
+		for (int thickness = 0; thickness < internalResolutionScale; thickness++) {
+			const int pixelX = centerX + (isHorizontalMajor ? 0 : thicknessStart + thickness);
+			const int pixelY = centerY + (isHorizontalMajor ? thicknessStart + thickness : 0);
+
+			if (pixelX < clipLeft || pixelX > clipRight || pixelY < clipTop || pixelY > clipBottom) continue;
+
+			const uint16_t background = vram.readScaledPixel(pixelX, pixelY);
+			if (maskPreserve && (background & 0x8000)) continue;
+
+			uint16_t pixelColor = color;
+			if (isSemiTransparent) pixelColor = blendSemiTransparent(background, color);
+			if (maskForceSet) pixelColor |= 0x8000;
+			vram.writeScaledPixel(pixelX, pixelY, pixelColor);
 		}
-
-		uint16_t color = packColor(static_cast<int>(currentRed >> 12), static_cast<int>(currentGreen >> 12), static_cast<int>(currentBlue >> 12), pixelX, pixelY, ditherThisDraw);
-
-		if (maskPreserve && (vram.readPixel(pixelX, pixelY) & 0x8000)) continue;
-		if (isSemiTransparent) color = blendSemiTransparent(vram.readPixel(pixelX, pixelY), color);
-		if (maskForceSet) color |= 0x8000;
-		vram.writePixel(pixelX, pixelY, color);
 	}
 }
 
@@ -319,8 +374,8 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	if (denominator == 0) return; // Degenerate triangle
 
 	// Real hardware silently drops any triangle with an edge wider than 1023 or taller than 511
-	auto tooLarge = [](const Vertex& a, const Vertex& b) {
-		return std::abs(a.x - b.x) > 1023 || std::abs(a.y - b.y) > 511;
+	auto tooLarge = [this](const Vertex& a, const Vertex& b) {
+		return std::abs(a.x - b.x) > 1023 * internalResolutionScale || std::abs(a.y - b.y) > 511 * internalResolutionScale;
 	};
 	if (tooLarge(vertex0, vertex1) || tooLarge(vertex1, vertex2) || tooLarge(vertex2, vertex0)) return;
 
@@ -338,9 +393,9 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	int16_t maxY = std::max({first.y, second.y, third.y});
 
 	minX = std::max((int16_t)0, minX);
-	maxX = std::min((int16_t)(Hardware::VRAM_WIDTH - 1), maxX);
+	maxX = std::min((int16_t)(Hardware::VRAM_WIDTH * internalResolutionScale - 1), maxX);
 	minY = std::max((int16_t)0, minY);
-	maxY = std::min((int16_t)(Hardware::VRAM_HEIGHT - 1), maxY);
+	maxY = std::min((int16_t)(Hardware::VRAM_HEIGHT * internalResolutionScale - 1), maxY);
 
 	clipToDrawingArea(minX, maxX, minY, maxY);
 
@@ -405,29 +460,38 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 		makeEdge(first, second, isEdge2TopLeft),
 	};
 
-	// Attribute value at pixel (x, y), as the original per-pixel evaluate() computed it, kept as a running sum
-	// along the row: value(x + 1) = value(x) + plane.dx exactly (all integer, no rounding involved).
+
+	// The +0.5 rounding bias below belongs to the hardware's corner-sampled lookup. Scaled samples in the right/bottom part of a native pixel would round to the next texel (or color step), so the attributes are evaluated half a native pixel, (N - 1) / 2 scaled pixels, up-left of the sample. That is a fraction of a scaled pixel for even N, which is why it is subtracted from the value and not from the coordinates.
 	auto attributeAtRowSpanStart = [&](const Plane& plane, int anchorValue, int startX, int pixelY) -> int64_t {
 		return (int64_t(anchorValue) << 12) + 0x800
 			+ int64_t(plane.dx) * (startX - anchor->x)
-			+ int64_t(plane.dy) * (pixelY - anchor->y);
+			+ int64_t(plane.dy) * (pixelY - anchor->y)
+			- int64_t(plane.dx + plane.dy) * (internalResolutionScale - 1) / 2;
 	};
 
 	const int anchorRed   = vertex0.color & 0xFF;
 	const int anchorGreen = (vertex0.color >> 8) & 0xFF;
 	const int anchorBlue  = (vertex0.color >> 16) & 0xFF;
 
+	// Native sampling never leaves the texel range of the triangle's own vertices, finer samples at scale can, which would pull in texels of the neighbouring tile
+	const int minimumU = std::min({vertex0.u, vertex1.u, vertex2.u});
+	const int maximumU = std::max({vertex0.u, vertex1.u, vertex2.u});
+	const int minimumV = std::min({vertex0.v, vertex1.v, vertex2.v});
+	const int maximumV = std::max({vertex0.v, vertex1.v, vertex2.v});
+
 	drawCost += Hardware::GPU_COST_PRIMITIVE_SETUP;
 	const double perPixelCost = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0);
-	int64_t blendedPixels = 0;
+	
+	// Renders the rows firstRow, firstRow + rowStride, ... up to maxY. Rows don't depend on each other, so interleaved slices of one triangle can run on different threads: they write different VRAM rows and read only values that are fixed for the whole triangle.
+	auto renderRow = [&](int pixelY, double& costAccumulator, int64_t& blendedAccumulator) {
+		Edge rowEdges[3] = { edges[0], edges[1], edges[2] };
+		for (Edge& edge : rowEdges) edge.valueAtRowStart += edge.stepPerRow * (pixelY - minY);
 
-
-	for (int pixelY = minY; pixelY <= maxY; pixelY++) {
 		// Solve for the span [spanFirst, spanLast] of x in [minX, maxX] covered on this row
 		int spanFirst = minX;
 		int spanLast = maxX;
 		for (int edgeIndex = 0; edgeIndex < 3 && spanFirst <= spanLast; edgeIndex++) {
-			const Edge& edge = edges[edgeIndex];
+			const Edge& edge = rowEdges[edgeIndex];
 			const int64_t slack = int64_t(edge.valueAtRowStart) - edge.bias; // need slack + stepPerPixel * k >= 0, k = x - minX
 			if (edge.stepPerPixel == 0) {
 				if (slack < 0) spanFirst = maxX + 1; // whole row outside
@@ -443,11 +507,14 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 				else spanLast = std::min<int64_t>(spanLast, minX + slack / (-int64_t(edge.stepPerPixel)));
 			}
 		}
-		for (Edge& edge : edges) edge.valueAtRowStart += edge.stepPerRow; // advance to the next row
 
-		if (spanFirst > spanLast) continue;
+		if (spanFirst > spanLast) return;
 
-		drawCost += double(spanLast - spanFirst + 1) * perPixelCost + Hardware::GPU_COST_ROW_SETUP;
+		// Charged for what native hardware would have drawn, so the emulated GPU takes the same time at any scale: only the pixels at native positions, on native rows
+		if (pixelY % internalResolutionScale == 0) {
+			const int nativePixelCount = spanLast / internalResolutionScale - (spanFirst + internalResolutionScale - 1) / internalResolutionScale + 1;
+			if (nativePixelCount > 0) costAccumulator += double(nativePixelCount) * perPixelCost + Hardware::GPU_COST_ROW_SETUP;
+		}
 
 
 		int64_t valueRed = 0, valueGreen = 0, valueBlue = 0, valueU = 0, valueV = 0;
@@ -460,6 +527,11 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 			valueU = attributeAtRowSpanStart(planeU, anchor->u, spanFirst, pixelY);
 			valueV = attributeAtRowSpanStart(planeV, anchor->v, spanFirst, pixelY);
 		}
+
+		// Consecutive scaled pixels mostly land in the same texel, so the last lookup is reused
+		int lastTextureCoordinateX = -1;
+		int lastTextureCoordinateY = -1;
+		uint16_t lastTexel = 0;
 
 		for (int pixelX = spanFirst; pixelX <= spanLast; pixelX++,
 		     valueRed += planeRed.dx, valueGreen += planeGreen.dx, valueBlue += planeBlue.dx, valueU += planeU.dx, valueV += planeV.dx) {
@@ -479,8 +551,8 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 			bool blendThisPixel = isSemiTransparent && !isTextured;
 
 			if (isTextured) {
-				int textureCoordinateX = static_cast<int>(valueU >> 12);
-				int textureCoordinateY = static_cast<int>(valueV >> 12);
+				int textureCoordinateX = std::clamp(static_cast<int>(valueU >> 12), minimumU, maximumU);
+				int textureCoordinateY = std::clamp(static_cast<int>(valueV >> 12), minimumV, maximumV);
 
 				textureCoordinateX = (textureCoordinateX & ~(textureWindowMaskX * 8)) | ((textureWindowOffsetX & textureWindowMaskX) * 8);
 				textureCoordinateY = (textureCoordinateY & ~(textureWindowMaskY * 8)) | ((textureWindowOffsetY & textureWindowMaskY) * 8);
@@ -488,7 +560,13 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 				textureCoordinateX &= 0xFF;
 				textureCoordinateY &= 0xFF;
 
-				uint16_t texel = sampleTexture(textureCoordinateX, textureCoordinateY, colorLookupTableX, colorLookupTableY);
+				if (textureCoordinateX != lastTextureCoordinateX || textureCoordinateY != lastTextureCoordinateY) {
+					lastTexel = sampleTexture(textureCoordinateX, textureCoordinateY, colorLookupTableX, colorLookupTableY);
+					lastTextureCoordinateX = textureCoordinateX;
+					lastTextureCoordinateY = textureCoordinateY;
+				}
+				const uint16_t texel = lastTexel;
+				
 				if (texel == 0) continue; // 0x0000 is fully transparent in PS1 textures
 
 				blendThisPixel = isSemiTransparent && (texel & 0x8000);
@@ -507,17 +585,42 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 				finalColor = packColor(shadeRed, shadeGreen, shadeBlue, pixelX, pixelY, ditherThisDraw);
 			}
 
-			if (maskPreserve && (vram.readPixel(pixelX, pixelY) & 0x8000)) {
+			if (maskPreserve && (vram.readScaledPixel(pixelX, pixelY) & 0x8000)) {
 				continue;
 			}
 			if (blendThisPixel) {
-				blendedPixels++;
-				finalColor = blendSemiTransparent(vram.readPixel(pixelX, pixelY), finalColor) | (finalColor & 0x8000);
+				if (pixelX % internalResolutionScale == 0 && pixelY % internalResolutionScale == 0) blendedAccumulator++; // native positions only, see the row cost above
+				finalColor = blendSemiTransparent(vram.readScaledPixel(pixelX, pixelY), finalColor) | (finalColor & 0x8000);
 			}
 			if (maskForceSet) {
 				finalColor |= 0x8000;
 			}
-			vram.writePixel(pixelX, pixelY, finalColor);
+			vram.writeScaledPixel(pixelX, pixelY, finalColor);
+		}
+	
+	};
+
+	int64_t blendedPixels = 0;
+	const int rowCount = maxY - minY + 1;
+	const int64_t boundingBoxPixelCount = int64_t(maxX - minX + 1) * rowCount;
+
+	if (workerPool && boundingBoxPixelCount >= parallelMinimumPixelCount) {
+		struct alignas(128) ThreadTotals { double cost = 0.0; int64_t blendedPixels = 0; };
+		ThreadTotals threadTotals[RasterWorkerPool::maximumThreadCount];
+
+		auto renderRowOnThread = [&](int rowIndex, int threadIndex) {
+			renderRow(minY + rowIndex, threadTotals[threadIndex].cost, threadTotals[threadIndex].blendedPixels);
+		};
+		workerPool->run(rowCount, renderRowOnThread);
+
+		for (const ThreadTotals& totals : threadTotals) {
+			drawCost += totals.cost;
+			blendedPixels += totals.blendedPixels;
+		}
+	}
+	else {
+		for (int pixelY = minY; pixelY <= maxY; pixelY++) {
+			renderRow(pixelY, drawCost, blendedPixels);
 		}
 	}
 
@@ -549,10 +652,10 @@ uint16_t Rasterizer::blendSemiTransparent(uint16_t backgroundColor, uint16_t for
 
 
 void Rasterizer::clipToDrawingArea(int16_t& minX, int16_t& maxX, int16_t& minY, int16_t& maxY) {
-    minX = std::max(minX, (int16_t)std::max(0, (int)drawingAreaLeft));
-    maxX = std::min(maxX, (int16_t)std::min((int)Hardware::VRAM_WIDTH - 1, (int)drawingAreaRight));
-    minY = std::max(minY, (int16_t)std::max(0, (int)drawingAreaTop));
-    maxY = std::min(maxY, (int16_t)std::min((int)Hardware::VRAM_HEIGHT - 1, (int)drawingAreaBottom));
+    minX = std::max(minX, (int16_t)std::max(0, (int)drawingAreaLeft * internalResolutionScale));
+    maxX = std::min(maxX, (int16_t)std::min((int)Hardware::VRAM_WIDTH * internalResolutionScale - 1, ((int)drawingAreaRight + 1) * internalResolutionScale - 1));
+    minY = std::max(minY, (int16_t)std::max(0, (int)drawingAreaTop * internalResolutionScale));
+    maxY = std::min(maxY, (int16_t)std::min((int)Hardware::VRAM_HEIGHT * internalResolutionScale - 1, ((int)drawingAreaBottom + 1) * internalResolutionScale - 1));
 }
 
 

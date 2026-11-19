@@ -3,10 +3,11 @@
 #include <cstdint>
 #include <vector>
 #include "../core/Constants.h"
+#include <algorithm>
 
 class VRAM {
 public:
-    VRAM() { data.resize(Hardware::VRAM_WIDTH * Hardware::VRAM_HEIGHT, 0); }
+	explicit VRAM(uint32_t scale) : internalResolutionScale(scale), scaledWidth(Hardware::VRAM_WIDTH * scale), data(scaledWidth * Hardware::VRAM_HEIGHT * scale) {}
 
 
     /// @brief Reads a 16-bit pixel from VRAM at (x, y) with hardware coordinate wrapping.
@@ -16,7 +17,7 @@ public:
     inline uint16_t readPixel(uint32_t x, uint32_t y) const {
         uint32_t wrappedX = x & (Hardware::VRAM_WIDTH - 1);
         uint32_t wrappedY = y & (Hardware::VRAM_HEIGHT - 1);
-        return data[wrappedY * Hardware::VRAM_WIDTH + wrappedX];
+        return data[wrappedY * internalResolutionScale * scaledWidth + wrappedX * internalResolutionScale];
     }
 
 
@@ -27,13 +28,41 @@ public:
     inline void writePixel(uint32_t x, uint32_t y, uint16_t color) {
         uint32_t wrappedX = x & (Hardware::VRAM_WIDTH - 1);
         uint32_t wrappedY = y & (Hardware::VRAM_HEIGHT - 1);
-        data[wrappedY * Hardware::VRAM_WIDTH + wrappedX] = color;
+        const uint32_t blockX = wrappedX * internalResolutionScale;
+		const uint32_t blockY = wrappedY * internalResolutionScale;
+		for (uint32_t blockRow = 0; blockRow < internalResolutionScale; blockRow++) {
+			std::fill_n(&data[(blockY + blockRow) * scaledWidth + blockX], internalResolutionScale, color);
+		}
     }
 
 
+    /// @brief Reads a pixel of the scaled image. Coordinates are scaled VRAM coordinates and are NOT wrapped, the caller clips them.
+	inline uint16_t readScaledPixel(uint32_t scaledX, uint32_t scaledY) const { return data[scaledY * scaledWidth + scaledX]; }
+
+
+	/// @brief Writes a single pixel of the scaled image. Coordinates are scaled VRAM coordinates and are NOT wrapped, the caller clips them.
+	inline void writeScaledPixel(uint32_t scaledX, uint32_t scaledY, uint16_t color) { data[scaledY * scaledWidth + scaledX] = color; }
+
+
     /// @brief Gets a direct read-only pointer to the raw VRAM buffer.
-    /// @return Pointer to contiguous 16-bit pixel array (1024x512 elements).
+    /// @return Pointer to contiguous 16-bit pixel array (1024 * scale) x (512 * scale).
     const uint16_t* getRawData() const { return data.data(); }
+
+
+    /// @brief Gets how many times larger than native the stored image is.
+	uint32_t getResolutionScale() const { return internalResolutionScale; }
+
+
+	/// @brief Copies VRAM at native resolution, one sample per native pixel. Used where the data is not a picture (24-bit display mode packs RGB bytes across halfwords).
+	/// @param destination Receives Hardware::VRAM_WIDTH x Hardware::VRAM_HEIGHT halfwords.
+	void copyToNativeResolution(std::vector<uint16_t>& destination) const {
+		destination.resize(Hardware::VRAM_WIDTH * Hardware::VRAM_HEIGHT);
+		for (uint32_t row = 0; row < Hardware::VRAM_HEIGHT; row++) {
+			for (uint32_t column = 0; column < Hardware::VRAM_WIDTH; column++) {
+				destination[row * Hardware::VRAM_WIDTH + column] = readPixel(column, row);
+			}
+		}
+	}
 
 
     /// @brief Sets the top-left offset in VRAM where the display controller samples video output.
@@ -70,6 +99,8 @@ public:
     uint16_t getDisplayHeight() const { return displayHeight; }
 
 private:
+    uint32_t internalResolutionScale;
+	uint32_t scaledWidth;
     std::vector<uint16_t> data;
 
     uint16_t displayAreaX = 0;

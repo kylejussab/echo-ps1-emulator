@@ -7,7 +7,7 @@ class GPU;
 
 /// @brief Describes "the picture for this frame": where the pixels are, how to read them, and which part of them to show.
 /// Pure data with no window or SDL types, so anything (an SDL texture today, the dashboard Renderer later) can present it.
-/// The pixel buffer is always Hardware::VRAM_WIDTH x Hardware::VRAM_HEIGHT.
+/// The pixel buffer is Hardware::VRAM_WIDTH x Hardware::VRAM_HEIGHT multiplied by the resolutionScale.
 struct DisplayFrame {
     /// @brief First byte of the pixel buffer, or null if there is nothing to show. Valid until the next capture or until the GPU runs again.
     const uint8_t* pixels = nullptr;
@@ -29,6 +29,9 @@ struct DisplayFrame {
     int destinationY = 0;
     int destinationWidth = 640;
     int destinationHeight = 480;
+
+    /// @brief How many times larger than native the pixel buffer and the source region are. 1 for native and for 24-bit frames.
+	int resolutionScale = 1;
 };
 
 
@@ -45,4 +48,5 @@ public:
 
 private:
     std::vector<uint8_t> frameBuffer24Bit;
+    std::vector<uint16_t> nativeVRAM;
 };

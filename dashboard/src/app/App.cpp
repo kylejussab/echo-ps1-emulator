@@ -6,7 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include "app/Dashboard.h"
+#include "app/App.h"
 #include "core/Constants.h"
 #include "core/PlayStation.h"
 #include "savedata/MemoryCardFormat.h"
@@ -18,13 +18,14 @@ using namespace layout;
 static constexpr float navRepeatDelaySeconds    = 0.35f; // hold this long before it starts scrolling
 static constexpr float navRepeatIntervalSeconds = 0.06f; // time per tile while scrolling (smaller = faster)
 
+// The longest step the animations are given. A longer gap between frames was a stall (like dragging the window), not time that passed on screen.
+static constexpr float maxDeltaSeconds = 0.05f;
+
 // The bars around a game's 4:3 picture are black. The dashboard uses Renderer::defaultClearColor.
 static constexpr SDL_FColor gameClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 
 static constexpr float launchGrowSeconds = 0.45f;
 static constexpr float launchEndSize = Renderer::designHeight; // the tile ends up a square this big, centred
-static constexpr float fadeOutSeconds = 0.25f;
-static constexpr float fadeInSeconds = 0.25f;
 
 static constexpr float launchFadeStartFraction = 0.4f; // how far through the grow the black fade begins (1.0 = only after it lands)
 
@@ -34,27 +35,24 @@ static constexpr double longestCountedFrameSeconds = 0.25; // a longer gap betwe
 static constexpr double playtimeAutosaveSeconds = 60.0;
 static constexpr double cardSaveDelaySeconds = 2.0; // how long after a game first writes to its memory card the card is saved to disk
 
+static constexpr size_t maxSwitcherGames = 3;
+
 
 static float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }
 
 static float easeInOutCubic(float progress) { return progress < 0.5f ? 4.0f * progress * progress * progress : 1.0f - std::pow(-2.0f * progress + 2.0f, 3.0f) / 2.0f; }
 
 
-// The PS button. SDL calls it the Guide button.
-static bool isGuideButtonEvent(const SDL_Event& event) { return (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && event.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE; }
+App::App() {
+	m_gamepad.setRepeat(navRepeatDelaySeconds, navRepeatIntervalSeconds);
 
-// Holding the PS button this long goes to the dashboard (or back to the game). A shorter press is a tap and toggles the control center.
-static constexpr Uint64 guideHoldNs = 500 * SDL_NS_PER_MS;
-
-// The keyboard has no joystick id, and SDL never hands out 0 for a real gamepad
-static constexpr SDL_JoystickID guideSourceKeyboard = 0;
-
+	// A tap on the PS button toggles the control center. Holding it goes to the dashboard (or back to the game).
+	m_guide.setOnTap([this]() { toggleControlCenter(); });
+	m_guide.setOnHold([this]() { toggleGame(); });
+}
 
 
-Dashboard::Dashboard() { m_gamepad.setRepeat(navRepeatDelaySeconds, navRepeatIntervalSeconds); }
-
-
-Dashboard::~Dashboard() {
+App::~App() {
 	// The console, its audio device and its controller all use SDL, so they have to go before SDL_Quit below
 	commitPlaytime();
 	commitSaves();
@@ -72,6 +70,7 @@ Dashboard::~Dashboard() {
 	m_recentlyPlayedRow.clear();
 	m_crashScreen.clear();
 	m_emptyState.clear();
+	m_controlCenterMenu.reset();
 	m_optionsMenu.reset();
 	m_savesMenu.reset();
 	m_controlCenter.release();
@@ -84,7 +83,7 @@ Dashboard::~Dashboard() {
 }
 
 
-bool Dashboard::initialize() {
+bool App::initialize() {
 	if (!TTF_Init()) {
 		std::cout << "TTF_Init failed: " << SDL_GetError() << std::endl;
 		return false;
@@ -131,49 +130,57 @@ bool Dashboard::initialize() {
 }
 
 
-void Dashboard::run() {
+void App::run() {
 	m_isRunning = true;
 	m_lastFrameNs = SDL_GetTicksNS();
 
-	while (m_isRunning){
+	while (m_isRunning) {
 		SDL_Event event;
-		while (SDL_PollEvent(&event)){
+		while (SDL_PollEvent(&event)) {
 			handleEvent(event);
 		}
 
-		updateGuideHold();
+		m_guide.update();
+		applyPendingRasterRebuild();
 
-		if (m_state == AppState::GameRunning) stepGame();
-		else if (m_state == AppState::Crashed) stepCrash();
-		else stepDashboard();
+		// Time since the last frame, worked out once for every kind of screen.
+		// deltaSeconds is what the animations get, capped so a stall doesn't cause a huge jump.
+		// elapsedSeconds is the real gap, which stepGame() counts play time from (with its own cap).
+		const Uint64 nowNs = SDL_GetTicksNS();
+		const double elapsedSeconds = static_cast<double>(nowNs - m_lastFrameNs) / 1.0e9;
+		const float deltaSeconds = std::min(static_cast<float>(elapsedSeconds), maxDeltaSeconds);
+		m_lastFrameNs = nowNs;
+
+		if (m_state == AppState::GameRunning) stepGame(deltaSeconds, elapsedSeconds);
+		else if (m_state == AppState::Crashed) stepCrash(deltaSeconds);
+		else stepDashboard(deltaSeconds);
 	}
 }
 
 
-void Dashboard::handleEvent(const SDL_Event& event) {
+// The window was resized a moment ago (see handleEvent). Once it has settled, the text and icons are rasterized again at the new scale.
+// While a running game has the screen there is nothing on it that is rasterized at that scale, so the rebuild waits until the dashboard,
+// the crash screen or the control center is up.
+void App::applyPendingRasterRebuild() {
+	if (m_rasterRebuildAt == 0 || SDL_GetTicks() < m_rasterRebuildAt) return;
+	if (m_state == AppState::GameRunning && !m_controlCenter.isOpen()) return;
+
+	m_rasterRebuildAt = 0;
+	rebuildRasterTiles();
+}
+
+
+void App::handleEvent(const SDL_Event& event) {
 	if (event.type == SDL_EVENT_QUIT) {
 		m_isRunning = false;
 		return;
 	}
 
-	// The PS button belongs to Echo: it is caught before anything else and never reaches the emulated controller or the dashboard navigation.
-	// Both the press and the release are swallowed. (The Select + Start hold still toggles the emulated controller's analog mode.)
-	// A tap toggles the control center and a hold goes to the dashboard, so nothing happens until the release or the hold time, whichever is first.
-	if (isGuideButtonEvent(event)) {
-		if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) guidePressed(event.gbutton.which);
-		else guideReleased(event.gbutton.which);
-		return;
-	}
-
-	// F1 does what the PS button does. It's the fallback for controllers (or macOS) that don't deliver the PS button.
-	if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && event.key.key == SDLK_F1) {
-		if (event.type == SDL_EVENT_KEY_DOWN) { if (!event.key.repeat) guidePressed(guideSourceKeyboard); }
-		else guideReleased(guideSourceKeyboard);
-		return;
-	}
-
-	// A controller that is unplugged while its PS button is down never sends the release
-	if (event.type == SDL_EVENT_GAMEPAD_REMOVED && m_guideHeld && event.gdevice.which == m_guideSource) m_guideHeld = false;
+	// The PS button (and F1, its stand-in) belongs to Echo: it is caught before anything else and never reaches the emulated controller
+	// or the dashboard navigation. (The Select + Start hold still toggles the emulated controller's analog mode.)
+	// A tap toggles the control center and a hold goes to the dashboard. GuideButton works out which, and reports through the
+	// callbacks set in the constructor.
+	if (m_guide.handleEvent(event)) return;
 
 	const bool isHotplug = (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED);
 
@@ -201,17 +208,7 @@ void Dashboard::handleEvent(const SDL_Event& event) {
 }
 
 
-void Dashboard::stepDashboard() {
-	if (m_rasterRebuildAt != 0 && SDL_GetTicks() >= m_rasterRebuildAt){
-		m_rasterRebuildAt = 0;
-		rebuildRasterTiles();
-	}
-
-	// Time since the last frame, capped so a stall (like dragging the window) doesn't cause a huge jump
-	const Uint64 nowNs = SDL_GetTicksNS();
-	const float deltaSeconds = std::min(static_cast<float>(nowNs - m_lastFrameNs) / 1.0e9f, 0.05f);
-	m_lastFrameNs = nowNs;
-
+void App::stepDashboard(float deltaSeconds) {
 	navigate(m_gamepad.update(deltaSeconds));
 	updateLaunch(deltaSeconds);
 
@@ -226,7 +223,7 @@ void Dashboard::stepDashboard() {
 	m_widgetRow.update(deltaSeconds);
 
 	m_collectionGrid.update(deltaSeconds);
-	
+
 	// The featured game is suspended when it is the loaded game and the console is paused behind the dashboard
 	const bool isFeaturedGameSuspended = m_state == AppState::GameIdle && featuredGame && featuredGame->id == m_playingGameId;
 	m_recentlyPlayedRow.setSuspended(isFeaturedGameSuspended);
@@ -236,6 +233,7 @@ void Dashboard::stepDashboard() {
 
 	if (m_optionsMenuOpen) m_optionsMenu->update(deltaSeconds);
 	if (m_savesMenuOpen) m_savesMenu->update(deltaSeconds);
+	if (m_controlCenterMenuOpen) m_controlCenterMenu->update(deltaSeconds);
 	m_controlCenter.update(deltaSeconds);
 
 	Renderer::Frame frame;
@@ -250,32 +248,29 @@ void Dashboard::stepDashboard() {
 		if (m_optionsMenuOpen) frame.draw(*m_optionsMenu);
 		if (m_savesMenuOpen) frame.draw(*m_savesMenu);
 		m_controlCenter.draw(frame);
+		if (m_controlCenterMenuOpen) frame.draw(*m_controlCenterMenu);
 		if (m_state == AppState::Launching) drawLaunch(frame);
-		if (m_fadePhase != FadePhase::None) frame.draw(m_fadeOverlay);
+		m_fade.draw(frame);
 
 		m_renderer.endFrame(frame);
+		m_frameStats.frameDrawn("dashboard");
 	}
 
-	updateFade(deltaSeconds);
+	m_fade.update(deltaSeconds);
 }
 
 
-void Dashboard::stepGame() {
+void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 	const Uint64 frameStartMs = SDL_GetTicks();
-	const Uint64 nowNs = SDL_GetTicksNS();
-	const float deltaSeconds = std::min(static_cast<float>(nowNs - m_lastFrameNs) / 1.0e9f, 0.05f);
-	
+
 	// The control center freezes the console: no frames run, no play time counts and the audio stays paused
 	if (m_controlCenter.isOpen()) {
-		m_lastFrameNs = nowNs;
 		stepGameFrozen(deltaSeconds);
 		return;
 	}
 
-	m_pendingPlaySeconds += std::min(static_cast<double>(nowNs - m_lastFrameNs) / 1.0e9, longestCountedFrameSeconds);
+	m_pendingPlaySeconds += std::min(elapsedSeconds, longestCountedFrameSeconds);
 	if (m_pendingPlaySeconds >= playtimeAutosaveSeconds) commitPlaytime();
-
-	m_lastFrameNs = nowNs;
 
 	SDL_UpdateGamepads();
 
@@ -305,11 +300,12 @@ void Dashboard::stepGame() {
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
 		m_controlCenter.draw(frame);
-		if (m_fadePhase != FadePhase::None) frame.draw(m_fadeOverlay);
+		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
+		m_frameStats.frameDrawn("game");
 	}
 
-	updateFade(deltaSeconds);
+	m_fade.update(deltaSeconds);
 
 	// Frame pacing. The audio queue does the waiting, so this only matters when there's no sound.
 	if (!m_audio.isOpen()) {
@@ -323,28 +319,26 @@ void Dashboard::stepGame() {
 
 
 // A game is loaded but the control center is open over it. The last frame stays on screen (the game view keeps its texture), dimmed.
-void Dashboard::stepGameFrozen(float deltaSeconds) {
-	if (m_rasterRebuildAt != 0 && SDL_GetTicks() >= m_rasterRebuildAt) {
-		m_rasterRebuildAt = 0;
-		rebuildRasterTiles();
-	}
-
+void App::stepGameFrozen(float deltaSeconds) {
 	navigate(m_gamepad.update(deltaSeconds));
 	m_controlCenter.update(deltaSeconds);
+	if (m_controlCenterMenuOpen) m_controlCenterMenu->update(deltaSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
 		m_controlCenter.draw(frame);
-		if (m_fadePhase != FadePhase::None) frame.draw(m_fadeOverlay);
+		if (m_controlCenterMenuOpen) frame.draw(*m_controlCenterMenu);
+		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
+		m_frameStats.frameDrawn("game (frozen)");
 	}
 
-	updateFade(deltaSeconds);
+	m_fade.update(deltaSeconds);
 }
 
 
-void Dashboard::buildUI() {
+void App::buildUI() {
 	m_rasterScale = m_renderer.computeRasterScale();
 
 	m_background = std::make_unique<GameBackground>(m_renderer.device(), m_renderer.rectanglePipeline(), m_renderer.imagePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
@@ -393,13 +387,19 @@ void Dashboard::buildUI() {
 	m_savesMenu->setFont(fontRegular, 24);
 	m_savesMenu->setRasterScale(m_rasterScale);
 
+	m_controlCenterMenu = std::make_unique<MenuTile>(m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
+	m_controlCenterMenu->setFont(fontRegular, 24);
+	m_controlCenterMenu->setRasterScale(m_rasterScale);
+	m_controlCenterMenu->setImagePipeline(m_renderer.imagePipeline());
+
 	m_controlCenter.setFont(fontRegular, 20);
 	m_controlCenter.setRasterScale(m_rasterScale);
+	m_controlCenter.setBoxArtPipelines(m_renderer.rectanglePipeline(), m_renderer.imagePipeline(), m_renderer.sampler());
 	buildControlCenter();
 }
 
 
-void Dashboard::rebuildRasterTiles() {
+void App::rebuildRasterTiles() {
 	const float newScale = m_renderer.computeRasterScale();
 	if (newScale <= 0.0f || std::abs(newScale - m_rasterScale) < 0.001f) return;
 	m_rasterScale = newScale;
@@ -413,25 +413,28 @@ void Dashboard::rebuildRasterTiles() {
 	m_optionsMenu->setRasterScale(m_rasterScale);
 	m_savesMenu->setRasterScale(m_rasterScale);
 	m_controlCenter.setRasterScale(m_rasterScale);
+	m_controlCenterMenu->setRasterScale(m_rasterScale);
 	m_background->setRasterScale(m_rasterScale);
 	if (m_optionsMenuOpen) buildOptionsMenu();
 	if (m_savesMenuOpen) buildSavesMenu();
+	if (m_controlCenterMenuOpen) buildControlCenterMenu();
 	buildControlCenter();
 }
 
 
-void Dashboard::navigate(NavInput nav) {
-	if (m_state == AppState::Launching || m_fadePhase != FadePhase::None) return; // no input while a transition runs
+void App::navigate(NavInput nav) {
+	if (m_state == AppState::Launching || m_fade.isActive()) return; // no input while a transition runs
 
 	// On the crash screen the only thing to do is leave it
 	if (m_state == AppState::Crashed) {
-		if (nav == NavInput::Select) beginFade([this]() { leaveCrashScreen(); });
+		if (nav == NavInput::Select) m_fade.begin([this]() { leaveCrashScreen(); });
 		return;
 	}
 
 	// The control center sits on top of everything, so it gets the controller before any menu does
 	if (m_controlCenter.isOpen()) {
-		navigateControlCenter(nav);
+		if (m_controlCenterMenuOpen) navigateControlCenterMenu(nav);
+		else navigateControlCenter(nav);
 		return;
 	}
 
@@ -479,7 +482,7 @@ void Dashboard::navigate(NavInput nav) {
 				beginLaunch(cuePath, tile);
 			}
 			else if (cuePath == m_gameCuePath) {
-				beginFade([this]() { resumeGame(); });
+				m_fade.begin([this]() { resumeGame(); });
 			}
 			else {
 				// One game at a time. Closing the idle game from the dashboard comes with the notification overlay.
@@ -494,7 +497,7 @@ void Dashboard::navigate(NavInput nav) {
 }
 
 
-void Dashboard::setActiveTab(Tab tab) {
+void App::setActiveTab(Tab tab) {
 	if (!m_tabs.setActive(tab)) return;
 
 	m_navBar.setActiveTab(tab);
@@ -509,7 +512,7 @@ void Dashboard::setActiveTab(Tab tab) {
 }
 
 
-void Dashboard::applyTabVisibility() {
+void App::applyTabVisibility() {
 	const float recentOpacity = m_tabs.opacity(Tab::RecentlyPlayed);
 
 	m_recentlyPlayedRow.setOpacity(recentOpacity);
@@ -522,7 +525,7 @@ void Dashboard::applyTabVisibility() {
 }
 
 
-void Dashboard::handleDroppedPath(const char* dropped) {
+void App::handleDroppedPath(const char* dropped) {
 	// Only while the "no games" screen is up
 	if (!m_library.empty()) return;
 
@@ -537,7 +540,7 @@ void Dashboard::handleDroppedPath(const char* dropped) {
 }
 
 
-void Dashboard::rebuildLibrary() {
+void App::rebuildLibrary() {
 	applyPlayHistory();
 	m_recentlyPlayedRow.build(m_library, m_rasterScale);
 	m_collectionGrid.build(m_library, m_rasterScale);
@@ -547,7 +550,7 @@ void Dashboard::rebuildLibrary() {
 }
 
 
-bool Dashboard::startGame(const std::string& cuePath, const std::string& gameId) {
+bool App::startGame(const std::string& cuePath, const std::string& gameId) {
 	if (m_game) return false; // one game at a time
 
 	const char* basePath = SDL_GetBasePath();
@@ -556,7 +559,10 @@ bool Dashboard::startGame(const std::string& cuePath, const std::string& gameId)
 	// The BIOS is copied next to the executable by CMake, so this works from any working directory
 	const std::string biosPath = std::string(basePath) + "assets/SCPH1001.BIN";
 
-	std::unique_ptr<PlayStation> game = std::make_unique<PlayStation>();
+	EnhancementSettings enhancementSettings;
+	enhancementSettings.internalResolutionScale = 3; // temporary: replace with the saved setting once the dashboard has a toggle
+
+	std::unique_ptr<PlayStation> game = std::make_unique<PlayStation>(enhancementSettings);
 	if (!game->powerOn(biosPath, cuePath)) {
 		std::cout << "Echo: Could not power on the console. Check the BIOS (" << biosPath << ") and the disc (" << cuePath << ")." << std::endl;
 		return false;
@@ -583,12 +589,14 @@ bool Dashboard::startGame(const std::string& cuePath, const std::string& gameId)
 	m_state = AppState::GameRunning;
 	m_renderer.setClearColor(gameClearColor);
 
+	showGameInSwitcher(gameId);
+
 	std::cout << "Echo: Launching " << cuePath << std::endl;
 	return true;
 }
 
 
-void Dashboard::syncGameControllers() {
+void App::syncGameControllers() {
 	if (!m_game) return;
 
 	// Player 1 is port 1 and player 2 is port 2. A port with nobody on it gets 0, which leaves it without a host gamepad.
@@ -598,38 +606,9 @@ void Dashboard::syncGameControllers() {
 }
 
 
-void Dashboard::guidePressed(SDL_JoystickID source) {
-	if (m_guideHeld) return; // a second controller's PS button while the first is down
-
-	m_guideHeld = true;
-	m_guideHoldFired = false;
-	m_guideSource = source;
-	m_guidePressedNs = SDL_GetTicksNS();
-}
-
-
-void Dashboard::guideReleased(SDL_JoystickID source) {
-	if (!m_guideHeld || source != m_guideSource) return;
-	m_guideHeld = false;
-
-	// Released before the hold time: a tap. (After the hold time the hold already did its thing.)
-	if (!m_guideHoldFired) toggleControlCenter();
-}
-
-
-// Called every frame. The hold fires while the button is still down, like on a PS5, rather than waiting for the release.
-void Dashboard::updateGuideHold() {
-	if (!m_guideHeld || m_guideHoldFired) return;
-	if (SDL_GetTicksNS() - m_guidePressedNs < guideHoldNs) return;
-
-	m_guideHoldFired = true;
-	toggleGame();
-}
-
-
 // Switches between the dashboard and the game. This is what holding the PS button does.
-void Dashboard::toggleGame() {
-	if (m_fadePhase != FadePhase::None) return; // already switching
+void App::toggleGame() {
+	if (m_fade.isActive()) return; // already switching
 
 	// With no game to switch to, this just closes the control center and the menus (the saves menu closes with the options menu)
 	if (m_state == AppState::Dashboard) {
@@ -639,13 +618,13 @@ void Dashboard::toggleGame() {
 	}
 
 	// If the control center is open over the game it goes away at the black. Pausing first means it doesn't resume the audio on its way out.
-	if (m_state == AppState::GameRunning) beginFade([this]() { pauseGame(); closeControlCenter(true); });
-	else if (m_state == AppState::GameIdle) beginFade([this]() { closeControlCenter(true); closeOptionsMenu(); resumeGame(); });
+	if (m_state == AppState::GameRunning) m_fade.begin([this]() { pauseGame(); closeControlCenter(true); });
+	else if (m_state == AppState::GameIdle) m_fade.begin([this]() { closeControlCenter(true); closeOptionsMenu(); resumeGame(); });
 }
 
 
-void Dashboard::toggleControlCenter() {
-	if (m_fadePhase != FadePhase::None) return; // a transition is running
+void App::toggleControlCenter() {
+	if (m_fade.isActive()) return; // a transition is running
 	if (m_state == AppState::Launching || m_state == AppState::Crashed) return;
 
 	if (m_controlCenter.isOpen()) closeControlCenter();
@@ -653,7 +632,7 @@ void Dashboard::toggleControlCenter() {
 }
 
 
-void Dashboard::openControlCenter() {
+void App::openControlCenter() {
 	if (m_controlCenter.isOpen()) return;
 
 	// Over a running game this is a pause: the same bookkeeping as pauseGame(), but the game stays on screen. Over the dashboard there's nothing to pause.
@@ -663,13 +642,15 @@ void Dashboard::openControlCenter() {
 		m_audio.pause();
 	}
 
-	m_controlCenter.setDiscChangerVisible(m_game && m_playingDiscCount > 1);
+	m_controlCenter.setDiscChangerVisible(m_game && m_playingDiscCuePaths.size() > 1);
 	m_controlCenter.open();
 }
 
 
-void Dashboard::closeControlCenter(bool immediate) {
+void App::closeControlCenter(bool immediate) {
 	if (!m_controlCenter.isOpen() && !(immediate && m_controlCenter.isVisible())) return;
+
+	closeControlCenterMenu();
 
 	const bool wasOpen = m_controlCenter.isOpen();
 	m_controlCenter.close(immediate);
@@ -679,11 +660,12 @@ void Dashboard::closeControlCenter(bool immediate) {
 }
 
 
-void Dashboard::navigateControlCenter(NavInput nav) {
+void App::navigateControlCenter(NavInput nav) {
 	switch (nav) {
 		case NavInput::Back:
 			closeControlCenter();
 			break;
+
 		case NavInput::Left:
 			m_controlCenter.moveSelection(-1);
 			break;
@@ -692,13 +674,197 @@ void Dashboard::navigateControlCenter(NavInput nav) {
 			m_controlCenter.moveSelection(1);
 			break;
 
+		case NavInput::Select:
+			selectControlCenterItem();
+			break;
+
 		default:
-			break; // Select does nothing yet
+			break;
 	}
 }
 
 
-void Dashboard::pauseGame() {
+void App::selectControlCenterItem() {
+	switch (m_controlCenter.selectedItem()) {
+		case ControlCenterItem::Home:
+			// Over a running game this is the PS button hold. Anywhere else the dashboard is already there, so it only clears the overlays.
+			if (m_state == AppState::GameRunning) {
+				toggleGame();
+			}
+			else {
+				closeControlCenter();
+				closeOptionsMenu();
+			}
+			break;
+
+		case ControlCenterItem::DiscChanger:
+			openControlCenterMenu(discChangerRows());
+			break;
+
+		case ControlCenterItem::Power:
+			openControlCenterMenu({ { MenuAction::QuitEcho, "Quit Echo", "" } });
+			break;
+		
+		case ControlCenterItem::Switcher:
+			openControlCenterMenu(switcherRows());
+			break;
+
+		default:
+			break; // the other icons come later
+	}
+}
+
+
+std::vector<MenuRowInfo> App::discChangerRows() const {
+	std::vector<MenuRowInfo> rows;
+	for (int index = 0; index < static_cast<int>(m_playingDiscCuePaths.size()); ++index) {
+		if (m_playingDiscCuePaths[index] == m_gameCuePath) continue; // that disc is already in the console
+
+		rows.push_back({ MenuAction::SwitchDisc, "Disc " + std::to_string(index + 1), "", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, index });
+	}
+	return rows;
+}
+
+
+void App::openControlCenterMenu(std::vector<MenuRowInfo> rows) {
+	if (rows.empty()) return;
+	m_controlCenterMenu->setRows(std::move(rows));
+	buildControlCenterMenu();
+	m_controlCenterMenu->openAbove(m_controlCenter.selectedIconCenterX(), m_controlCenter.selectedLabelTop());
+
+	m_controlCenterMenuOpen = true;
+}
+
+
+void App::closeControlCenterMenu() {
+	if (!m_controlCenterMenuOpen) return;
+	m_controlCenterMenuOpen = false;
+
+	// No rows means the text textures are released while the menu is closed
+	m_controlCenterMenu->setRows({});
+}
+
+
+void App::buildControlCenterMenu() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_controlCenterMenu->build(device, uploadCmd);
+	});
+}
+
+
+void App::navigateControlCenterMenu(NavInput nav) {
+	switch (nav) {
+	case NavInput::Up:
+		m_controlCenterMenu->moveSelection(-1);
+		break;
+
+	case NavInput::Down:
+		m_controlCenterMenu->moveSelection(1);
+		break;
+
+	case NavInput::Back:
+		closeControlCenterMenu();
+		break;
+
+	case NavInput::Select: {
+		const MenuRowInfo* selected = m_controlCenterMenu->selectedRow();
+		if (!selected) break;
+
+		// Closing clears the rows, so the row is copied first
+		const MenuRowInfo row = *selected;
+		closeControlCenterMenu();
+
+		runControlCenterMenuAction(row);
+		break;
+	}
+
+	default:
+		break; // everything else is locked out while the menu is open
+	}
+}
+
+
+void App::runControlCenterMenuAction(const MenuRowInfo& row) {
+	switch (row.action) {
+	case MenuAction::SwitchDisc:
+		switchDisc(row.argument);
+		break;
+
+	case MenuAction::SwitchGame:
+		switchGame(*row.game);
+		break;
+
+	case MenuAction::QuitEcho:
+		m_isRunning = false; // the destructor saves the play time and the memory card
+		break;
+
+	default:
+		break;
+	}
+}
+
+
+// Same as Play Disc in the options menu: the console is closed and started again on the other disc, behind a fade
+void App::switchDisc(int discIndex) {
+	if (discIndex < 0 || discIndex >= static_cast<int>(m_playingDiscCuePaths.size())) return;
+
+	switchToDisc(m_playingDiscCuePaths[discIndex], m_playingGameId, m_playingGameName, m_playingDiscCuePaths);
+}
+
+
+void App::switchGame(const GameInfo& game) {
+	if (game.discs.empty()) return;
+
+	std::vector<std::string> discCuePaths;
+	for (const auto& disc : game.discs) discCuePaths.push_back(disc.cuePath);
+
+	// Disc 1, like picking the game on the dashboard
+	switchToDisc(discCuePaths.front(), game.id, game.name, discCuePaths);
+}
+
+
+// Closes whatever is loaded and starts this disc, behind a fade. The arguments are copies because stopGame() clears the loaded game's details.
+void App::switchToDisc(std::string cuePath, std::string gameId, std::string gameName, std::vector<std::string> discCuePaths) {
+	m_fade.begin([this, cuePath, gameId, gameName, discCuePaths]() {
+		closeOptionsMenu(); // recordPlayed() rebuilds the tiles, so a menu left open on one of them would point at a tile that is gone
+		stopGame();
+		closeControlCenter(true);
+
+		if (startGame(cuePath, gameId)) {
+			m_playingGameName = gameName;
+			m_playingDiscCuePaths = discCuePaths;
+			recordPlayed(gameId);
+			updateWindowTitle();
+		}
+	});
+}
+
+
+std::vector<MenuRowInfo> App::switcherRows() const {
+	std::vector<MenuRowInfo> rows;
+
+	// The loaded game was played last, so it comes first in this order. One extra is asked for to make up for skipping it.
+	for (const std::string& id : m_library.recentlyPlayed(maxSwitcherGames + 1)) {
+		if (id == m_playingGameId) continue;
+		if (rows.size() == maxSwitcherGames) break;
+
+		const GameInfo& info = m_library.at(id);
+		rows.push_back({ MenuAction::SwitchGame, info.name, "", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, 0, info });
+	}
+	return rows;
+}
+
+
+void App::showGameInSwitcher(const std::string& gameId) {
+	const GameInfo game = m_library.at(gameId);
+
+	m_renderer.uploadNow([&](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_controlCenter.setSwitcherArt(game, device, uploadCmd);
+	});
+}
+
+
+void App::pauseGame() {
 	if (m_state != AppState::GameRunning) return;
 
 	commitPlaytime();
@@ -717,7 +883,7 @@ void Dashboard::pauseGame() {
 }
 
 
-void Dashboard::resumeGame() {
+void App::resumeGame() {
 	if (m_state != AppState::GameIdle) return;
 
 	m_audio.resume();
@@ -727,12 +893,13 @@ void Dashboard::resumeGame() {
 }
 
 
-void Dashboard::stopGame() {
+void App::stopGame() {
 	commitPlaytime();
 	commitSaves();
 	m_audio.close();
 	m_game.reset();
 	m_gameCuePath.clear();
+	m_controlCenter.clearSwitcherArt();
 
 	m_state = AppState::Dashboard;
 	m_renderer.setClearColor(Renderer::defaultClearColor);
@@ -741,13 +908,13 @@ void Dashboard::stopGame() {
 
 	m_playingGameId.clear();
 	m_playingGameName.clear();
-	m_playingDiscCount = 0;
+	m_playingDiscCuePaths.clear();
 	updateWindowTitle();
 	m_pendingPlaySeconds = 0.0;
 }
 
 
-void Dashboard::beginLaunch(const std::string& cuePath, GameTile* tile) {
+void App::beginLaunch(const std::string& cuePath, GameTile* tile) {
 	m_launchTile = tile;
 	m_launchCuePath = cuePath;
 	m_launchSeconds = 0.0f;
@@ -764,7 +931,7 @@ void Dashboard::beginLaunch(const std::string& cuePath, GameTile* tile) {
 }
 
 
-void Dashboard::updateLaunch(float deltaSeconds) {
+void App::updateLaunch(float deltaSeconds) {
 	if (m_state != AppState::Launching || !m_launchTile) return;
 
 	m_launchSeconds = std::min(m_launchSeconds + deltaSeconds, launchGrowSeconds);
@@ -783,22 +950,25 @@ void Dashboard::updateLaunch(float deltaSeconds) {
 	m_launchDim.setDrawOpacity(progress);
 
 	// Once it has grown, the tile sits there while the black fade runs over it
-	if (m_fadePhase == FadePhase::None && m_launchSeconds >= launchGrowSeconds * launchFadeStartFraction) {
-		beginFade([this]() { finishLaunch(); });
+	if (!m_fade.isActive() && m_launchSeconds >= launchGrowSeconds * launchFadeStartFraction) {
+		m_fade.begin([this]() { finishLaunch(); });
 	}
 }
 
 
-void Dashboard::drawLaunch(Renderer::Frame& frame) {
+void App::drawLaunch(Renderer::Frame& frame) {
 	frame.draw(m_launchDim);
 	if (m_launchTile) frame.draw(*m_launchTile); // on top of the dim layer, so it isn't dimmed itself
 }
 
 
-void Dashboard::finishLaunch() {
+void App::finishLaunch() {
 	const std::string gameId = m_launchTile->getInfo().id;
 	const std::string gameName = m_launchTile->getGameName();
-	const int discCount = static_cast<int>(m_launchTile->getInfo().discs.size());
+
+	std::vector<std::string> discCuePaths;
+	for (const auto& disc : m_launchTile->getInfo().discs) discCuePaths.push_back(disc.cuePath);
+
 	// The screen is black, so the tile can go back where it belongs and the console can take its time starting
 	m_launchTile->setDriven(false);
 	m_launchTile->snapToTarget();
@@ -810,7 +980,7 @@ void Dashboard::finishLaunch() {
 
 	if (startGame(m_launchCuePath, gameId)) {
 		m_playingGameName = gameName;
-		m_playingDiscCount = discCount;
+		m_playingDiscCuePaths = discCuePaths;
 		recordPlayed(gameId);
 		updateWindowTitle();
 	}
@@ -818,40 +988,8 @@ void Dashboard::finishLaunch() {
 }
 
 
-void Dashboard::beginFade(std::function<void()> atBlack) {
-	m_fadeAtBlack = std::move(atBlack);
-	m_fadePhase = FadePhase::Out;
-	m_fadeSeconds = 0.0f;
-	m_fadeOverlay.setDrawOpacity(0.0f);
-}
-
-
-void Dashboard::updateFade(float deltaSeconds) {
-	if (m_fadePhase == FadePhase::None) return;
-
-	m_fadeSeconds += deltaSeconds;
-
-	if (m_fadePhase == FadePhase::Out) {
-		const float progress = std::min(m_fadeSeconds / fadeOutSeconds, 1.0f);
-		m_fadeOverlay.setDrawOpacity(progress);
-
-		if (progress >= 1.0f) {
-			if (m_fadeAtBlack) m_fadeAtBlack();
-			m_fadeAtBlack = nullptr;
-			m_fadePhase = FadePhase::In;
-			m_fadeSeconds = 0.0f;
-		}
-	}
-	else {
-		const float progress = std::min(m_fadeSeconds / fadeInSeconds, 1.0f);
-		m_fadeOverlay.setDrawOpacity(1.0f - progress);
-		if (progress >= 1.0f) m_fadePhase = FadePhase::None;
-	}
-}
-
-
 // Copies the saved timestamps onto the games. Has to run after every scan, because a scan starts from fresh GameInfo.
-void Dashboard::applyPlayHistory() {
+void App::applyPlayHistory() {
 	for (const std::string& id : m_library.allGames()) {
 		if (const std::optional<int64_t> lastPlayed = m_userData.lastPlayed(id)) m_library.setLastPlayed(id, *lastPlayed);
 		m_library.setTimePlayedSeconds(id, m_userData.timePlayedSeconds(id));
@@ -859,7 +997,7 @@ void Dashboard::applyPlayHistory() {
 }
 
 
-void Dashboard::recordPlayed(const std::string& gameId) {
+void App::recordPlayed(const std::string& gameId) {
 	m_playingGameId = gameId;
 	m_pendingPlaySeconds = 0.0;
 
@@ -876,7 +1014,7 @@ void Dashboard::recordPlayed(const std::string& gameId) {
 }
 
 // Adds the time played since the last commit to the saved total and tells everything that shows it
-void Dashboard::commitPlaytime() {
+void App::commitPlaytime() {
 	const int64_t wholeSeconds = static_cast<int64_t>(m_pendingPlaySeconds);
 	if (m_playingGameId.empty() || wholeSeconds <= 0) return;
 
@@ -892,7 +1030,7 @@ void Dashboard::commitPlaytime() {
 
 
 // Writes the console's memory card to disk if the game changed it. Safe to call at any time.
-void Dashboard::commitSaves() {
+void App::commitSaves() {
 	m_cardUnsavedSeconds = 0.0;
 	if (!m_game || m_playingGameId.empty()) return;
 
@@ -904,7 +1042,7 @@ void Dashboard::commitSaves() {
 }
 
 
-std::vector<MenuRowInfo> Dashboard::optionsMenuRows(const GameInfo& info) const {
+std::vector<MenuRowInfo> App::optionsMenuRows(const GameInfo& info) const {
 	std::vector<MenuRowInfo> rows;
 
 	const bool isMultiDisc = info.discs.size() > 1;
@@ -943,7 +1081,7 @@ std::vector<MenuRowInfo> Dashboard::optionsMenuRows(const GameInfo& info) const 
 }
 
 
-void Dashboard::openOptionsMenu(GameTile* tile) {
+void App::openOptionsMenu(GameTile* tile) {
 	m_optionsGameId = tile->getInfo().id;
 	m_optionsTile = tile;
 
@@ -955,7 +1093,7 @@ void Dashboard::openOptionsMenu(GameTile* tile) {
 }
 
 
-void Dashboard::closeOptionsMenu() {
+void App::closeOptionsMenu() {
 	if (!m_optionsMenuOpen) return;
 	closeSavesMenu();
 	m_optionsTile = nullptr;
@@ -966,16 +1104,14 @@ void Dashboard::closeOptionsMenu() {
 }
 
 
-void Dashboard::buildOptionsMenu() {
-	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
-	if (!uploadCmd) return;
-
-	m_optionsMenu->build(m_renderer.device(), uploadCmd);
-	SDL_SubmitGPUCommandBuffer(uploadCmd);
+void App::buildOptionsMenu() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_optionsMenu->build(device, uploadCmd);
+	});
 }
 
 
-void Dashboard::navigateOptionsMenu(NavInput nav) {
+void App::navigateOptionsMenu(NavInput nav) {
 	switch (nav) {
 	case NavInput::Up:
 		m_optionsMenu->moveSelection(-1);
@@ -1025,7 +1161,7 @@ void Dashboard::navigateOptionsMenu(NavInput nav) {
 }
 
 
-void Dashboard::runOptionsAction(MenuAction action, int argument, GameTile* tile) {
+void App::runOptionsAction(MenuAction action, int argument, GameTile* tile) {
 	switch (action) {
 	case MenuAction::CloseGame:
 		// The same thing Escape does while a game is running
@@ -1051,7 +1187,7 @@ void Dashboard::runOptionsAction(MenuAction action, int argument, GameTile* tile
 }
 
 
-void Dashboard::openSavesMenu() {
+void App::openSavesMenu() {
 	const std::vector<uint8_t> image = m_saveStore.loadCard(m_optionsGameId);
 
 	m_savesMenu->setSaves(savesMenuEntries(image), false);
@@ -1064,7 +1200,7 @@ void Dashboard::openSavesMenu() {
 }
 
 
-void Dashboard::closeSavesMenu() {
+void App::closeSavesMenu() {
 	if (!m_savesMenuOpen) return;
 	m_optionsMenu->setSelectionVisible(true);
 	m_savesMenuOpen = false;
@@ -1074,16 +1210,14 @@ void Dashboard::closeSavesMenu() {
 }
 
 
-void Dashboard::buildSavesMenu() {
-	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
-	if (!uploadCmd) return;
-
-	m_savesMenu->build(m_renderer.device(), uploadCmd);
-	SDL_SubmitGPUCommandBuffer(uploadCmd);
+void App::buildSavesMenu() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_savesMenu->build(device, uploadCmd);
+	});
 }
 
 
-void Dashboard::navigateSavesMenu(NavInput nav) {
+void App::navigateSavesMenu(NavInput nav) {
 	switch (nav) {
 	case NavInput::Up:
 		m_savesMenu->moveRow(-1);
@@ -1121,7 +1255,7 @@ void Dashboard::navigateSavesMenu(NavInput nav) {
 }
 
 
-void Dashboard::deleteSaveFromCard(int firstBlock) {
+void App::deleteSaveFromCard(int firstBlock) {
 	std::vector<uint8_t> image = m_saveStore.loadCard(m_optionsGameId);
 
 	if (MemoryCardFormat::deleteSave(image, firstBlock) && !m_saveStore.saveCard(m_optionsGameId, image.data(), image.size())) {
@@ -1135,7 +1269,7 @@ void Dashboard::deleteSaveFromCard(int firstBlock) {
 }
 
 
-std::vector<SavesMenuEntry> Dashboard::savesMenuEntries(const std::vector<uint8_t>& image) const {
+std::vector<SavesMenuEntry> App::savesMenuEntries(const std::vector<uint8_t>& image) const {
 	std::vector<SavesMenuEntry> entries;
 	for (const MemoryCardFormat::SaveEntry& save : MemoryCardFormat::listSaves(image)) {
 		entries.push_back({ save, m_saveStore.lastSavedSeconds(m_optionsGameId, save.filename) });
@@ -1145,13 +1279,13 @@ std::vector<SavesMenuEntry> Dashboard::savesMenuEntries(const std::vector<uint8_
 
 
 // The title shows the game's name only while the game owns the screen. On the dashboard (even with a game paused behind it) it is "Echo".
-void Dashboard::updateWindowTitle() {
+void App::updateWindowTitle() {
 	const bool showGameName = m_state == AppState::GameRunning && !m_playingGameName.empty();
 	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_playingGameName.c_str() : "Echo");
 }
 
 
-void Dashboard::showCrashScreen(const std::string& message) {
+void App::showCrashScreen(const std::string& message) {
 	std::cout << "FATAL: " << message << std::endl; // the console keeps the same line as before
 
 	const std::string gameName = m_playingGameName; // stopGame clears it
@@ -1166,7 +1300,7 @@ void Dashboard::showCrashScreen(const std::string& message) {
 }
 
 
-void Dashboard::leaveCrashScreen() {
+void App::leaveCrashScreen() {
 	m_crashScreen.clear();
 
 	m_state = AppState::Dashboard;
@@ -1179,34 +1313,24 @@ void Dashboard::leaveCrashScreen() {
 }
 
 
-void Dashboard::stepCrash() {
-	if (m_rasterRebuildAt != 0 && SDL_GetTicks() >= m_rasterRebuildAt) {
-		m_rasterRebuildAt = 0;
-		rebuildRasterTiles();
-	}
-
-	const Uint64 nowNs = SDL_GetTicksNS();
-	const float deltaSeconds = std::min(static_cast<float>(nowNs - m_lastFrameNs) / 1.0e9f, 0.05f);
-	m_lastFrameNs = nowNs;
-
+void App::stepCrash(float deltaSeconds) {
 	navigate(m_gamepad.update(deltaSeconds));
 	m_crashScreen.update(deltaSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		m_crashScreen.draw(frame);
-		if (m_fadePhase != FadePhase::None) frame.draw(m_fadeOverlay);
+		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
+		m_frameStats.frameDrawn("crash");
 	}
 
-	updateFade(deltaSeconds);
+	m_fade.update(deltaSeconds);
 }
 
 
-void Dashboard::buildControlCenter() {
-	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
-	if (!uploadCmd) return;
-
-	m_controlCenter.build(m_renderer.device(), uploadCmd, m_renderer.textPipeline(), m_renderer.sampler());
-	SDL_SubmitGPUCommandBuffer(uploadCmd);
+void App::buildControlCenter() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_controlCenter.build(device, uploadCmd, m_renderer.textPipeline(), m_renderer.sampler());
+	});
 }

@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <cstring>
 #include "core/Constants.h"
+#include "core/EnhancementSettings.h"
 #include "gfx/Renderer.h"
 
 namespace {
-	// The emulator's pixel buffer is always the size of VRAM
-	constexpr int bufferWidth = Hardware::VRAM_WIDTH;
-	constexpr int bufferHeight = Hardware::VRAM_HEIGHT;
+	// The texture is sized for the largest internal resolution, so one texture serves both native and upscaled frames
+	constexpr int bufferWidth = Hardware::VRAM_WIDTH * EnhancementSettings::maximumInternalResolutionScale;
+	constexpr int bufferHeight = Hardware::VRAM_HEIGHT * EnhancementSettings::maximumInternalResolutionScale;
 
 	// The emulator describes where the picture goes in a 640x480 (4:3) space. The dashboard's design space is 1920x1080,
 	// so the picture is scaled to fill the design height and centered, which leaves black bars left and right.
@@ -55,11 +56,14 @@ void GameView::upload(const DisplayFrame& frame) {
 	m_hasPicture = false;
 	if (!m_texture || !m_transferBuffer || !frame.pixels) return;
 
-	// Only the visible part of the buffer is converted and uploaded. Clamped so a bad display register can't read outside the buffer.
-	const int sourceX = std::clamp(frame.sourceX, 0, bufferWidth - 1);
-	const int sourceY = std::clamp(frame.sourceY, 0, bufferHeight - 1);
-	const int width = std::min(frame.sourceWidth, bufferWidth - sourceX);
-	const int height = std::min(frame.sourceHeight, bufferHeight - sourceY);
+	// The frame's buffer is VRAM-sized times its resolution scale (24-bit frames are always native). Only the visible part is converted and uploaded, clamped so a bad display register can't read outside it.
+	const int frameWidth = Hardware::VRAM_WIDTH * frame.resolutionScale;
+	const int frameHeight = Hardware::VRAM_HEIGHT * frame.resolutionScale;
+	const int sourceX = std::clamp(frame.sourceX, 0, frameWidth - 1);
+	const int sourceY = std::clamp(frame.sourceY, 0, frameHeight - 1);
+	const int width = std::min(frame.sourceWidth, frameWidth - sourceX);
+	const int height = std::min(frame.sourceHeight, frameHeight - sourceY);
+
 	if (width <= 0 || height <= 0) return;
 
 	SDL_GPUDevice* device = m_renderer.device();
@@ -139,11 +143,15 @@ void GameView::upload(const DisplayFrame& frame) {
 	m_rect[2] = right / Renderer::designWidth * 2.0f - 1.0f;
 	m_rect[3] = 1.0f - bottom / Renderer::designHeight * 2.0f;
 
-	// The converted region sits at the top left of the texture
-	m_uvRect[0] = 0.0f;
-	m_uvRect[1] = 0.0f;
-	m_uvRect[2] = static_cast<float>(width) / bufferWidth;
-	m_uvRect[3] = static_cast<float>(height) / bufferHeight;
+	m_pictureIsUpscaled = frame.resolutionScale > 1;
+
+	// The converted region sits at the top left of the texture. Linear filtering reads up to half a texel past the edge it samples, so an upscaled picture is inset by half a texel to keep the stale rest of the texture out of it.
+	const float edgeInsetU = m_pictureIsUpscaled ? 0.5f / bufferWidth : 0.0f;
+	const float edgeInsetV = m_pictureIsUpscaled ? 0.5f / bufferHeight : 0.0f;
+	m_uvRect[0] = edgeInsetU;
+	m_uvRect[1] = edgeInsetV;
+	m_uvRect[2] = static_cast<float>(width) / bufferWidth - edgeInsetU;
+	m_uvRect[3] = static_cast<float>(height) / bufferHeight - edgeInsetV;
 
 	m_hasPicture = true;
 }
@@ -164,7 +172,7 @@ void GameView::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
 
 	SDL_GPUTextureSamplerBinding binding{};
 	binding.texture = m_texture;
-	binding.sampler = m_renderer.pixelSampler();
+	binding.sampler = m_pictureIsUpscaled ? m_renderer.sampler() : m_renderer.pixelSampler();
 	SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 
 	SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);

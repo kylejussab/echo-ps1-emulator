@@ -11,7 +11,7 @@
 /// A host (the standalone window today, the dashboard later) drives it one frame at a time and decides what to do with the picture and sound.
 class PlayStation {
 public:
-    PlayStation();
+    explicit PlayStation(const EnhancementSettings& enhancementSettings = EnhancementSettings{});
 
 
     /// @brief Loads the BIOS and optionally mounts a disc.

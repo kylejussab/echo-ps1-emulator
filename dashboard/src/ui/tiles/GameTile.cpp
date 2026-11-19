@@ -137,7 +137,7 @@ void GameTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPa
 		SDL_BindGPUFragmentSamplers(renderPass, 0, &samplerBinding, 1);
 	}
 
-	// With no box art the rectangle pipeline Dashboard bound is used, so the tile keeps its color
+	// With no box art the rectangle pipeline App bound is used, so the tile keeps its color
 	Tile::Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 
 	if (label && label->getOpacity() > 0.0f) {

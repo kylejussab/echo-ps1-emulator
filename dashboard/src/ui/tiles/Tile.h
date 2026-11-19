@@ -42,7 +42,7 @@ class Tile {
         virtual void build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {}
 
         // Tiles that bake their content into a pixel-sized texture (text, icons) override this.
-        // Dashboard calls it with the new scale, then calls build() to re-rasterize.
+        // App calls it with the new scale, then calls build() to re-rasterize.
         virtual void setRasterScale(float scale) {}
 
         virtual void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const;

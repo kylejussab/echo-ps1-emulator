@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdlib>
+#include <memory>
+#include "RasterWorkerPool.h"
 #include "VRAM.h"
 #include "../core/Constants.h"
 
@@ -18,7 +21,11 @@ public:
         uint32_t color = 0; // RAW 24-bit GP0 color, 0x00BBGGRR. Do NOT truncate to 15-bit before passing it in the GPU shades/modulates at 8 bits per channel and only truncates on write.
     };
 
-	explicit Rasterizer(VRAM& vram) : vram(vram) {}
+	explicit Rasterizer(VRAM& vram) : vram(vram), internalResolutionScale(static_cast<int>(vram.getResolutionScale())) {
+		if (internalResolutionScale > 1) {
+			workerPool = std::make_unique<RasterWorkerPool>(RasterWorkerPool::chooseWorkerCount());
+		}
+	}
 
 
     /// @brief Sets the texture window mask and offset for texture wrapping/mirroring.
@@ -131,6 +138,13 @@ public:
 
 private:
 	VRAM& vram;
+    const int internalResolutionScale;
+
+    // Only exists above native resolution: at 1x nothing is worth splitting, and the tests build many GPUs
+	std::unique_ptr<RasterWorkerPool> workerPool;
+
+	// A triangle whose bounding box has fewer pixels than this is drawn on the calling thread, handing it out would cost more than it saves
+	static constexpr int64_t parallelMinimumPixelCount = 4096;
 
 
     uint8_t textureWindowMaskX = 0;
@@ -208,7 +222,7 @@ private:
     void loadCLUT(uint16_t clutX, uint16_t clutY);
 
 
-    /// @brief Rasterizes a single triangle, handling texture mapping and gouraud shading if requested.
+    /// @brief Rasterizes a single triangle, handling texture mapping and gouraud shading if requested. The vertices are already multiplied by internalResolutionScale.
     /// @param vertex0 The first vertex of the triangle.
     /// @param vertex1 The second vertex of the triangle.
     /// @param vertex2 The third vertex of the triangle.

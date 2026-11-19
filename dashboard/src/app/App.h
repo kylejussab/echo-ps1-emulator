@@ -28,14 +28,17 @@
 #include "ui/screens/CrashScreen.h"
 #include "app/SaveStore.h"
 #include "ui/tiles/SavesMenuTile.h"
+#include "input/GuideButton.h"
+#include "ui/components/ScreenFade.h"
+#include "app/FrameStats.h"
 
 
 class PlayStation;
 
-class Dashboard {
+class App {
     public:
-        Dashboard();
-        ~Dashboard();
+        App();
+        ~App();
 
         bool initialize();
         void run();
@@ -66,8 +69,10 @@ class Dashboard {
 
         bool m_isRunning = false;
         Uint64 m_lastFrameNs = 0;
+        FrameStats m_frameStats; // prints how many frames are drawn when ECHO_FRAME_STATS is set; see FrameStats.h
 
         void rebuildRasterTiles();
+        void applyPendingRasterRebuild(); // run() calls it every frame; it only does something after a resize has settled
 
         float m_rasterScale = 1.0f;
         Uint64 m_rasterRebuildAt = 0;
@@ -78,8 +83,10 @@ class Dashboard {
         void handleEvent(const SDL_Event& event);
 
         // One frame of each kind of screen
-        void stepDashboard();
-        void stepGame();
+        // run() works out the time since the last frame once and hands it down: deltaSeconds is capped, for animation;
+        // elapsedSeconds is the real gap, which stepGame() counts play time from.
+        void stepDashboard(float deltaSeconds);
+        void stepGame(float deltaSeconds, double elapsedSeconds);
 
         void navigate(NavInput nav);
 
@@ -114,7 +121,7 @@ class Dashboard {
         std::vector<int16_t> m_audioScratch;
 
         CrashScreen m_crashScreen{ m_renderer };
-		void stepCrash();
+		void stepCrash(float deltaSeconds);
 		void showCrashScreen(const std::string& message);
 		void leaveCrashScreen();
 
@@ -157,15 +164,8 @@ class Dashboard {
 		float m_launchSeconds = 0.0f;
 		Tile m_launchDim{ 0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, Renderer::defaultClearColor };
 
-		// A fade to black and back. When the screen is fully black, the callback runs; that is where the real switch happens.
-		enum class FadePhase { None, Out, In };
-		void beginFade(std::function<void()> atBlack);
-		void updateFade(float deltaSeconds);
-
-		FadePhase m_fadePhase = FadePhase::None;
-		float m_fadeSeconds = 0.0f;
-		std::function<void()> m_fadeAtBlack;
-		Tile m_fadeOverlay{ 0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f } };
+		// A fade to black and back. When the screen is fully black its callback runs; that is where the real switch happens.
+		ScreenFade m_fade;
 
         float m_launchStartCornerRadius = 0.0f;
 		bool m_launchWasFocused = false;
@@ -188,19 +188,32 @@ class Dashboard {
 
         ControlCenter m_controlCenter;
 
-        bool m_guideHeld = false;
-        bool m_guideHoldFired = false;
-        SDL_JoystickID m_guideSource = 0;
-        Uint64 m_guidePressedNs = 0;
-        int m_playingDiscCount = 0;
+        std::vector<std::string> m_playingDiscCuePaths; // every disc of the loaded game, in order
         void buildControlCenter();
 
-        void guidePressed(SDL_JoystickID source);
-        void guideReleased(SDL_JoystickID source);
-        void updateGuideHold();
+        // The PS button. A tap toggles the control center, a hold toggles between the game and the dashboard (wired up in the constructor).
+        GuideButton m_guide;
+
         void toggleControlCenter();
         void openControlCenter();
         void closeControlCenter(bool immediate = false);
         void navigateControlCenter(NavInput nav);
         void stepGameFrozen(float deltaSeconds);
+
+
+        // The menu the Disc Changer and Power icons open above the control center's row. Created in buildUI() like the other menus.
+        std::unique_ptr<MenuTile> m_controlCenterMenu;
+        bool m_controlCenterMenuOpen = false;
+        void selectControlCenterItem();
+        void openControlCenterMenu(std::vector<MenuRowInfo> rows);
+        void closeControlCenterMenu();
+        void buildControlCenterMenu();
+        void navigateControlCenterMenu(NavInput nav);
+        void runControlCenterMenuAction(const MenuRowInfo& row);
+        std::vector<MenuRowInfo> switcherRows() const;
+        void switchGame(const GameInfo& game);
+        void switchToDisc(std::string cuePath, std::string gameId, std::string gameName, std::vector<std::string> discCuePaths);
+        void showGameInSwitcher(const std::string& gameId);
+        std::vector<MenuRowInfo> discChangerRows() const;
+        void switchDisc(int discIndex);
 };

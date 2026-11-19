@@ -82,7 +82,7 @@ NavInput ControllerInput::handleEvent(const SDL_Event& event) {
 	return NavInput::None;
 }
 
-// Closes every controller. Dashboard calls this before SDL_Quit().
+// Closes every controller. App calls this before SDL_Quit().
 void ControllerInput::close() {
 	if (!pads.empty()) {
 		SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH_HOME_LED, "0"); // Home LED off

@@ -244,6 +244,15 @@ void Renderer::endFrame(Frame& frame) {
 	frame = Frame{};
 }
 
+bool Renderer::uploadNow(const std::function<void(SDL_GPUDevice*, SDL_GPUCommandBuffer*)>& record) {
+	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_device);
+	if (!uploadCmd) return false;
+
+	record(m_device, uploadCmd);
+	SDL_SubmitGPUCommandBuffer(uploadCmd);
+	return true;
+}
+
 void Renderer::Frame::draw(Tile& tile) {
 	if (!tile.isVisible()) return;
 

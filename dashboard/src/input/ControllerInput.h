@@ -16,7 +16,7 @@ public:
 	// Feed every SDL event to this. Returns a direction when the d-pad or left stick was just pressed.
 	NavInput handleEvent(const SDL_Event& event);
 
-	// Safe to call more than once. Dashboard calls it before SDL_Quit().
+	// Safe to call more than once. App calls it before SDL_Quit().
 	void close();
 
 

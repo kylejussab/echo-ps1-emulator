@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <functional>
 
 class Tile;
 class GameView;
@@ -52,6 +53,10 @@ public:
 	// Returns false when there is nothing to draw to this frame (for example a minimized window)
 	bool beginFrame(Frame& frame, float contentClipTop);
 	void endFrame(Frame& frame);
+
+	// Records GPU copy work (uploading text, icons, box art) into a fresh command buffer and submits it straight away,
+	// so the textures are ready before the next frame's render pass. Returns false when no command buffer could be had.
+	bool uploadNow(const std::function<void(SDL_GPUDevice*, SDL_GPUCommandBuffer*)>& record);
 
 	// The color the frame is cleared to, which is also the color of the bars around the 16:9 area
 	void setClearColor(SDL_FColor color) { m_clearColor = color; }

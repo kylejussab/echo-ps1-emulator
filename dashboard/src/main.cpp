@@ -1,15 +1,15 @@
 #include <iostream>
-#include "app/Dashboard.h"
+#include "app/App.h"
 
 int main() {
-	Dashboard dashboard;
+	App app;
 
-	if (!dashboard.initialize()) {
-		std::cout << "FATAL: Failed to initialize the Dashboard!" << std::endl;
+	if (!app.initialize()) {
+		std::cout << "FATAL: Failed to initialize Echo!" << std::endl;
 		return 1;
 	}
 
-	dashboard.run();
+	app.run();
 
 	return 0;
 }

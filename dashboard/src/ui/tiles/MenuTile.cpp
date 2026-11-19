@@ -1,5 +1,6 @@
 #include "ui/tiles/MenuTile.h"
 #include "gfx/Renderer.h"
+#include "ui/tiles/GameTile.h"
 #include <algorithm>
 #include <utility>
 
@@ -19,13 +20,25 @@ constexpr float rowCornerRadius = 4.0f;
 constexpr float iconSize = 20.0f;
 constexpr float iconLeft = 20.0f;   // from the left edge of the row
 constexpr float labelLeft = 60.0f;  // from the left edge of the row
+constexpr float textOnlyLabelLeft = 20.0f;  // the same, for a row without an icon
 constexpr float labelRight = 20.0f;
+
+constexpr float artSize = 48.0f;
+constexpr float artCornerRadius = 8.0f;
+constexpr float artLabelLeft = 88.0f;  // from the left edge of the row, for a row whose icon is box art
 
 constexpr float anchorGap = 24.0f;   // space between the game tile and the menu
 constexpr float screenMargin = 48.0f; // the menu never gets closer than this to the screen edge
 
 const SDL_FColor panelColor{ 0.10f, 0.11f, 0.13f, 1.0f };
 const SDL_FColor rowFocusedColor{ 0.0f, 0.0f, 0.0f, 0.0f };
+
+float labelLeftOf(const MenuRowInfo& info) {
+	if (info.game) return artLabelLeft;
+	return info.iconPath.empty() ? textOnlyLabelLeft : labelLeft;
+}
+
+float iconSizeOf(const MenuRowInfo& info) { return info.game ? artSize : iconSize; }
 
 } // namespace
 
@@ -45,22 +58,39 @@ MenuTile* MenuTile::setFont(const std::string& fontPath, int fontSize) {
 }
 
 
+MenuTile* MenuTile::setImagePipeline(SDL_GPUGraphicsPipeline* imagePipeline) {
+	m_imagePipeline = imagePipeline;
+	return this;
+}
+
+
 MenuTile* MenuTile::setRows(std::vector<MenuRowInfo> rowInfos) {
 	m_rows.clear();
 	m_selectedIndex = 0;
-
-	const float labelMaxWidth = width - panelPaddingSide * 2.0f - labelLeft - labelRight;
 
 	for (MenuRowInfo& info : rowInfos) {
 		Row row;
 		row.info = std::move(info);
 
+		const float labelMaxWidth = width - panelPaddingSide * 2.0f - labelLeftOf(row.info) - labelRight;
+
 		row.highlight = std::make_unique<Tile>(0.0f, 0.0f, 0.0f, 0.0f, rowFocusedColor);
 		row.highlight->setCornerRadius(rowCornerRadius);
 
-		row.icon = std::make_unique<IconTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
-		row.icon->setSvg(row.info.iconPath)->setIconSize(iconSize, iconSize)->setIconColor(row.info.iconColor)->setBackgroundColor(SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f});
-		row.icon->setRasterScale(m_rasterScale);
+		if (row.info.game) {
+			// With no box art the tile keeps the random color it was given
+			std::unique_ptr<GameTile> art = std::make_unique<GameTile>(0.0f, 0.0f, artSize, artSize, *row.info.game);
+			art->setBoxArt(m_rectanglePipeline, m_imagePipeline, m_sampler);
+			art->setCornerRadius(artCornerRadius);
+			row.icon = std::move(art);
+		}
+		else if (!row.info.iconPath.empty()) {
+			std::unique_ptr<IconTile> svgIcon = std::make_unique<IconTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
+			svgIcon->setSvg(row.info.iconPath)->setIconSize(iconSize, iconSize)->setIconColor(row.info.iconColor)->setBackgroundColor(SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f});
+			row.icon = std::move(svgIcon);
+		}
+
+		if (row.icon) row.icon->setRasterScale(m_rasterScale);
 
 		row.label = std::make_unique<TextTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
 		row.label->setText(row.info.label)->setFont(m_fontPath, m_fontSize)->setMaxWidth(labelMaxWidth)->setBackgroundColor(SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f});
@@ -89,6 +119,15 @@ void MenuTile::openBeside(const Tile& anchor) {
 
 	float menuY = std::min(anchor.getY(), Renderer::designHeight - screenMargin - height);
 	menuY = std::max(menuY, screenMargin);
+
+	setPosition(menuX, menuY);
+	layout();
+}
+
+
+void MenuTile::openAbove(float centerX, float bottomY) {
+	const float menuX = std::clamp(centerX - width / 2.0f, screenMargin, Renderer::designWidth - screenMargin - width);
+	const float menuY = std::max(bottomY - anchorGap - height, screenMargin);
 
 	setPosition(menuX, menuY);
 	layout();
@@ -128,8 +167,8 @@ void MenuTile::layout() {
 
 	for (Row& row : m_rows) {
 		row.highlight->setPosition(rowX, rowY)->setSize(width - panelPaddingSide * 2.0f, rowHeight);
-		row.icon->setPosition(rowX + iconLeft, rowY + (rowHeight - iconSize) / 2.0f);
-		row.label->setPosition(rowX + labelLeft, rowY + (rowHeight - row.label->getHeight()) / 2.0f);
+		if (row.icon) row.icon->setPosition(rowX + iconLeft, rowY + (rowHeight - iconSizeOf(row.info)) / 2.0f);
+		row.label->setPosition(rowX + labelLeftOf(row.info), rowY + (rowHeight - row.label->getHeight()) / 2.0f);
 
 		rowY += rowHeight + rowGap;
 	}
@@ -138,7 +177,7 @@ void MenuTile::layout() {
 
 void MenuTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
 	for (Row& row : m_rows) {
-		row.icon->build(gpuDevice, uploadCmd);
+		if (row.icon) row.icon->build(gpuDevice, uploadCmd);
 		row.label->build(gpuDevice, uploadCmd);
 	}
 	layout();
@@ -148,7 +187,7 @@ void MenuTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) 
 void MenuTile::setRasterScale(float scale) {
 	m_rasterScale = scale > 0.0f ? scale : 1.0f;
 	for (Row& row : m_rows) {
-		row.icon->setRasterScale(m_rasterScale);
+		if (row.icon) row.icon->setRasterScale(m_rasterScale);
 		row.label->setRasterScale(m_rasterScale);
 	}
 }
@@ -158,7 +197,7 @@ void MenuTile::setRasterScale(float scale) {
 void MenuTile::update(float /*deltaSeconds*/) {
 	for (Row& row : m_rows) {
 		row.highlight->setDrawOpacity(drawOpacity);
-		row.icon->setDrawOpacity(drawOpacity);
+		if (row.icon) row.icon->setDrawOpacity(drawOpacity);
 		row.label->setDrawOpacity(drawOpacity);
 		row.label->setOpacity(drawOpacity);
 	}
@@ -175,7 +214,9 @@ void MenuTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPa
 		if (row.highlight->isFocused()) {
 			row.highlight->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 		}
-		row.icon->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
+		if (row.icon) row.icon->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
+		// A box art icon leaves the image pipeline bound, and the label's background is a plain rectangle
+		SDL_BindGPUGraphicsPipeline(renderPass, m_rectanglePipeline);
 		row.label->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 	}
 }

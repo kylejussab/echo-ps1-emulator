@@ -96,6 +96,7 @@ void ControlCenter::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* upload
 void ControlCenter::release() {
 	m_entries.clear();
 	m_bar.reset();
+	m_switcherArt.reset();
 }
 
 
@@ -113,6 +114,7 @@ void ControlCenter::layout() {
 		if (!entry.visible) continue;
 
 		entry.icon->setPosition(x, iconTop);
+		if (m_switcherArt && entry.item == ControlCenterItem::Switcher) m_switcherArt->setPosition(x, iconTop);
 
 		const float centerX = x + iconDiameter / 2.0f;
 		entry.label->setPosition(centerX - entry.label->getWidth() / 2.0f, iconTop - labelGap - entry.label->getHeight());
@@ -127,6 +129,36 @@ int ControlCenter::firstVisibleIndex() const {
 		if (m_entries[index].visible) return index;
 	}
 	return 0;
+}
+
+
+void ControlCenter::setSwitcherArt(const GameInfo& game, SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
+	m_switcherArt.reset();
+	if (game.boxArtPath.empty()) return;
+
+	// A circle the size of the icon, so it covers the icon's own fill and picture. The ring the icon draws around itself stays visible.
+	m_switcherArt = std::make_unique<GameTile>(0.0f, 0.0f, iconDiameter, iconDiameter, game);
+	m_switcherArt->setBoxArt(m_rectanglePipeline, m_imagePipeline, m_boxArtSampler);
+	m_switcherArt->setCornerRadius(iconDiameter / 2.0f);
+	m_switcherArt->build(gpuDevice, uploadCmd);
+
+	layout();
+	applyVisuals();
+}
+
+
+void ControlCenter::clearSwitcherArt() {
+	m_switcherArt.reset();
+}
+
+
+float ControlCenter::selectedIconCenterX() const {
+	return m_entries[m_selected].icon->getX() + iconDiameter / 2.0f;
+}
+
+
+float ControlCenter::selectedLabelTop() const {
+	return m_entries[m_selected].label->getY();
 }
 
 
@@ -202,6 +234,7 @@ void ControlCenter::applyVisuals() {
 
 	m_dim.setDrawOpacity(shown);
 	if (m_bar) m_bar->setDrawOpacity(shown);
+	if (m_switcherArt) m_switcherArt->setDrawOpacity(shown);
 
 	for (Entry& entry : m_entries) {
 		entry.icon->setDrawOpacity(shown); // the tile draws its fill and ring too, so this fades all of it
@@ -221,6 +254,7 @@ void ControlCenter::draw(Renderer::Frame& frame) {
 	for (Entry& entry : m_entries) {
 		if (!entry.visible) continue;
 		frame.draw(*entry.icon);
+		if (m_switcherArt && entry.item == ControlCenterItem::Switcher) frame.draw(*m_switcherArt);
 		frame.draw(*entry.label);
 	}
 }

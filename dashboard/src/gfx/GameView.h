@@ -33,6 +33,7 @@ private:
 	SDL_GPUTransferBuffer* m_transferBuffer = nullptr;
 
 	bool m_hasPicture = false;
+	bool m_pictureIsUpscaled = false;
 	float m_rect[4] = {};    // left, top, right, bottom in clip space
 	float m_uvRect[4] = {};  // u0, v0, u1, v1
 };

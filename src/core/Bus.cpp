@@ -6,7 +6,7 @@
 #include "Bus.h"
 
 
-Bus::Bus() : dma(this) {
+Bus::Bus(const EnhancementSettings& enhancementSettings) : gpu(enhancementSettings), dma(this) {
     ram.resize(Hardware::RAM_SIZE, 0);
     bios.resize(Hardware::BIOS_SIZE, 0);
 
