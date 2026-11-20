@@ -31,9 +31,6 @@ static constexpr float launchFadeStartFraction = 0.4f; // how far through the gr
 
 static constexpr const char* playHistoryKeyPrefix = "lastPlayed.";
 static constexpr const char* playtimeKeyPrefix = "playtime.";
-static constexpr double longestCountedFrameSeconds = 0.25; // a longer gap between frames was a stall (like the console starting up), not play
-static constexpr double playtimeAutosaveSeconds = 60.0;
-static constexpr double cardSaveDelaySeconds = 2.0; // how long after a game first writes to its memory card the card is saved to disk
 
 static constexpr size_t maxSwitcherGames = 3;
 
@@ -49,15 +46,15 @@ App::App() {
 	// A tap on the PS button toggles the control center. Holding it goes to the dashboard (or back to the game).
 	m_guide.setOnTap([this]() { toggleControlCenter(); });
 	m_guide.setOnHold([this]() { toggleGame(); });
+
+	// The session counts the time played and reports it here, to be saved and shown on the tiles
+	m_session.setOnPlaytime([this](const std::string& gameId, int64_t seconds) { onPlaytimeCommitted(gameId, seconds); });
 }
 
 
 App::~App() {
 	// The console, its audio device and its controller all use SDL, so they have to go before SDL_Quit below
-	commitPlaytime();
-	commitSaves();
-	m_audio.close();
-	m_game.reset();
+	m_session.stop(); // also writes the play time and the memory card
 
 	m_gamepad.close();
 
@@ -204,7 +201,7 @@ void App::handleEvent(const SDL_Event& event) {
 
 	// The console's controller ports follow the dashboard's player slots. This runs in every state, so a game idling
 	// behind the dashboard doesn't miss a replug. It has to come after m_gamepad has seen the event.
-	if (isHotplug && m_game) syncGameControllers();
+	if (isHotplug && m_session.isLoaded()) m_session.syncControllers(m_gamepad);
 }
 
 
@@ -225,7 +222,7 @@ void App::stepDashboard(float deltaSeconds) {
 	m_collectionGrid.update(deltaSeconds);
 
 	// The featured game is suspended when it is the loaded game and the console is paused behind the dashboard
-	const bool isFeaturedGameSuspended = m_state == AppState::GameIdle && featuredGame && featuredGame->id == m_playingGameId;
+	const bool isFeaturedGameSuspended = m_state == AppState::GameIdle && featuredGame && featuredGame->id == m_session.gameId();
 	m_recentlyPlayedRow.setSuspended(isFeaturedGameSuspended);
 
 	m_recentlyPlayedRow.update(deltaSeconds);
@@ -269,30 +266,16 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 		return;
 	}
 
-	m_pendingPlaySeconds += std::min(elapsedSeconds, longestCountedFrameSeconds);
-	if (m_pendingPlaySeconds >= playtimeAutosaveSeconds) commitPlaytime();
-
-	SDL_UpdateGamepads();
-
 	try {
-		m_game->runFrame();
+		m_session.runFrame(deltaSeconds, elapsedSeconds);
 	}
 	catch (const EmulatorFatalError& error) {
 		showCrashScreen(error.what());
 		return;
 	}
 
-	// Save the memory card a moment after the game wrote to it, so a multi-sector save finishes first
-	if (m_game->getMemoryCard().hasUnsavedChanges()) {
-		m_cardUnsavedSeconds += deltaSeconds;
-		if (m_cardUnsavedSeconds >= cardSaveDelaySeconds) commitSaves();
-	}
-
-	m_game->drainAudio(m_audioScratch);
-	m_audio.queue(m_audioScratch);
-
 	// The upload is its own copy pass, so it happens before the frame's render pass begins
-	m_gameView.upload(m_game->getDisplayFrame());
+	m_gameView.upload(m_session.displayFrame());
 
 	m_controlCenter.update(deltaSeconds); // it can still be fading out over the game after being closed
 
@@ -307,14 +290,8 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 
 	m_fade.update(deltaSeconds);
 
-	// Frame pacing. The audio queue does the waiting, so this only matters when there's no sound.
-	if (!m_audio.isOpen()) {
-		const Uint64 frameBudgetMs = Hardware::MILLISECONDS_PER_FRAME;
-		const Uint64 elapsedMs = SDL_GetTicks() - frameStartMs;
-		if (elapsedMs < frameBudgetMs) {
-			SDL_Delay(static_cast<Uint32>(frameBudgetMs - elapsedMs));
-		}
-	}
+	// With no audio to pace the console, the session waits out the rest of the frame
+	m_session.paceFrame(frameStartMs);
 }
 
 
@@ -481,7 +458,7 @@ void App::navigate(NavInput nav) {
 			if (m_state == AppState::Dashboard) {
 				beginLaunch(cuePath, tile);
 			}
-			else if (cuePath == m_gameCuePath) {
+			else if (cuePath == m_session.cuePath()) {
 				m_fade.begin([this]() { resumeGame(); });
 			}
 			else {
@@ -550,33 +527,12 @@ void App::rebuildLibrary() {
 }
 
 
-bool App::startGame(const std::string& cuePath, const std::string& gameId) {
-	if (m_game) return false; // one game at a time
-
-	const char* basePath = SDL_GetBasePath();
-	if (!basePath) return false;
-
-	// The BIOS is copied next to the executable by CMake, so this works from any working directory
-	const std::string biosPath = std::string(basePath) + "assets/SCPH1001.BIN";
-
+// The session starts the console. This gives it the screen, and makes the rest of the app aware of it.
+bool App::startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths) {
 	EnhancementSettings enhancementSettings;
 	enhancementSettings.internalResolutionScale = 3; // temporary: replace with the saved setting once the dashboard has a toggle
 
-	std::unique_ptr<PlayStation> game = std::make_unique<PlayStation>(enhancementSettings);
-	if (!game->powerOn(biosPath, cuePath)) {
-		std::cout << "Echo: Could not power on the console. Check the BIOS (" << biosPath << ") and the disc (" << cuePath << ")." << std::endl;
-		return false;
-	}
-
-	// Slot 1 holds this game's own memory card. A game with none yet gets a blank formatted one.
-	const std::vector<uint8_t> cardImage = m_saveStore.loadCard(gameId);
-	game->getMemoryCard().loadImage(cardImage.data(), cardImage.size());
-	m_cardUnsavedSeconds = 0.0;
-
-	// No sound is not fatal, the game just runs without it
-	m_audio.open();
-
-	m_game = std::move(game);
+	if (!m_session.start(cuePath, gameId, gameName, discCuePaths, enhancementSettings)) return false;
 
 	// Whoever launched the game is the lowest player present, so close any gap below them: a lone player 2 becomes player 1,
 	// in the game and on the dashboard. The widget row shows the new numbers.
@@ -584,25 +540,17 @@ bool App::startGame(const std::string& cuePath, const std::string& gameId) {
 	m_widgetRow.requestControllerUpdate();
 
 	// The controllers were plugged in before this console existed, so it never saw SDL announce them. Hand it the current players now.
-	syncGameControllers();
-	m_gameCuePath = cuePath;
+	m_session.syncControllers(m_gamepad);
 	m_state = AppState::GameRunning;
 	m_renderer.setClearColor(gameClearColor);
 
 	showGameInSwitcher(gameId);
 
 	std::cout << "Echo: Launching " << cuePath << std::endl;
+
+	recordPlayed(gameId);
+	updateWindowTitle();
 	return true;
-}
-
-
-void App::syncGameControllers() {
-	if (!m_game) return;
-
-	// Player 1 is port 1 and player 2 is port 2. A port with nobody on it gets 0, which leaves it without a host gamepad.
-	for (int port = 0; port < PlayStation::controllerPortCount; ++port) {
-		m_game->setController(port, m_gamepad.idForSlot(port + 1));
-	}
 }
 
 
@@ -637,12 +585,10 @@ void App::openControlCenter() {
 
 	// Over a running game this is a pause: the same bookkeeping as pauseGame(), but the game stays on screen. Over the dashboard there's nothing to pause.
 	if (m_state == AppState::GameRunning) {
-		commitPlaytime();
-		commitSaves();
-		m_audio.pause();
+		m_session.pause();
 	}
 
-	m_controlCenter.setDiscChangerVisible(m_game && m_playingDiscCuePaths.size() > 1);
+	m_controlCenter.setDiscChangerVisible(m_session.isLoaded() && m_session.discCuePaths().size() > 1);
 	m_controlCenter.open();
 }
 
@@ -656,7 +602,7 @@ void App::closeControlCenter(bool immediate) {
 	m_controlCenter.close(immediate);
 
 	// The game picks up where it stopped. (The overlay fades out over it, which is why that doesn't wait.)
-	if (wasOpen && m_state == AppState::GameRunning) m_audio.resume();
+	if (wasOpen && m_state == AppState::GameRunning) m_session.resume();
 }
 
 
@@ -717,8 +663,8 @@ void App::selectControlCenterItem() {
 
 std::vector<MenuRowInfo> App::discChangerRows() const {
 	std::vector<MenuRowInfo> rows;
-	for (int index = 0; index < static_cast<int>(m_playingDiscCuePaths.size()); ++index) {
-		if (m_playingDiscCuePaths[index] == m_gameCuePath) continue; // that disc is already in the console
+	for (int index = 0; index < static_cast<int>(m_session.discCuePaths().size()); ++index) {
+		if (m_session.discCuePaths()[index] == m_session.cuePath()) continue; // that disc is already in the console
 
 		rows.push_back({ MenuAction::SwitchDisc, "Disc " + std::to_string(index + 1), "", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, index });
 	}
@@ -806,9 +752,9 @@ void App::runControlCenterMenuAction(const MenuRowInfo& row) {
 
 // Same as Play Disc in the options menu: the console is closed and started again on the other disc, behind a fade
 void App::switchDisc(int discIndex) {
-	if (discIndex < 0 || discIndex >= static_cast<int>(m_playingDiscCuePaths.size())) return;
+	if (discIndex < 0 || discIndex >= static_cast<int>(m_session.discCuePaths().size())) return;
 
-	switchToDisc(m_playingDiscCuePaths[discIndex], m_playingGameId, m_playingGameName, m_playingDiscCuePaths);
+	switchToDisc(m_session.discCuePaths()[discIndex], m_session.gameId(), m_session.gameName(), m_session.discCuePaths());
 }
 
 
@@ -830,12 +776,7 @@ void App::switchToDisc(std::string cuePath, std::string gameId, std::string game
 		stopGame();
 		closeControlCenter(true);
 
-		if (startGame(cuePath, gameId)) {
-			m_playingGameName = gameName;
-			m_playingDiscCuePaths = discCuePaths;
-			recordPlayed(gameId);
-			updateWindowTitle();
-		}
+		startGame(cuePath, gameId, gameName, discCuePaths);
 	});
 }
 
@@ -845,7 +786,7 @@ std::vector<MenuRowInfo> App::switcherRows() const {
 
 	// The loaded game was played last, so it comes first in this order. One extra is asked for to make up for skipping it.
 	for (const std::string& id : m_library.recentlyPlayed(maxSwitcherGames + 1)) {
-		if (id == m_playingGameId) continue;
+		if (id == m_session.gameId()) continue;
 		if (rows.size() == maxSwitcherGames) break;
 
 		const GameInfo& info = m_library.at(id);
@@ -867,11 +808,8 @@ void App::showGameInSwitcher(const std::string& gameId) {
 void App::pauseGame() {
 	if (m_state != AppState::GameRunning) return;
 
-	commitPlaytime();
-	commitSaves();
-
-	// runFrame() simply stops being called, and the audio stops with it
-	m_audio.pause();
+	// runFrame() simply stops being called. The session writes the play time and the memory card, and pauses the audio.
+	m_session.pause();
 	m_state = AppState::GameIdle;
 	updateWindowTitle();
 	m_renderer.setClearColor(Renderer::defaultClearColor);
@@ -886,7 +824,7 @@ void App::pauseGame() {
 void App::resumeGame() {
 	if (m_state != AppState::GameIdle) return;
 
-	m_audio.resume();
+	m_session.resume();
 	m_state = AppState::GameRunning;
 	updateWindowTitle();
 	m_renderer.setClearColor(gameClearColor);
@@ -894,11 +832,8 @@ void App::resumeGame() {
 
 
 void App::stopGame() {
-	commitPlaytime();
-	commitSaves();
-	m_audio.close();
-	m_game.reset();
-	m_gameCuePath.clear();
+	// Writes the play time and the memory card, powers the console off and closes its audio
+	m_session.stop();
 	m_controlCenter.clearSwitcherArt();
 
 	m_state = AppState::Dashboard;
@@ -906,11 +841,7 @@ void App::stopGame() {
 
 	std::cout << "Echo: Game closed" << std::endl;
 
-	m_playingGameId.clear();
-	m_playingGameName.clear();
-	m_playingDiscCuePaths.clear();
 	updateWindowTitle();
-	m_pendingPlaySeconds = 0.0;
 }
 
 
@@ -978,13 +909,7 @@ void App::finishLaunch() {
 	m_launchTile = nullptr;
 	m_launchDim.setDrawOpacity(0.0f);
 
-	if (startGame(m_launchCuePath, gameId)) {
-		m_playingGameName = gameName;
-		m_playingDiscCuePaths = discCuePaths;
-		recordPlayed(gameId);
-		updateWindowTitle();
-	}
-	else m_state = AppState::Dashboard;
+	if (!startGame(m_launchCuePath, gameId, gameName, discCuePaths)) m_state = AppState::Dashboard;
 }
 
 
@@ -998,9 +923,6 @@ void App::applyPlayHistory() {
 
 
 void App::recordPlayed(const std::string& gameId) {
-	m_playingGameId = gameId;
-	m_pendingPlaySeconds = 0.0;
-
 	SDL_Time now = 0;
 	SDL_GetCurrentTime(&now); // nanoseconds since 1970
 	const int64_t timestamp = now / SDL_NS_PER_SECOND;
@@ -1013,32 +935,14 @@ void App::recordPlayed(const std::string& gameId) {
 	m_recentlyPlayedRow.build(m_library, m_rasterScale);
 }
 
-// Adds the time played since the last commit to the saved total and tells everything that shows it
-void App::commitPlaytime() {
-	const int64_t wholeSeconds = static_cast<int64_t>(m_pendingPlaySeconds);
-	if (m_playingGameId.empty() || wholeSeconds <= 0) return;
-
-	m_pendingPlaySeconds -= static_cast<double>(wholeSeconds); // the fraction carries over to the next commit
-
-	const int64_t total = m_userData.addTimePlayedSeconds(m_playingGameId, wholeSeconds);
+// The session counted play time. Add it to the saved total and tell everything that shows it.
+void App::onPlaytimeCommitted(const std::string& gameId, int64_t seconds) {
+	const int64_t total = m_userData.addTimePlayedSeconds(gameId, seconds);
 	m_userData.save();
 
-	m_library.setTimePlayedSeconds(m_playingGameId, total);
-	m_recentlyPlayedRow.setTimePlayedSeconds(m_playingGameId, total);
-	m_collectionGrid.setTimePlayedSeconds(m_playingGameId, total);
-}
-
-
-// Writes the console's memory card to disk if the game changed it. Safe to call at any time.
-void App::commitSaves() {
-	m_cardUnsavedSeconds = 0.0;
-	if (!m_game || m_playingGameId.empty()) return;
-
-	MemoryCard& card = m_game->getMemoryCard();
-	if (!card.hasUnsavedChanges()) return;
-
-	if (m_saveStore.saveCard(m_playingGameId, card.getImage(), MemoryCard::kImageSize)) card.markSaved();
-	else std::cout << "Echo: Could not save the memory card for " << m_playingGameId << std::endl;
+	m_library.setTimePlayedSeconds(gameId, total);
+	m_recentlyPlayedRow.setTimePlayedSeconds(gameId, total);
+	m_collectionGrid.setTimePlayedSeconds(gameId, total);
 }
 
 
@@ -1046,13 +950,13 @@ std::vector<MenuRowInfo> App::optionsMenuRows(const GameInfo& info) const {
 	std::vector<MenuRowInfo> rows;
 
 	const bool isMultiDisc = info.discs.size() > 1;
-	const bool isLoadedGame = m_game && m_playingGameId == info.id;
+	const bool isLoadedGame = m_session.isLoaded() && m_session.gameId() == info.id;
 
 	// Which disc of this game is in the console, or -1 when this game isn't the loaded one
 	int loadedDiscIndex = -1;
 	if (isLoadedGame) {
 		for (int index = 0; index < static_cast<int>(info.discs.size()); ++index) {
-			if (info.discs[index].cuePath == m_gameCuePath) loadedDiscIndex = index;
+			if (info.discs[index].cuePath == m_session.cuePath()) loadedDiscIndex = index;
 		}
 	}
 
@@ -1165,7 +1069,7 @@ void App::runOptionsAction(MenuAction action, int argument, GameTile* tile) {
 	switch (action) {
 	case MenuAction::CloseGame:
 		// The same thing Escape does while a game is running
-		if (m_game) stopGame();
+		if (m_session.isLoaded()) stopGame();
 		break;
 
 	case MenuAction::PlayDisc: {
@@ -1176,7 +1080,7 @@ void App::runOptionsAction(MenuAction action, int argument, GameTile* tile) {
 		const std::string cuePath = info.discs[argument].cuePath;
 
 		// Switching discs is a close followed by a launch. Nothing else is rebuilt in between, so the tile is still valid.
-		if (m_game) stopGame();
+		if (m_session.isLoaded()) stopGame();
 		beginLaunch(cuePath, tile);
 		break;
 	}
@@ -1280,15 +1184,15 @@ std::vector<SavesMenuEntry> App::savesMenuEntries(const std::vector<uint8_t>& im
 
 // The title shows the game's name only while the game owns the screen. On the dashboard (even with a game paused behind it) it is "Echo".
 void App::updateWindowTitle() {
-	const bool showGameName = m_state == AppState::GameRunning && !m_playingGameName.empty();
-	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_playingGameName.c_str() : "Echo");
+	const bool showGameName = m_state == AppState::GameRunning && !m_session.gameName().empty();
+	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_session.gameName().c_str() : "Echo");
 }
 
 
 void App::showCrashScreen(const std::string& message) {
 	std::cout << "FATAL: " << message << std::endl; // the console keeps the same line as before
 
-	const std::string gameName = m_playingGameName; // stopGame clears it
+	const std::string gameName = m_session.gameName(); // stopGame clears it
 
 	// Same teardown as closing the game: the play time up to the crash is saved, the audio closes, the console goes away
 	stopGame();

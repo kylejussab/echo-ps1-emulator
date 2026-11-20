@@ -12,6 +12,7 @@ add_executable(Echo
     src/app/App.cpp
     src/app/FocusManager.cpp
     src/app/GameAudio.cpp
+    src/app/GameSession.cpp
     src/app/Preferences.cpp
     src/app/SaveStore.cpp
     src/app/UserData.cpp

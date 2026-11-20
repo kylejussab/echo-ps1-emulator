@@ -1,0 +1,95 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include <SDL3/SDL.h>
+#include "app/GameAudio.h"
+#include "app/SaveStore.h"
+#include "core/PlayStation.h"
+
+class ControllerInput;
+
+// The game that is loaded, if there is one: the console, its sound, its memory card, and the time played.
+//
+// It knows nothing about the screen, the tiles, or which part of the app is showing. The app tells it what to do (start, pause, resume, stop,
+// run a frame) and asks it for the picture. The one thing it reports back on its own is play time, through setOnPlaytime(), so that
+// whoever remembers play time (the user data, the tiles that show it) can do it without the session having to know about any of them.
+//
+// A session holds at most one game. "Not loaded" is a normal state, not an error: isLoaded() says which.
+class GameSession {
+public:
+	// The store is where the game's memory card is loaded from and saved to. It belongs to the app, which shares it with the saves menu.
+	explicit GameSession(SaveStore& saveStore) : m_saveStore(saveStore) {}
+
+	// Called with the whole seconds played since the last call, whenever play time is written down: about once a minute while the game
+	// runs, when it is paused, and when it stops. The fraction of a second left over carries into the next call.
+	void setOnPlaytime(std::function<void(const std::string& gameId, int64_t seconds)> callback) { m_onPlaytime = std::move(callback); }
+
+	// Creates the console, powers it on with this disc, gives it the game's memory card and opens the audio.
+	// Returns false (and leaves nothing loaded) if a game is already loaded, or the BIOS or the disc can't be loaded.
+	// discCuePaths is every disc of the game, in order, and cuePath is the one that goes in the console.
+	// enhancements is how the console is set up for this game (the internal resolution, for example). The app decides it, because the app
+	// holds the settings; the session only hands it to the console.
+	bool start(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths,
+			   const EnhancementSettings& enhancements);
+
+	// Writes the play time and the memory card, then powers the console off and closes the audio. Safe to call with nothing loaded.
+	// This has to run before SDL_Quit, because the console's audio device and controllers use SDL (App's destructor does it).
+	void stop();
+
+	// For when the game stops being run but stays loaded (the control center, or the dashboard in front of it): writes the play time and the
+	// memory card, because nobody knows if the player will come back, and pauses the audio. runFrame() isn't called meanwhile.
+	void pause();
+	void resume();
+
+	// Runs one frame of the console, and queues its audio (which also paces it: see GameAudio::queue).
+	// deltaSeconds is the capped frame time; elapsedSeconds is the real gap since the last frame, which play time is counted from.
+	// Throws EmulatorFatalError when the console hits an error it can't continue from. The caller shows the crash screen and calls stop().
+	void runFrame(float deltaSeconds, double elapsedSeconds);
+
+	// The picture for the frame runFrame() just ran. Stays valid until the next runFrame() or displayFrame().
+	// (auto, so this header doesn't have to name the emulator's type for it.)
+	auto displayFrame() { return m_console->getDisplayFrame(); }
+
+	// Call once per frame, after the frame is drawn, with SDL_GetTicks() from before it started.
+	// With the audio running there is nothing to do, because the sound card paces the console. Without sound this waits out the rest of the frame.
+	void paceFrame(Uint64 frameStartMs);
+
+	// Hands the console's controller ports the gamepads holding player 1 and 2. Player N is port N, so the dashboard and the game always agree.
+	// Call it when a game starts and whenever gamepads come or go. Slots 3 to 8 wait until a multitap is emulated.
+	void syncControllers(const ControllerInput& gamepads);
+
+	bool isLoaded() const { return m_console != nullptr; }
+
+	// About the loaded game. All empty when nothing is loaded.
+	const std::string& gameId() const { return m_gameId; }
+	const std::string& gameName() const { return m_gameName; }
+	const std::string& cuePath() const { return m_cuePath; }                              // the disc that is in the console
+	const std::vector<std::string>& discCuePaths() const { return m_discCuePaths; }       // every disc of the game, in order
+
+private:
+	// Adds the time played since the last commit to the saved total, by reporting it through the callback
+	void commitPlaytime();
+
+	// Writes the console's memory card to disk if the game changed it. Safe to call at any time.
+	void commitSaves();
+
+	SaveStore& m_saveStore;
+
+	std::unique_ptr<PlayStation> m_console; // null when nothing is loaded
+	GameAudio m_audio;
+	std::vector<int16_t> m_audioScratch;
+
+	std::string m_gameId;
+	std::string m_gameName;
+	std::string m_cuePath;
+	std::vector<std::string> m_discCuePaths;
+
+	double m_pendingPlaySeconds = 0.0;    // played, but not yet reported through the callback
+	double m_cardUnsavedSeconds = 0.0;    // how long the console's memory card has held changes that aren't on disk yet
+
+	std::function<void(const std::string&, int64_t)> m_onPlaytime;
+};

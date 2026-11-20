@@ -31,9 +31,8 @@
 #include "input/GuideButton.h"
 #include "ui/components/ScreenFade.h"
 #include "app/FrameStats.h"
+#include "app/GameSession.h"
 
-
-class PlayStation;
 
 class App {
     public:
@@ -99,12 +98,11 @@ class App {
         void rebuildLibrary();
         void handleDroppedPath(const char* dropped);
 
-        // The game, in this process. Creates the console, powers it on and gives it the screen.
-        bool startGame(const std::string& cuePath, const std::string& gameId);
+        // The game, in this process. The session starts the console; this gives it the screen and makes the rest of the app aware of it.
+        bool startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths);
 
-        // Hands the console's controller ports the gamepads holding player 1 and 2. Player N is port N, so the dashboard and the game always agree.
-        // Slots 3 to 8 wait until a multitap is emulated.
-        void syncGameControllers();
+        // The session reports the time played here. It is added to the saved total and shown on the tiles.
+        void onPlaytimeCommitted(const std::string& gameId, int64_t seconds);
 
         // PS button: game <-> dashboard
         void toggleGame();
@@ -115,10 +113,9 @@ class App {
         void stopGame();
 
         AppState m_state = AppState::Dashboard;
-        std::unique_ptr<PlayStation> m_game; // null in the Dashboard state
-        std::string m_gameCuePath;           // which disc m_game is running
-        GameAudio m_audio;
-        std::vector<int16_t> m_audioScratch;
+
+        SaveStore m_saveStore; // where each game's memory card lives on disk. The session loads and saves the card; the saves menu edits it.
+        GameSession m_session{ m_saveStore }; // the loaded game: the console, its audio, its memory card and its play time. Not loaded in the Dashboard state.
 
         CrashScreen m_crashScreen{ m_renderer };
 		void stepCrash(float deltaSeconds);
@@ -173,22 +170,12 @@ class App {
         void applyPlayHistory();
 		void recordPlayed(const std::string& gameId);
 
-        void commitPlaytime();
-
-        SaveStore m_saveStore;
-		double m_cardUnsavedSeconds = 0.0; // how long the console's memory card has held changes that aren't on disk yet
-		void commitSaves();
-
-		std::string m_playingGameId;     // the game that is loaded, empty when none is
-		double m_pendingPlaySeconds = 0.0; // played, but not yet added to the saved total
-
-        std::string m_playingGameName;   // what the window title shows while the game is on screen
-	    void updateWindowTitle();
+        // The window title shows the game's name only while the game is on screen
+        void updateWindowTitle();
 
 
         ControlCenter m_controlCenter;
 
-        std::vector<std::string> m_playingDiscCuePaths; // every disc of the loaded game, in order
         void buildControlCenter();
 
         // The PS button. A tap toggles the control center, a hold toggles between the game and the dashboard (wired up in the constructor).
