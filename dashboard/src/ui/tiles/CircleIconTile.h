@@ -20,6 +20,9 @@ public:
 	// Jumps straight to the focused or idle look, with no easing. For when an owner reopens and shouldn't show last time's highlight.
 	void snapToFocus();
 
+	// The highlight is still easing on or off
+	bool isAnimating() const override;
+
 	// 0 when idle, 1 when focused, and in between while it eases. For things that should fade along with it, like a label.
 	float selectedAmount() const { return m_selectedAmount; }
 

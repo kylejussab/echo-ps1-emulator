@@ -70,6 +70,7 @@ public:
 	void build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) override;
 	void setRasterScale(float scale) override;
 	void update(float deltaSeconds) override;
+	float secondsUntilWake() const override; // the save icons flip through their frames on a clock
 	void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const override;
 
 private:

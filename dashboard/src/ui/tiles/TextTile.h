@@ -25,6 +25,7 @@ public:
 	float getOpacity() const { return m_opacity; }
 
 	void update(float deltaSeconds) override;
+	bool isAnimating() const override { return m_opacity != m_targetOpacity; } // a fade is on its way
 
 	// Makes the tile (and its background) at least this wide, in design units. The text stays left aligned. 0 means no minimum.
 	TextTile* setMinWidth(float minWidth);

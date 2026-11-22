@@ -21,8 +21,11 @@ public:
 	// Both the press and the release are swallowed.
 	bool handleEvent(const SDL_Event& event);
 
-	// Call once per frame, so a hold fires on time
-	void update();
+	// Call every pass of the main loop, so a hold fires on time. Returns true when it just fired.
+	bool update();
+
+	// Seconds until a hold would fire (0 if it is due). Infinity when the button isn't down, or the hold already fired.
+	float secondsUntilHold() const;
 
 private:
 	void pressed(SDL_JoystickID source);

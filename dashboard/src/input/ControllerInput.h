@@ -23,6 +23,9 @@ public:
     // Call once per frame. Returns a direction each time a held d-pad/stick direction repeats.
 	NavInput update(float deltaSeconds);
 
+	// True while a direction is held. The repeat timer counts frame times, so frames have to keep coming for as long as it runs.
+	bool isHolding() const { return held != NavInput::None; }
+
 	// delay: how long you hold before it starts repeating. interval: time between repeats after that.
 	void setRepeat(float delaySeconds, float intervalSeconds) {
 		repeatDelay = delaySeconds;

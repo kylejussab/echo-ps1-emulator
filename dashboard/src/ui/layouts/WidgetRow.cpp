@@ -1,4 +1,6 @@
 #include "ui/layouts/WidgetRow.h"
+#include <algorithm>
+#include <limits>
 
 void WidgetRow::build(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource) {
 	clear();
@@ -37,6 +39,21 @@ void WidgetRow::clear() {
 
 void WidgetRow::update(float deltaSeconds) {
 	for (auto& tile : m_tiles) tile->update(deltaSeconds);
+}
+
+
+bool WidgetRow::isAnimating() const {
+	for (const auto& tile : m_tiles) {
+		if (tile->isAnimating()) return true;
+	}
+	return false;
+}
+
+
+float WidgetRow::secondsUntilWake() const {
+	float wake = std::numeric_limits<float>::infinity();
+	for (const auto& tile : m_tiles) wake = std::min(wake, tile->secondsUntilWake());
+	return wake;
 }
 
 void WidgetRow::draw(Renderer::Frame& frame) {

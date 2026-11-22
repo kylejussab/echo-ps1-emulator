@@ -1,4 +1,5 @@
 #include "input/GuideButton.h"
+#include <limits>
 
 // Holding the button this long is a hold. A shorter press is a tap.
 static constexpr Uint64 holdNs = 500 * SDL_NS_PER_MS;
@@ -33,12 +34,21 @@ bool GuideButton::handleEvent(const SDL_Event& event) {
 }
 
 
-void GuideButton::update() {
-	if (!m_held || m_holdFired) return;
-	if (SDL_GetTicksNS() - m_pressedNs < holdNs) return;
+bool GuideButton::update() {
+	if (!m_held || m_holdFired) return false;
+	if (SDL_GetTicksNS() - m_pressedNs < holdNs) return false;
 
 	m_holdFired = true;
 	if (m_onHold) m_onHold();
+	return true;
+}
+
+
+float GuideButton::secondsUntilHold() const {
+	if (!m_held || m_holdFired) return std::numeric_limits<float>::infinity();
+
+	const Uint64 heldNs = SDL_GetTicksNS() - m_pressedNs;
+	return heldNs >= holdNs ? 0.0f : static_cast<float>(holdNs - heldNs) / 1.0e9f;
 }
 
 

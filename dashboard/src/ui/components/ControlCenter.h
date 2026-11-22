@@ -65,6 +65,9 @@ public:
 	bool isVisible() const { return m_progress > 0.0f; }
 
 	void update(float deltaSeconds);
+
+	// Opening, closing, or the highlight easing onto another icon
+	bool isAnimating() const;
 	void draw(Renderer::Frame& frame);
 
 

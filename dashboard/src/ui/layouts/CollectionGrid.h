@@ -20,6 +20,7 @@ public:
 	void clear();
 
 	void update(float deltaSeconds);
+	bool isAnimating() const; // a tile is still easing into place, or a title is fading
 	void draw(Renderer::Frame& frame);
 
 	// Re-rasterizes labels and headers after the window size changed

@@ -23,6 +23,7 @@ public:
 
 	void build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) override;
 	void update(float deltaSeconds) override;
+	float secondsUntilWake() const override; // when the icon flips to its next frame
 	void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const override;
 
 private:
@@ -36,7 +37,7 @@ private:
 
 	std::vector<SDL_GPUTexture*> m_textures; // one per frame
 	int m_currentFrame = 0;
-	float m_frameTimer = 0.0f;
+	Uint64 m_nextFrameNs = 0; // when the icon flips to its next frame, by the wall clock. 0 until it has been updated.
 
 	SDL_GPUGraphicsPipeline* m_pipeline;
 	SDL_GPUSampler* m_sampler;

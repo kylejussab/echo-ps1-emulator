@@ -98,6 +98,17 @@ void CollectionGrid::update(float deltaSeconds) {
 	updateHeaders();
 }
 
+
+bool CollectionGrid::isAnimating() const {
+	for (const auto& tile : m_tiles) {
+		if (tile->isAnimating()) return true;
+	}
+	for (const Header& header : m_headers) {
+		if (header.tile->isAnimating()) return true;
+	}
+	return false;
+}
+
 void CollectionGrid::draw(Renderer::Frame& frame) {
 	for (Header& header : m_headers) frame.draw(*header.tile);
 	for (auto& tile : m_tiles) frame.draw(*tile);

@@ -3,6 +3,7 @@
 #include "gfx/GPUTexture.h"
 #include <SDL3_image/SDL_image.h>
 #include <algorithm>
+#include <chrono>
 #include <iostream>
 
 namespace {
@@ -15,6 +16,7 @@ constexpr float fadeOutSeconds = 0.2f;
 constexpr float fadeInSeconds = 0.2f;
 
 constexpr float landDelaySeconds = 0.3f; // how long the selection must stay on a game before its background replaces the current one
+constexpr float prefetchAfterSeconds = 0.1f; // how long it must stay before the image starts being read: scrolling past a game costs nothing
 
 constexpr float creditLeft = 120.0f;
 constexpr float creditBottom = 50.0f;
@@ -48,10 +50,18 @@ GameBackground::GameBackground(SDL_GPUDevice* device, SDL_GPUGraphicsPipeline* r
 {
 	m_creditLabel = std::make_unique<TextTile>(0.0f, 0.0f, textPipeline, sampler);
 	m_creditLabel->setMaxWidth(creditMaxWidth)->setBackgroundColor(SDL_FColor{ 0.0f, 0.0f, 0.0f, 0.0f });
+
+	if (const char* basePath = SDL_GetBasePath()) m_basePath = basePath;
 }
 
 
 GameBackground::~GameBackground() {
+	// A decode that is still running owns a surface. Wait for the thread to finish, so it is gone before this object is.
+	if (m_jobRunning) {
+		LoadedBackground leftover = m_job.get();
+		if (leftover.surface) SDL_DestroySurface(leftover.surface);
+	}
+	discardReady();
 	releaseTexture();
 }
 
@@ -71,13 +81,28 @@ void GameBackground::setGame(const std::string& gameId) {
 
 
 void GameBackground::update(float deltaSeconds) {
+	// The frame after a swap includes the time the swap took (the upload to the GPU). That isn't fade time.
+	if (m_skipNextDelta) {
+		deltaSeconds = 0.0f;
+		m_skipNextDelta = false;
+	}
+
+	pollLoad();
+
 	const bool swapPending = (m_wantedGameId != m_shownGameId);
 	if (swapPending) m_dwellSeconds += deltaSeconds;
+
+	// Once the selection has rested on a game for a moment, start reading its image on the worker thread. The wait before the swap,
+	// and the fade-out, are long enough to hide it.
+	if (swapPending && !m_wantedGameId.empty() && m_dwellSeconds >= prefetchAfterSeconds && !m_jobRunning && !isReadyFor(m_wantedGameId)) {
+		startLoad(m_wantedGameId);
+	}
 
 	if (swapPending && m_dwellSeconds >= landDelaySeconds) {
 		// Stayed on the tile long enough. Fade the current image out, and swap once it is gone.
 		m_fade = std::max(m_fade - deltaSeconds / fadeOutSeconds, 0.0f);
-		if (m_fade <= 0.0f) swapTo(m_wantedGameId);
+		// If the image isn't decoded yet, wait here, faded out, until it is. That costs a moment of nothing but no stall.
+		if (m_fade <= 0.0f && isReadyFor(m_wantedGameId)) swapTo(m_wantedGameId);
 	}
 	else if (m_texture) {
 		// Nothing to change yet, or the selection moved on again before the wait was over. What is showing stays, or comes back.
@@ -91,17 +116,45 @@ void GameBackground::update(float deltaSeconds) {
 }
 
 
-// Loads the game's image if it has one. Runs while the screen shows nothing of the old image, so a slow decode is hidden.
+bool GameBackground::isAnimating() const {
+	// A different game was asked for: the dwell is running, or the image is fading out before the swap
+	if (m_wantedGameId != m_shownGameId) return true;
+
+	// Fading the current image in. (A game with no image never fades: there is no texture, and it stays at nothing.)
+	return m_texture && m_fade < 1.0f;
+}
+
+
+// Switches to the game's image. Runs while the screen shows nothing of the old image, and only once the worker thread has decoded the
+// new one (see isReadyFor), so the only work left here is the upload to the GPU.
 void GameBackground::swapTo(const std::string& gameId) {
 	releaseTexture();
 	m_hasCredit = false;
 	m_shownGameId = gameId;
-	if (gameId.empty()) return;
+	m_skipNextDelta = true; // see update()
 
-	const char* basePath = SDL_GetBasePath();
-	if (!basePath) return;
+	if (gameId.empty() || !m_hasReady || m_readyGameId != gameId) return;
 
-	const std::string pathWithoutExtension = std::string(basePath) + backgroundFolder + "/" + gameId;
+	// The worker thread has already decoded it. All that is left is the upload.
+	LoadedBackground loaded = m_ready;
+	m_ready = LoadedBackground();
+	m_hasReady = false;
+
+	if (loaded.surface) {
+		if (uploadTexture(loaded.surface)) {
+			m_creditText = loaded.credit;
+			buildCredit();
+		}
+		SDL_DestroySurface(loaded.surface);
+	}
+}
+
+
+GameBackground::LoadedBackground GameBackground::readFromDisk(std::string basePath, std::string gameId) {
+	LoadedBackground result;
+	if (basePath.empty() || gameId.empty()) return result;
+
+	const std::string pathWithoutExtension = basePath + backgroundFolder + "/" + gameId;
 
 	for (const char* extension : imageExtensions) {
 		const std::string path = pathWithoutExtension + extension;
@@ -109,35 +162,73 @@ void GameBackground::swapTo(const std::string& gameId) {
 		SDL_PathInfo pathInfo;
 		if (!SDL_GetPathInfo(path.c_str(), &pathInfo)) continue; // no such file, so the game has no background
 
-		if (loadTexture(path)) {
-			m_creditText = readFirstLine(pathWithoutExtension + ".txt");
-			buildCredit();
-			return;
+		SDL_Surface* loadedSurface = IMG_Load(path.c_str());
+		if (!loadedSurface) {
+			result.error = "Failed to load background " + path + ": " + SDL_GetError();
+			continue;
 		}
+
+		SDL_Surface* surface = SDL_ConvertSurface(loadedSurface, SDL_PIXELFORMAT_RGBA32);
+		SDL_DestroySurface(loadedSurface);
+		if (!surface) continue;
+
+		result.surface = surface;
+		result.credit = readFirstLine(pathWithoutExtension + ".txt");
+		result.error.clear();
+		return result;
+	}
+
+	return result;
+}
+
+
+void GameBackground::pollLoad() {
+	if (!m_jobRunning) return;
+	if (m_job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+
+	LoadedBackground loaded = m_job.get();
+	m_jobRunning = false;
+
+	if (!loaded.error.empty()) std::cout << loaded.error << std::endl;
+
+	// Only the game that is wanted now is worth keeping: the selection may have moved on while the worker was busy
+	if (m_jobGameId == m_wantedGameId) {
+		discardReady();
+		m_ready = loaded;
+		m_readyGameId = m_jobGameId;
+		m_hasReady = true;
+	}
+	else if (loaded.surface) {
+		SDL_DestroySurface(loaded.surface);
 	}
 }
 
 
-bool GameBackground::loadTexture(const std::string& path) {
-	SDL_Surface* loadedSurface = IMG_Load(path.c_str());
-	if (!loadedSurface) {
-		std::cout << "Failed to load background " << path << ": " << SDL_GetError() << std::endl;
-		return false;
-	}
+void GameBackground::startLoad(const std::string& gameId) {
+	m_jobGameId = gameId;
+	m_jobRunning = true;
+	m_job = std::async(std::launch::async, &GameBackground::readFromDisk, m_basePath, gameId);
+}
 
-	SDL_Surface* surface = SDL_ConvertSurface(loadedSurface, SDL_PIXELFORMAT_RGBA32);
-	SDL_DestroySurface(loadedSurface);
-	if (!surface) return false;
 
+bool GameBackground::isReadyFor(const std::string& gameId) const {
+	return gameId.empty() || (m_hasReady && m_readyGameId == gameId);
+}
+
+
+void GameBackground::discardReady() {
+	if (m_hasReady && m_ready.surface) SDL_DestroySurface(m_ready.surface);
+	m_ready = LoadedBackground();
+	m_hasReady = false;
+}
+
+
+bool GameBackground::uploadTexture(SDL_Surface* surface) {
 	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_device);
-	if (!uploadCmd) {
-		SDL_DestroySurface(surface);
-		return false;
-	}
+	if (!uploadCmd) return false;
 
 	SDL_GPUTexture* texture = createTextureFromSurface(m_device, uploadCmd, surface);
 	SDL_SubmitGPUCommandBuffer(uploadCmd);
-	SDL_DestroySurface(surface);
 	if (!texture) return false;
 
 	m_texture = texture;

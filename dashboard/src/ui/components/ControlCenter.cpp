@@ -228,6 +228,23 @@ void ControlCenter::update(float deltaSeconds) {
 }
 
 
+bool ControlCenter::isAnimating() const {
+	// Closed and gone: update() does nothing, so nothing can be moving. (Asking the icons anyway could report a half-finished
+	// highlight that nothing will ever finish.)
+	if (!m_open && m_progress <= 0.0f) return false;
+
+	// Fading in or out
+	if (m_open ? m_progress != 1.0f : m_progress > 0.0f) return true;
+
+	// The highlight easing onto the selected icon and off the one that was left.
+	// m_switcherArt is deliberately not asked: it is never updated, so it never settles.
+	for (const Entry& entry : m_entries) {
+		if (entry.icon->isAnimating()) return true;
+	}
+	return false;
+}
+
+
 // Idle: clear circle, white icon, faint border. Selected: white circle, black icon, solid border. Everything in between while it fades.
 void ControlCenter::applyVisuals() {
 	const float shown = smoothstep(m_progress);

@@ -20,6 +20,8 @@ public:
 	void build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) override;
 	void setRasterScale(float scale) override;
 	void update(float deltaSeconds) override;
+	bool isAnimating() const override;
+	float secondsUntilWake() const override;
 	void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const override;
 
 protected:
@@ -47,6 +49,6 @@ private:
 
 	float m_rasterScale = 1.0f;
 	float m_updateInterval = 0.0f;
-	float m_updateTimer = 0.0f;
+	Uint64 m_nextRefreshNs = 0; // when the next periodic refresh is due, by the wall clock. 0 until the first update.
 	bool m_updatePending = true; // so the first update() fills the widget in before it is ever drawn
 };

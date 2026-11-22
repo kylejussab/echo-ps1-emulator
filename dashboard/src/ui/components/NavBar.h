@@ -19,6 +19,7 @@ public:
 	void clear();
 
 	void update(float deltaSeconds);
+	bool isAnimating() const; // a tab icon's highlight is easing
 	void draw(Renderer::Frame& frame);
 	void setRasterScale(float rasterScale);
 

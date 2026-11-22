@@ -299,6 +299,15 @@ void SavesMenuTile::update(float deltaSeconds) {
 }
 
 
+float SavesMenuTile::secondsUntilWake() const {
+	float wake = std::numeric_limits<float>::infinity();
+	for (const Row& row : m_rows) {
+		if (row.saveIcon) wake = std::min(wake, row.saveIcon->secondsUntilWake());
+	}
+	return wake;
+}
+
+
 void SavesMenuTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth, float designHeight) const {
 	Tile::Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 

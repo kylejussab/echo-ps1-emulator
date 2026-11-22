@@ -29,7 +29,7 @@ SaveIconTile* SaveIconTile::setIcon(const std::array<uint16_t, 16>& palette, con
 	m_palette = palette;
 	m_frames = frames;
 	m_currentFrame = 0;
-	m_frameTimer = 0.0f;
+	m_nextFrameNs = 0;
 	return this;
 }
 
@@ -98,14 +98,33 @@ void SaveIconTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadC
 }
 
 
-void SaveIconTile::update(float deltaSeconds) {
+void SaveIconTile::update(float) {
 	if (m_textures.size() < 2) return;
 
-	m_frameTimer += deltaSeconds;
-	if (m_frameTimer >= frameSeconds) {
-		m_frameTimer -= frameSeconds;
-		m_currentFrame = (m_currentFrame + 1) % static_cast<int>(m_textures.size());
+	// On the wall clock, not on frame times: the app only draws a frame when something changes, so between flips there are no frames to count
+	const Uint64 now = SDL_GetTicksNS();
+	const Uint64 frameNs = static_cast<Uint64>(frameSeconds * 1.0e9f);
+
+	if (m_nextFrameNs == 0) {
+		m_nextFrameNs = now + frameNs; // the clock starts now
+		return;
 	}
+	if (now < m_nextFrameNs) return;
+
+	m_currentFrame = (m_currentFrame + 1) % static_cast<int>(m_textures.size());
+
+	m_nextFrameNs += frameNs;
+	if (m_nextFrameNs <= now) m_nextFrameNs = now + frameNs; // it fell behind (the menu was closed for a while): don't catch up
+}
+
+
+float SaveIconTile::secondsUntilWake() const {
+	if (m_textures.size() < 2) return std::numeric_limits<float>::infinity(); // one picture: nothing to flip
+
+	if (m_nextFrameNs == 0) return 0.0f; // it needs one frame to start its clock
+
+	const Uint64 now = SDL_GetTicksNS();
+	return m_nextFrameNs > now ? static_cast<float>(m_nextFrameNs - now) / 1.0e9f : 0.0f;
 }
 
 

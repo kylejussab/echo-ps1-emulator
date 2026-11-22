@@ -22,6 +22,10 @@ public:
 	void clear();
 
 	void update(float deltaSeconds);
+
+	// A tile is still easing into place, or the featured title, its play time or its "suspended" label is still on its way
+	// (see updateFeaturedTitle: those happen in stages, one after the other)
+	bool isAnimating() const;
 	void draw(Renderer::Frame& frame);
 
 	// Re-rasterizes the title after the window size changed
@@ -57,6 +61,16 @@ private:
 	void layoutTiles(bool animate);
 	void select(size_t index);
 	void updateFeaturedTitle();
+
+	// What the featured title, its play time and its "suspended" label are heading for right now.
+	// updateFeaturedTitle() fades toward these and isAnimating() asks whether anything is still on its way, so both read them from one place.
+	struct FeaturedTargets {
+		bool showTitle = false;
+		std::string playtime;     // the play time text that belongs on screen
+		bool showPlaytime = false;
+		bool showSuspended = false;
+	};
+	FeaturedTargets featuredTargets() const;
 	void applyOpacity();
 
 	Renderer& m_renderer;

@@ -30,7 +30,7 @@
 #include "ui/tiles/SavesMenuTile.h"
 #include "input/GuideButton.h"
 #include "ui/components/ScreenFade.h"
-#include "app/FrameStats.h"
+#include "app/FrameScheduler.h"
 #include "app/GameSession.h"
 
 
@@ -68,10 +68,18 @@ class App {
 
         bool m_isRunning = false;
         Uint64 m_lastFrameNs = 0;
-        FrameStats m_frameStats; // prints how many frames are drawn when ECHO_FRAME_STATS is set; see FrameStats.h
+
+        // Drawing only when something changes, instead of on every pass of the loop. FrameScheduler has the rules; run() uses them.
+        FrameScheduler m_scheduler;
+        bool m_drewFrame = false;                  // set by the step functions through frameDrawn(): the step really drew
+        void frameDrawn();
+        const char* animatingComponent() const;    // what is still moving on the screen that is up (a name), or nullptr
+        float nextWakeSeconds() const;             // seconds until something that runs on a clock needs a frame; infinity if nothing does
+        float frameIntervalSeconds() const;        // how long one frame lasts on the display the window is on
+        int waitTimeoutMs() const;                 // how long run() may sleep for an event, in ms; -1 is for as long as it takes
 
         void rebuildRasterTiles();
-        void applyPendingRasterRebuild(); // run() calls it every frame; it only does something after a resize has settled
+        bool applyPendingRasterRebuild(); // run() calls it every pass; it only does something after a resize has settled, and says whether it did
 
         float m_rasterScale = 1.0f;
         Uint64 m_rasterRebuildAt = 0;
@@ -79,7 +87,8 @@ class App {
         std::unique_ptr<GameBackground> m_background; // created in buildUI(), because it needs the renderer's pipelines
 
         // One event loop for everything. Decides where each event goes based on m_state.
-        void handleEvent(const SDL_Event& event);
+        // Returns why the event needs a frame drawn, or nullptr when it can't have changed anything on screen (a stick drifting, the mouse moving).
+        const char* handleEvent(const SDL_Event& event);
 
         // One frame of each kind of screen
         // run() works out the time since the last frame once and hands it down: deltaSeconds is capped, for animation;

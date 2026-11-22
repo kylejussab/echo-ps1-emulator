@@ -3,6 +3,7 @@
 #include "ui/tiles/Tile.h"
 #include <string>
 #include "ui/tiles/TextTile.h"
+#include <future>
 #include <memory>
 
 // The picture behind the Recently Played tab: the featured game's background image with a dark layer over it.
@@ -19,6 +20,9 @@ public:
 	void setOpacity(float opacity) { m_visibility = opacity; }
 
 	void update(float deltaSeconds) override;
+
+	// Waiting out the dwell before a swap, or fading an image out or in
+	bool isAnimating() const override;
 	void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const override;
 
     void setCreditFont(const std::string& fontPath, int fontSize);
@@ -26,7 +30,24 @@ public:
 
 private:
 	void swapTo(const std::string& gameId);
-	bool loadTexture(const std::string& path);
+
+	// What a worker thread makes for one game: its image decoded, and its credit read from disk
+	struct LoadedBackground {
+		SDL_Surface* surface = nullptr; // RGBA32. Null when the game has no image, or it wouldn't load.
+		std::string credit;
+		std::string error;              // set when an image file was there but couldn't be read
+	};
+
+	// Decoding an image takes tens of milliseconds, and doing that between two frames shows as a hitch in the fade, so it happens on a worker
+	// thread instead: it starts once the selection has rested on a game for a moment, and is long done by the time the fade needs it.
+	// Only the upload to the GPU is left for the main thread. This runs on the worker thread, so it touches nothing of this object.
+	static LoadedBackground readFromDisk(std::string basePath, std::string gameId);
+
+	void pollLoad();                              // takes in the decode if the worker thread has finished
+	void startLoad(const std::string& gameId);
+	bool isReadyFor(const std::string& gameId) const; // can swapTo() show this game without waiting for anything?
+	void discardReady();
+	bool uploadTexture(SDL_Surface* surface);
 	void releaseTexture();
 
 	SDL_GPUDevice* m_device;
@@ -34,6 +55,15 @@ private:
 	SDL_GPUGraphicsPipeline* m_imagePipeline;
 	SDL_GPUSampler* m_sampler;
 	SDL_GPUTexture* m_texture = nullptr;
+
+	std::string m_basePath;                    // the executable's folder, looked up here because the worker thread needs it
+	std::future<LoadedBackground> m_job;       // the decode running on the worker thread. At most one at a time.
+	std::string m_jobGameId;
+	bool m_jobRunning = false;
+	LoadedBackground m_ready;                  // a finished decode, waiting for its swap
+	std::string m_readyGameId;
+	bool m_hasReady = false;
+	bool m_skipNextDelta = false;              // the frame after a swap includes the time the swap took
 
 	std::string m_wantedGameId; // what the dashboard asked for
 	std::string m_shownGameId;  // the game whose image is loaded (m_texture is null if it has none)

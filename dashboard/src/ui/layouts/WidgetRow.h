@@ -17,6 +17,8 @@ public:
 	void clear();
 
 	void update(float deltaSeconds);
+	bool isAnimating() const;
+	float secondsUntilWake() const; // the widgets refresh themselves on a clock
 	void draw(Renderer::Frame& frame);
 	void setRasterScale(float rasterScale);
 

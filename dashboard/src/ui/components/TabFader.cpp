@@ -31,6 +31,13 @@ void TabFader::update(float deltaSeconds) {
 	                      deltaSeconds / (outgoingGone ? fadeInSeconds : fadeOutSeconds));
 }
 
+
+bool TabFader::isAnimating() const {
+	// moveToward() lands exactly on its target, so a tab is either there or still on its way
+	const bool recent = (m_active == Tab::RecentlyPlayed);
+	return m_recentlyPlayedOpacity != (recent ? 1.0f : 0.0f) || m_collectionOpacity != (recent ? 0.0f : 1.0f);
+}
+
 float TabFader::opacity(Tab tab) const {
 	return tab == Tab::RecentlyPlayed ? m_recentlyPlayedOpacity : m_collectionOpacity;
 }

@@ -1,4 +1,5 @@
 #include "ui/tiles/WidgetTile.h"
+#include <algorithm>
 #include "ui/tiles/TextTile.h"
 
 WidgetTile::WidgetTile(float x_, float y_, float width_, float height_, SDL_GPUGraphicsPipeline* rectanglePipeline)
@@ -22,10 +23,16 @@ void WidgetTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd
 }
 
 void WidgetTile::update(float deltaSeconds) {
+	// The refresh timer runs on the wall clock, not on frame times: the app doesn't draw frames while nothing is moving,
+	// so adding up frame times would never get to the interval.
 	if (m_updateInterval > 0.0f) {
-		m_updateTimer += deltaSeconds;
-		if (m_updateTimer >= m_updateInterval) {
-			m_updateTimer = 0.0f;
+		const Uint64 now = SDL_GetTicksNS();
+		const Uint64 intervalNs = static_cast<Uint64>(m_updateInterval * 1.0e9f);
+		if (m_nextRefreshNs == 0) {
+			m_nextRefreshNs = now + intervalNs;
+		}
+		else if (now >= m_nextRefreshNs) {
+			m_nextRefreshNs = now + intervalNs;
 			m_updatePending = true;
 		}
 	}
@@ -51,6 +58,29 @@ void WidgetTile::update(float deltaSeconds) {
 	}
 
 	layoutChildren();
+}
+
+
+bool WidgetTile::isAnimating() const {
+	for (const auto& child : m_children) {
+		if (child->isAnimating()) return true;
+	}
+	return false;
+}
+
+
+float WidgetTile::secondsUntilWake() const {
+	// A refresh that is waiting for its turn. It can only run once build() has, because refresh() needs the GPU device.
+	if (m_updatePending && m_device) return 0.0f;
+
+	float wake = std::numeric_limits<float>::infinity();
+	for (const auto& child : m_children) wake = std::min(wake, child->secondsUntilWake());
+
+	if (m_updateInterval > 0.0f && m_nextRefreshNs != 0) {
+		const Uint64 now = SDL_GetTicksNS();
+		wake = std::min(wake, m_nextRefreshNs > now ? static_cast<float>(m_nextRefreshNs - now) / 1.0e9f : 0.0f);
+	}
+	return wake;
 }
 
 void WidgetTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth, float designHeight) const {

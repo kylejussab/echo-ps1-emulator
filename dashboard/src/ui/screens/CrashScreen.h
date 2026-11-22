@@ -18,6 +18,7 @@ public:
 	void clear();
 
 	void update(float deltaSeconds);
+	bool isAnimating() const; // the text is still fading in
 	void draw(Renderer::Frame& frame);
 	void setRasterScale(float rasterScale);
 

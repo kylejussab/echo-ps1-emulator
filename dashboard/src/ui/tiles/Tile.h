@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <limits>
 
 class Tile {
     public:
@@ -48,6 +49,14 @@ class Tile {
         virtual void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const;
 
         virtual void update(float deltaSeconds) {}
+
+        // True while this tile is still moving, fading or easing toward something. The app keeps drawing frames while anything is,
+        // and goes back to sleep when nothing is. Tiles that never animate leave it alone.
+        virtual bool isAnimating() const { return false; }
+
+        // For tiles that change on a clock rather than by moving (an icon that flips through frames, a widget that refreshes every few seconds):
+        // the seconds until the tile next needs a frame drawn. Infinity, the default, means never.
+        virtual float secondsUntilWake() const { return std::numeric_limits<float>::infinity(); }
 
 
         virtual void setFocused(bool focused_) { focused = focused_; }

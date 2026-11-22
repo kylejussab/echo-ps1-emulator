@@ -256,11 +256,6 @@ void RecentlyPlayedRow::updateFeaturedTitle() {
 		m_titleShownIndex = m_selectedIndex;
 	}
 
-	const bool settled = std::all_of(m_tiles.begin(), m_tiles.end(),
-	                                 [](const std::unique_ptr<GameTile>& tile) { return tile->isSettled(); });
-	const bool showTitle = settled && m_titleShownIndex == m_selectedIndex && m_opacity >= 1.0f;
-
-
 	// The play time belongs to the game whose title is on screen right now
 	const std::string playtime = formatTimePlayed(m_tiles[m_titleShownIndex]->getTimePlayedSeconds());
 
@@ -275,7 +270,9 @@ void RecentlyPlayedRow::updateFeaturedTitle() {
 	m_playtimeIcon->setPosition(featuredTitleX, featuredTitleY + 47.5f)->setDrawOpacity(0.5f);
 	m_playtimeText->setPosition(featuredTitleX + 30.0f, featuredTitleY + 45.0f)->setDrawOpacity(0.5f);
 
-	const bool showPlaytime = showTitle && !playtime.empty() && playtime == m_playtimeShownText;
+	const FeaturedTargets want = featuredTargets();
+	const bool showTitle = want.showTitle;
+	const bool showPlaytime = want.showPlaytime;
 	m_playtimeText->fadeTo(showPlaytime ? 1.0f : 0.0f, showPlaytime ? titleFadeInSeconds : titleFadeOutSeconds);
 
 	m_featuredTitle->fadeTo(showTitle ? 1.0f : 0.0f, showTitle ? titleFadeInSeconds : titleFadeOutSeconds);
@@ -285,6 +282,46 @@ void RecentlyPlayedRow::updateFeaturedTitle() {
 	const float suspendedY = featuredTitleY + 10.0f;
 	m_suspendedText->setPosition(suspendedX, suspendedY)->setDrawOpacity(0.2f);
 
-	const bool showSuspended = showTitle && m_isSuspended;
+	const bool showSuspended = want.showSuspended;
 	m_suspendedText->fadeTo(showSuspended ? 1.0f : 0.0f, showSuspended ? titleFadeInSeconds : titleFadeOutSeconds);
+}
+
+
+RecentlyPlayedRow::FeaturedTargets RecentlyPlayedRow::featuredTargets() const {
+	FeaturedTargets want;
+
+	const bool settled = std::all_of(m_tiles.begin(), m_tiles.end(),
+									 [](const std::unique_ptr<GameTile>& tile) { return tile->isSettled(); });
+	want.showTitle = settled && m_titleShownIndex == m_selectedIndex && m_opacity >= 1.0f;
+
+	// The play time belongs to the game whose title is on screen right now
+	want.playtime = formatTimePlayed(m_tiles[m_titleShownIndex]->getTimePlayedSeconds());
+
+	want.showPlaytime = want.showTitle && !want.playtime.empty() && want.playtime == m_playtimeShownText;
+	want.showSuspended = want.showTitle && m_isSuspended;
+	return want;
+}
+
+
+bool RecentlyPlayedRow::isAnimating() const {
+	for (const auto& tile : m_tiles) {
+		if (tile->isAnimating()) return true;
+	}
+
+	if (!m_featuredTitle || m_tiles.empty()) return false;
+
+	// The title and the play time only change their text while they are invisible, so a text that is waiting for its turn is still on its way
+	if (m_titleShownIndex != m_selectedIndex) return true;
+	const FeaturedTargets want = featuredTargets();
+	if (!want.playtime.empty() && want.playtime != m_playtimeShownText) return true;
+
+	// A fade that is running...
+	if (m_featuredTitle->isAnimating() || m_playtimeText->isAnimating() || m_suspendedText->isAnimating()) return true;
+
+	// ...and one that hasn't started yet, because what it should be heading for changed since the last update()
+	if (m_featuredTitle->getOpacity() != (want.showTitle ? 1.0f : 0.0f)) return true;
+	if (m_playtimeText->getOpacity() != (want.showPlaytime ? 1.0f : 0.0f)) return true;
+	if (m_suspendedText->getOpacity() != (want.showSuspended ? 1.0f : 0.0f)) return true;
+
+	return false;
 }

@@ -33,6 +33,9 @@ public:
 
     bool isSettled() const;
 
+    // Still easing toward its target, or fading its label. (isSettled() is narrower: it ignores the border, and the label.)
+    bool isAnimating() const override;
+
     // Gives the tile a title label inside its own bounds, bottom left. Long titles are cut with an ellipsis.
 	void setLabel(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler, const std::string& fontPath, int fontSize);
 

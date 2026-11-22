@@ -88,6 +88,18 @@ bool GameTile::isSettled() const {
 }
 
 
+bool GameTile::isAnimating() const {
+	// A driven tile is moved by whoever drives it (the launch animation), so its own easing doesn't count.
+	// approach() snaps exactly onto the target when it gets close, so == is reliable here.
+	if (!driven && (x != targetX || y != targetY || width != targetWidth || height != targetHeight || borderWidth != targetBorderWidth)) return true;
+
+	// The label fades in and out on its own
+	if (label && labelAlpha != (labelVisible ? 1.0f : 0.0f)) return true;
+
+	return false;
+}
+
+
 
 void GameTile::setLabel(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler, const std::string& fontPath, int fontSize) {
 	const float labelBoxWidth = targetWidth - labelInset * 2.0f;

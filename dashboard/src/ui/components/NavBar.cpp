@@ -41,6 +41,14 @@ void NavBar::update(float deltaSeconds) {
 }
 
 
+bool NavBar::isAnimating() const {
+	for (const auto& tile : m_tiles) {
+		if (tile->isAnimating()) return true;
+	}
+	return false;
+}
+
+
 void NavBar::draw(Renderer::Frame& frame) {
 	for (auto& tile : m_tiles) frame.draw(*tile);
 }

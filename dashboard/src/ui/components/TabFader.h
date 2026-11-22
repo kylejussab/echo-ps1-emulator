@@ -14,6 +14,9 @@ public:
 
 	void update(float deltaSeconds);
 
+	// A fade is still on its way (the tab that is going out, or the one that is coming in)
+	bool isAnimating() const;
+
 	// 0 to 1
 	float opacity(Tab tab) const;
 

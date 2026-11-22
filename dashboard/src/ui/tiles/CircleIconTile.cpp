@@ -23,6 +23,11 @@ void CircleIconTile::update(float deltaSeconds) {
 }
 
 
+bool CircleIconTile::isAnimating() const {
+	return m_selectedAmount != (focused ? 1.0f : 0.0f);
+}
+
+
 void CircleIconTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth, float designHeight) const {
 	// The ring is a second, empty circle behind the tile. Tile can't leave a gap between its fill and its border, so it is its own shape.
 	if (m_selectedAmount > 0.0f) {

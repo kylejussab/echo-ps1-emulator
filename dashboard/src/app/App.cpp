@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -132,52 +133,201 @@ void App::run() {
 	m_lastFrameNs = SDL_GetTicksNS();
 
 	while (m_isRunning) {
+		// The emulator, through the audio queue, paces a running game, so there is nothing to wait for: every pass is a frame
+		const bool gameRunning = m_state == AppState::GameRunning && !m_controlCenter.isOpen();
+
+		// With nothing due, wait for something to happen. Otherwise just look at what is already waiting.
 		SDL_Event event;
-		while (SDL_PollEvent(&event)) {
-			handleEvent(event);
+		bool haveEvent;
+		if (m_scheduler.mustStep(gameRunning)) {
+			haveEvent = SDL_PollEvent(&event);
+		}
+		else {
+			haveEvent = SDL_WaitEventTimeout(&event, waitTimeoutMs());
+			m_scheduler.noteSlept();
 		}
 
-		m_guide.update();
-		applyPendingRasterRebuild();
+		// Every event is handled. The first one that needs a frame gives the reason for it.
+		const char* reason = nullptr;
+		while (haveEvent) {
+			const char* why = handleEvent(event);
+			if (!reason) reason = why;
+			haveEvent = SDL_PollEvent(&event);
+		}
+
+		if (m_guide.update() && !reason) reason = "PS button held";
+		if (applyPendingRasterRebuild() && !reason) reason = "window resized";
+		if (!reason && nextWakeSeconds() <= 0.0f) reason = "timer";
+
+		const char* detail = nullptr;
+		reason = m_scheduler.decide(gameRunning, reason, detail);
+		if (!reason) continue; // nothing needs drawing: back to waiting
 
 		// Time since the last frame, worked out once for every kind of screen.
-		// deltaSeconds is what the animations get, capped so a stall doesn't cause a huge jump.
 		// elapsedSeconds is the real gap, which stepGame() counts play time from (with its own cap).
+		// deltaSeconds is what the animations get. It is about one display frame, not the real gap, because the real gap isn't a good
+		// measure just after the app wakes up (see FrameScheduler::animationDelta). A running game keeps the real gap, capped so a stall
+		// doesn't cause a huge jump.
 		const Uint64 nowNs = SDL_GetTicksNS();
+		const float frameSeconds = frameIntervalSeconds();
+		const bool slept = m_scheduler.takeSlept();
+		if (slept) m_lastFrameNs = nowNs - static_cast<Uint64>(frameSeconds * 1.0e9f); // time asleep isn't animation time
 		const double elapsedSeconds = static_cast<double>(nowNs - m_lastFrameNs) / 1.0e9;
-		const float deltaSeconds = std::min(static_cast<float>(elapsedSeconds), maxDeltaSeconds);
+		const float deltaSeconds = !gameRunning
+			? FrameScheduler::animationDelta(static_cast<float>(elapsedSeconds), frameSeconds)
+			: std::min(static_cast<float>(elapsedSeconds), maxDeltaSeconds);
 		m_lastFrameNs = nowNs;
 
+		m_drewFrame = false;
 		if (m_state == AppState::GameRunning) stepGame(deltaSeconds, elapsedSeconds);
 		else if (m_state == AppState::Crashed) stepCrash(deltaSeconds);
 		else stepDashboard(deltaSeconds);
+
+		// What is still moving, asked after the step, because the step is what starts and finishes movements
+		const bool askAnimating = !gameRunning && m_drewFrame;
+		const Uint64 doneNs = SDL_GetTicksNS();
+		m_scheduler.frameFinished(gameRunning, m_drewFrame, askAnimating ? animatingComponent() : nullptr, doneNs);
 	}
 }
 
 
 // The window was resized a moment ago (see handleEvent). Once it has settled, the text and icons are rasterized again at the new scale.
 // While a running game has the screen there is nothing on it that is rasterized at that scale, so the rebuild waits until the dashboard,
-// the crash screen or the control center is up.
-void App::applyPendingRasterRebuild() {
-	if (m_rasterRebuildAt == 0 || SDL_GetTicks() < m_rasterRebuildAt) return;
-	if (m_state == AppState::GameRunning && !m_controlCenter.isOpen()) return;
+// the crash screen or the control center is up. Returns whether it rebuilt.
+bool App::applyPendingRasterRebuild() {
+	if (m_rasterRebuildAt == 0 || SDL_GetTicks() < m_rasterRebuildAt) return false;
+	if (m_state == AppState::GameRunning && !m_controlCenter.isOpen()) return false;
 
 	m_rasterRebuildAt = 0;
 	rebuildRasterTiles();
+	return true;
 }
 
 
-void App::handleEvent(const SDL_Event& event) {
+// How long one frame lasts on the display the window is on: 1/120 s on a ProMotion screen
+float App::frameIntervalSeconds() const {
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(m_renderer.window());
+	const SDL_DisplayMode* mode = display ? SDL_GetCurrentDisplayMode(display) : nullptr;
+	const float hz = (mode && mode->refresh_rate >= 24.0f) ? mode->refresh_rate : 60.0f;
+	return 1.0f / hz;
+}
+
+
+// How long the main loop may sleep waiting for an event: until the nearest thing that happens on a clock
+int App::waitTimeoutMs() const {
+	const float wake = nextWakeSeconds();
+
+	if (std::isinf(wake)) return -1;
+	return std::max(1, static_cast<int>(std::ceil(wake * 1000.0f)));
+}
+
+
+// Seconds until the nearest thing that needs a frame without anyone pressing anything: the PS button's hold time, the window resize
+// settling, a frame that couldn't be drawn being tried again, and what the dashboard keeps on a clock (the controller widget's refresh,
+// the save icons flipping through their frames)
+float App::nextWakeSeconds() const {
+	float wake = m_guide.secondsUntilHold();
+
+	if (m_rasterRebuildAt != 0) {
+		const Uint64 nowMs = SDL_GetTicks();
+		wake = std::min(wake, m_rasterRebuildAt > nowMs ? static_cast<float>(m_rasterRebuildAt - nowMs) / 1000.0f : 0.0f);
+	}
+
+	wake = std::min(wake, m_scheduler.secondsUntilRetry(SDL_GetTicksNS()));
+
+	// Only what is updated on the screen that is up counts: the others would be due forever
+	if (m_state == AppState::Dashboard || m_state == AppState::GameIdle || m_state == AppState::Launching) {
+		wake = std::min(wake, m_widgetRow.secondsUntilWake());
+		if (m_savesMenuOpen) wake = std::min(wake, m_savesMenu->secondsUntilWake());
+	}
+
+	return wake;
+}
+
+
+// What is still moving on the screen that is up. It mirrors what that screen's step function updates: a component that isn't
+// updated can't finish moving, so asking it would keep the app awake for nothing.
+const char* App::animatingComponent() const {
+	if (m_fade.isActive()) return "screen fade";
+	if (m_gamepad.isHolding()) return "direction held";
+
+	if (m_state == AppState::Crashed) return m_crashScreen.isAnimating() ? "crash screen" : nullptr;
+
+	if (m_controlCenter.isAnimating()) return "control center";
+	if (m_controlCenterMenuOpen && m_controlCenterMenu->isAnimating()) return "control center menu";
+
+	// A game with the control center open over it: nothing else is on screen
+	if (m_state == AppState::GameRunning) return nullptr;
+
+	// The dashboard. (The empty-state text never animates, so it isn't asked.)
+	if (m_state == AppState::Launching) return "launch animation";
+	if (m_tabs.isAnimating()) return "tab fade";
+	if (m_background && m_background->isAnimating()) return "background";
+	if (m_navBar.isAnimating()) return "nav bar";
+	if (m_widgetRow.isAnimating()) return "widgets";
+	if (m_collectionGrid.isAnimating()) return "collection grid";
+	if (m_recentlyPlayedRow.isAnimating()) return "recently played row";
+	if (m_optionsMenuOpen && m_optionsMenu->isAnimating()) return "options menu";
+	if (m_savesMenuOpen && m_savesMenu->isAnimating()) return "saves menu";
+
+	return nullptr;
+}
+
+
+void App::frameDrawn() {
+	m_drewFrame = true;
+}
+
+
+// Whether an event can have changed what's on screen, and what to call it if so. Anything not listed here (a stick drifting, the mouse moving,
+// a controller reporting its battery) never causes a frame. A stick that is pushed far enough to navigate does: that comes back from
+// m_gamepad.handleEvent() in handleEvent().
+static const char* reasonForEvent(const SDL_Event& event) {
+	const Uint32 type = event.type;
+
+	if (type >= SDL_EVENT_WINDOW_FIRST && type <= SDL_EVENT_WINDOW_LAST) return "window";
+	if (type >= SDL_EVENT_DISPLAY_FIRST && type <= SDL_EVENT_DISPLAY_LAST) return "display";
+
+	switch (type) {
+		case SDL_EVENT_KEY_DOWN:
+		case SDL_EVENT_KEY_UP:
+			return "keyboard";
+
+		case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+		case SDL_EVENT_GAMEPAD_BUTTON_UP:
+			return "gamepad button";
+
+		case SDL_EVENT_GAMEPAD_ADDED:
+		case SDL_EVENT_GAMEPAD_REMOVED:
+		case SDL_EVENT_GAMEPAD_REMAPPED:
+			return "gamepad connected or removed";
+
+		case SDL_EVENT_DROP_BEGIN:
+		case SDL_EVENT_DROP_FILE:
+		case SDL_EVENT_DROP_TEXT:
+		case SDL_EVENT_DROP_POSITION:
+		case SDL_EVENT_DROP_COMPLETE:
+			return "file drop";
+
+		default:
+			return nullptr;
+	}
+}
+
+
+const char* App::handleEvent(const SDL_Event& event) {
 	if (event.type == SDL_EVENT_QUIT) {
 		m_isRunning = false;
-		return;
+		return nullptr;
 	}
 
 	// The PS button (and F1, its stand-in) belongs to Echo: it is caught before anything else and never reaches the emulated controller
 	// or the dashboard navigation. (The Select + Start hold still toggles the emulated controller's analog mode.)
 	// A tap toggles the control center and a hold goes to the dashboard. GuideButton works out which, and reports through the
 	// callbacks set in the constructor.
-	if (m_guide.handleEvent(event)) return;
+	if (m_guide.handleEvent(event)) return "PS button";
+
+	const char* reason = reasonForEvent(event);
 
 	const bool isHotplug = (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED);
 
@@ -196,12 +346,17 @@ void App::handleEvent(const SDL_Event& event) {
 	const bool wantsNavigation = m_state != AppState::GameRunning || m_controlCenter.isOpen();
 	if (wantsNavigation || isHotplug) {
 		const NavInput padInput = m_gamepad.handleEvent(event);
-		if (wantsNavigation) navigate(padInput);
+		if (wantsNavigation) {
+			navigate(padInput);
+			if (padInput != NavInput::None) reason = "navigation";
+		}
 	}
 
 	// The console's controller ports follow the dashboard's player slots. This runs in every state, so a game idling
 	// behind the dashboard doesn't miss a replug. It has to come after m_gamepad has seen the event.
 	if (isHotplug && m_session.isLoaded()) m_session.syncControllers(m_gamepad);
+
+	return reason;
 }
 
 
@@ -250,7 +405,7 @@ void App::stepDashboard(float deltaSeconds) {
 		m_fade.draw(frame);
 
 		m_renderer.endFrame(frame);
-		m_frameStats.frameDrawn("dashboard");
+		frameDrawn();
 	}
 
 	m_fade.update(deltaSeconds);
@@ -285,7 +440,7 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 		m_controlCenter.draw(frame);
 		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
-		m_frameStats.frameDrawn("game");
+		frameDrawn();
 	}
 
 	m_fade.update(deltaSeconds);
@@ -308,7 +463,7 @@ void App::stepGameFrozen(float deltaSeconds) {
 		if (m_controlCenterMenuOpen) frame.draw(*m_controlCenterMenu);
 		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
-		m_frameStats.frameDrawn("game (frozen)");
+		frameDrawn();
 	}
 
 	m_fade.update(deltaSeconds);
@@ -1226,7 +1381,7 @@ void App::stepCrash(float deltaSeconds) {
 		m_crashScreen.draw(frame);
 		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
-		m_frameStats.frameDrawn("crash");
+		frameDrawn();
 	}
 
 	m_fade.update(deltaSeconds);
