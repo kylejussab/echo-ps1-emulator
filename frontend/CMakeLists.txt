@@ -1,5 +1,5 @@
 # Echo: Dashboard and emulator combined in a single SDL3 app.
-# Included via add_subdirectory(dashboard) from the repo root.
+# Included via add_subdirectory(frontend) from the repo root.
 # Standard, build type, and CMAKE_PREFIX_PATH are inherited from the root.
 
 find_package(SDL3 REQUIRED CONFIG)

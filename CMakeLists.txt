@@ -23,7 +23,7 @@ list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew" "/usr/local")
 find_package(SDL3 REQUIRED CONFIG)
 
 # Everything that makes up the emulated console, with no window of its own (PlayStation::runFrame, VideoOutput).
-# The Echo app (dashboard/) and the headless test runner both link this.
+# The Echo app (frontend/) and the headless test runner both link this.
 add_library(echo_core STATIC
     src/cdrom/Disc.cpp
     src/cdrom/CDROM.cpp
@@ -89,5 +89,5 @@ set_target_properties(echo-headless PROPERTIES
 # The app: the dashboard and the emulator in one window. Without this there is no way to play, so it's on by default.
 option(ECHO_BUILD_DASHBOARD "Build the Echo app (SDL3 dashboard + emulator)" ON)
 if(ECHO_BUILD_DASHBOARD)
-    add_subdirectory(dashboard)
+    add_subdirectory(frontend)
 endif()

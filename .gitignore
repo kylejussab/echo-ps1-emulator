@@ -33,7 +33,7 @@ ps1-unit-tester/results/
 ps1-unit-tester/generated/
 
 # Dashboard graphics
-dashboard/boxart/*
-!dashboard/boxart/README.md
-dashboard/backgrounds/*
-!dashboard/backgrounds/README.md
+frontend/boxart/*
+!frontend/boxart/README.md
+frontend/backgrounds/*
+!frontend/backgrounds/README.md
