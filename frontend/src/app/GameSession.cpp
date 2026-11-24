@@ -41,6 +41,8 @@ bool GameSession::start(const std::string& cuePath, const std::string& gameId, c
 	m_cuePath = cuePath;
 	m_discCuePaths = discCuePaths;
 	m_pendingPlaySeconds = 0.0;
+	m_firstPictureShown = false;
+	m_waitForHandOff = enhancements.fastBoot;
 	return true;
 }
 
@@ -80,6 +82,10 @@ void GameSession::runFrame(float deltaSeconds, double elapsedSeconds) {
 	SDL_UpdateGamepads();
 
 	m_console->runFrame(); // may throw EmulatorFatalError
+
+	if (!m_firstPictureShown && (!m_waitForHandOff || m_console->hasReachedShell()) && m_console->displayShowsPicture()) {
+		m_firstPictureShown = true;
+	}
 
 	// Save the memory card a moment after the game wrote to it, so a multi-sector save finishes first
 	if (m_console->getMemoryCard().hasUnsavedChanges()) {

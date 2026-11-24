@@ -1,6 +1,8 @@
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <string>
 #include "CDROM.h"
 #include <algorithm>
 #include "../core/Constants.h"
@@ -190,6 +192,87 @@ void CDROM::openShell() {
 	isReading = false;
 	isPlayingAudio = false;
 	queueInterrupt(0x05, 0, {0x16, 0x08}); // Bytes taken from what pcsx-redux's waitForDoor test expects, not from psx-spx
+}
+
+
+bool CDROM::readFile(const std::string& path, std::vector<uint8_t>& contents) {
+    constexpr uint32_t USER_DATA_SIZE = 2048;
+    uint8_t rawSector[2352];
+
+    // Reads one sector's 2048 user bytes. Mode 2 sectors have a 24 byte prefix (sync, header, subheader), Mode 1 sectors 16.
+    auto readUserData = [&](uint32_t logicalBlockAddress, uint8_t* destination) {
+        if (!compactDisc.readSector(logicalBlockAddress, rawSector)) return false;
+        const uint32_t dataOffset = rawSector[15] == 2 ? 24 : 16;
+        memcpy(destination, rawSector + dataOffset, USER_DATA_SIZE);
+        return true;
+    };
+    auto readLittleEndian32 = [](const uint8_t* bytes) {
+        return static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) | (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
+    };
+
+    if (!compactDisc.isLoaded()) return false;
+
+    uint8_t sector[USER_DATA_SIZE];
+    if (!readUserData(16, sector) || memcmp(sector + 1, "CD001", 5) != 0) return false; // primary volume descriptor
+
+    // The directory being searched, starting at the root (its record sits at offset 156 of the descriptor)
+    uint32_t extentStart = readLittleEndian32(sector + 156 + 2);
+    uint32_t extentSize = readLittleEndian32(sector + 156 + 10);
+
+    std::vector<std::string> components;
+    std::string current;
+    for (const char character : path) {
+        if (character == '\\' || character == '/') {
+            if (!current.empty()) components.push_back(current);
+            current.clear();
+        } else {
+            current += character;
+        }
+    }
+    if (!current.empty()) components.push_back(current);
+    if (components.empty()) return false;
+
+    // Walk one path component at a time: every component but the last must be a directory, the last must be a file.
+    for (size_t depth = 0; depth < components.size(); depth++) {
+        const bool isLastComponent = depth + 1 == components.size();
+        bool found = false;
+
+        for (uint32_t sectorIndex = 0; !found && sectorIndex * USER_DATA_SIZE < extentSize; sectorIndex++) {
+            if (!readUserData(extentStart + sectorIndex, sector)) return false;
+
+            uint32_t position = 0;
+            while (position < USER_DATA_SIZE && sector[position] != 0) { // a zero length means padding up to the next sector
+                const uint8_t* record = sector + position;
+                std::string name(reinterpret_cast<const char*>(record + 33), record[32]);
+                const size_t versionSeparator = name.find(';');
+                if (versionSeparator != std::string::npos) name.resize(versionSeparator);
+
+                const bool isDirectory = (record[25] & 0x02) != 0;
+                if (name == components[depth] && isDirectory != isLastComponent) {
+                    extentStart = readLittleEndian32(record + 2);
+                    extentSize = readLittleEndian32(record + 10);
+                    found = true;
+                    break;
+                }
+                position += record[0];
+            }
+        }
+        if (!found) return false;
+    }
+
+    // extentStart and extentSize now describe the file itself
+    contents.resize(extentSize);
+    for (uint32_t done = 0; done < extentSize; done += USER_DATA_SIZE) {
+        if (!readUserData(extentStart + done / USER_DATA_SIZE, sector)) return false;
+        memcpy(contents.data() + done, sector, std::min(USER_DATA_SIZE, extentSize - done));
+    }
+    return true;
+}
+
+
+void CDROM::applyPostShellState() {
+    interruptEnable = 0x1F;
+    operatingMode = 0x80; // set directly: the shell already paid the speed-change penalty
 }
 
 
@@ -401,7 +484,7 @@ void CDROM::advanceClockSlowly(int cycles) {
 
                 /// @todo (accuracy): The hardware keeps just the oldest undelivered sector plus the newest (see "Sector Buffer" test cases: INT1 jumps from sector 1 to 6, 9, ...). Here every sector queues an INT1 and overwrites dataQueue.
                 const bool isDataReadyAlreadyQueued = std::any_of(interruptQueue.begin(), interruptQueue.end(), [](const PendingInterrupt& queuedInterrupt) { return queuedInterrupt.interruptFlag == 0x01; });
-                if ((interruptFlag & 0x07) != 0 || isDataReadyAlreadyQueued) {
+                if ((interruptFlag & 0x07) == 0x01 || isDataReadyAlreadyQueued) {
                     currentReadLogicalBlockAddress++; // the drive keeps spinning, this sector is lost
                     return;
                 }

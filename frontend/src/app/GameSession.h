@@ -70,6 +70,12 @@ public:
 	const std::string& cuePath() const { return m_cuePath; }                              // the disc that is in the console
 	const std::vector<std::string>& discCuePaths() const { return m_discCuePaths; }       // every disc of the game, in order
 
+
+	// True once the game has put a picture on the display: the display is on and something other than black is in it.
+	// With fast boot it only starts counting once the BIOS has handed over to the game. Without it, the BIOS logo counts.
+	// Once true it stays true until the next start().
+	bool firstFrameReady() const { return m_firstPictureShown; }
+
 private:
 	// Adds the time played since the last commit to the saved total, by reporting it through the callback
 	void commitPlaytime();
@@ -92,4 +98,7 @@ private:
 	double m_cardUnsavedSeconds = 0.0;    // how long the console's memory card has held changes that aren't on disk yet
 
 	std::function<void(const std::string&, int64_t)> m_onPlaytime;
+
+	bool m_firstPictureShown = false;
+	bool m_waitForHandOff = false; // fast boot: the BIOS runs first, and what it shows doesn't count
 };

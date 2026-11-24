@@ -9,7 +9,8 @@ class CPU {
 public:
     /// @brief Initializes the CPU and links it to the main memory bus.
     /// @param bus Pointer to the main Bus for memory and peripheral access.
-    CPU(Bus* bus);
+    /// @param enhancementSettings Optional improvements over real hardware. The default emulates the console exactly.
+    explicit CPU(Bus* bus, const EnhancementSettings& enhancementSettings = EnhancementSettings{});
     
     
     /// @brief Executes a single CPU instruction cycle, including load delays and pipelining.
@@ -43,8 +44,13 @@ public:
     /// @param address The 32-bit memory address to jump to.
     void jumpTo(uint32_t address);
 
+
     /// @brief Gets the address of the next instruction step() will execute.
     uint32_t getNextInstructionAddress() const { return programCounter; }
+
+
+    // For fast boot
+    bool hasReachedShell() const { return shellReached; }
 
 private:
     // Instruction Cache (I-Cache): 4KB, direct-mapped, 256 lines of 4 words indexed by address bits [11:4]
@@ -55,6 +61,7 @@ private:
     };
 
     Bus* bus;
+    EnhancementSettings enhancementSettings;
     GTE gte;
 
     // Core CPU State
@@ -162,4 +169,12 @@ private:
     /// @param address The store address.
     /// @param value The register value being stored.
     void storeToInstructionCache(uint32_t address, uint32_t value);
+
+
+    // Enchancement settings
+
+    /// @brief Called when the BIOS reaches the shell: loads the BOOT executable named in SYSTEM.CNF into RAM and jumps to it. Does nothing if the disc has no usable PS-X EXE, so the real shell runs.
+    void performFastBoot();
+
+    bool shellReached = false;
 };

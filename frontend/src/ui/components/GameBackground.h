@@ -28,6 +28,10 @@ public:
     void setCreditFont(const std::string& fontPath, int fontSize);
 	void setRasterScale(float scale) override; // re-rasterizes the credit so it stays sharp when the window changes size
 
+	// Shows this game's background right now: no dwell, no fade. For when nobody is looking (the screen is black), so the dashboard is already
+	// right when it comes back. It decodes on the calling thread if the worker hasn't, so don't call it while something is animating.
+	void snapTo(const std::string& gameId);
+
 private:
 	void swapTo(const std::string& gameId);
 

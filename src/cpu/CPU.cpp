@@ -1,7 +1,13 @@
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <string>
+#include <vector>
 #include <iostream>
 #include "CPU.h"
 #include "../core/Constants.h"
 #include "core/EmulatorFatal.h"
+
 
 namespace {
     constexpr uint32_t BCC_TAG = 0x00000004; // bit 2
@@ -24,7 +30,7 @@ namespace {
 }
 
 
-CPU::CPU(Bus* bus) : bus(bus) {
+CPU::CPU(Bus* bus, const EnhancementSettings& enhancementSettings) : bus(bus), enhancementSettings(enhancementSettings) {
     programCounter = Hardware::BIOS_STARTING_ADDRESS;
     nextProgramCounter = programCounter + Hardware::INSTRUCTION_SIZE;
     
@@ -37,6 +43,13 @@ CPU::CPU(Bus* bus) : bus(bus) {
 
 
 void CPU::step() {
+    if (enhancementSettings.fastBoot && programCounter == 0x80030000 && !nextIsDelaySlot) { // the BIOS is about to run the shell
+        enhancementSettings.fastBoot = false;
+        shellReached = true; // set even if performFastBoot() gives up: the shell then runs, and its logo is the first picture
+        performFastBoot();
+    }
+
+
     bool globalInterruptsEnabled = (coprocessor0Registers[12] & 0x1) != 0;
 
     /// @todo (bug): CAUSE.IP2 (bit 10) should continuously mirror (I_STAT & I_MASK). Also, software interrupts (CAUSE bits 8-9 with SR.IM0/IM1) never raise an exception here.
@@ -147,6 +160,65 @@ void CPU::jumpTo(uint32_t address) {
     pendingLoadValue = 0;
     nextIsDelaySlot = false;
     isDelaySlot = false;
+}
+
+
+void CPU::performFastBoot() {
+    constexpr uint32_t EXE_HEADER_SIZE = 0x800;
+    constexpr uint32_t DEFAULT_STACK_POINTER = 0x801FFF00;
+
+    std::vector<uint8_t> systemConfigBytes;
+    
+    if (!bus->getCDROM().readFile("SYSTEM.CNF", systemConfigBytes)) return;
+    
+
+    std::string systemConfig(systemConfigBytes.begin(), systemConfigBytes.end());
+    std::transform(systemConfig.begin(), systemConfig.end(), systemConfig.begin(), [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
+
+    // BOOT = cdrom:\SLUS_012.34;1
+    const size_t bootLine = systemConfig.find("BOOT");
+    const size_t pathMarker = bootLine == std::string::npos ? std::string::npos : systemConfig.find("CDROM:", bootLine);
+    
+    if (pathMarker == std::string::npos) return;
+    
+
+    size_t nameStart = pathMarker + 6;
+    while (nameStart < systemConfig.size() && (systemConfig[nameStart] == '\\' || systemConfig[nameStart] == '/')) nameStart++;
+    const size_t nameEnd = systemConfig.find_first_of(";\r\n \t", nameStart);
+    const std::string executableName = systemConfig.substr(nameStart, nameEnd == std::string::npos ? std::string::npos : nameEnd - nameStart);
+
+    std::vector<uint8_t> executable;
+    
+    if (!bus->getCDROM().readFile(executableName, executable)) return;
+    
+    if (executable.size() < EXE_HEADER_SIZE || memcmp(executable.data(), "PS-X EXE", 8) != 0) return; 
+    
+    auto readWord = [&executable](size_t offset) {
+        return static_cast<uint32_t>(executable[offset]) | (static_cast<uint32_t>(executable[offset + 1]) << 8) | (static_cast<uint32_t>(executable[offset + 2]) << 16) | (static_cast<uint32_t>(executable[offset + 3]) << 24);
+    };
+
+    const uint32_t entryPoint = readWord(0x10);
+    const uint32_t globalPointer = readWord(0x14);
+    const uint32_t destination = readWord(0x18);
+    const uint32_t payloadSize = std::min<uint32_t>(readWord(0x1C), static_cast<uint32_t>(executable.size()) - EXE_HEADER_SIZE);
+    const uint32_t stackBase = readWord(0x30);
+    const uint32_t stackOffset = readWord(0x34);
+
+    bus->loadRAMBlock(destination & 0x1FFFFFFF, executable.data() + EXE_HEADER_SIZE, payloadSize);
+
+    // Stores never touch the i-cache in this model, so lines holding old code at these addresses would be served stale
+    for (CacheLine& line : iCache) line.valid = 0;
+
+    const uint32_t stackPointer = stackBase != 0 ? stackBase + stackOffset : DEFAULT_STACK_POINTER;
+    setRegister(28, globalPointer);
+    setRegister(29, stackPointer);
+    setRegister(30, stackPointer);
+    coprocessor0Registers[12] |= 0x40000000; // GTE enabled, as the real shell leaves it
+    setRegister(4, 1);
+    setRegister(5, 0);
+
+    bus->getCDROM().applyPostShellState();
+    jumpTo(entryPoint);
 }
 
 

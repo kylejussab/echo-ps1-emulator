@@ -72,9 +72,10 @@ void GameTile::update(float deltaSeconds) {
 		if (labelAlpha < labelTarget) labelAlpha = std::min(labelAlpha + labelStep, labelTarget);
 		else                          labelAlpha = std::max(labelAlpha - labelStep, labelTarget);
 
-		// The label also fades with its tab, through the tile's own draw opacity
-		label->setOpacity(labelAlpha * drawOpacity);
-        label->setDrawOpacity(labelAlpha * drawOpacity);
+		// The label also fades with its tab, through the tile's own draw opacity, and with the launch
+		const float labelOpacity = labelAlpha * drawOpacity * launchLabelScale;
+		label->setOpacity(labelOpacity);
+		label->setDrawOpacity(labelOpacity);
 		positionLabel();
 	}
 }

@@ -81,6 +81,17 @@ public:
     /// @brief Simulates the disc tray lid being opened, reporting the shell-open event to the CPU.
 	void openShell();
 
+
+    /// @brief Reads a file from the mounted disc's ISO9660 filesystem without touching drive state. Directories in the path are followed.
+    /// @param path Upper-case path with either '\' or '/' as separator, no leading slash needed, version suffixes ignored, e.g. "SYSTEM.CNF" or "TEKKEN3\SLUS_004.02".
+    /// @param contents Receives the file's bytes.
+    /// @return True if the file was found and read completely.
+    bool readFile(const std::string& path, std::vector<uint8_t>& contents);
+
+
+    /// @brief Sets the drive to the state the BIOS shell leaves it in after its boot-time disc check: all interrupts enabled (1Fh) and double speed. Used by fast boot, which skips the shell.
+    void applyPostShellState();
+
 private:
     struct PendingInterrupt {
         uint64_t dueCycle;                       // absolute time (currentCycle) the response is ready; it is delivered once the previous INT is acknowledged
@@ -139,6 +150,7 @@ private:
     uint64_t driveSettleEndCycle = 0; // until this cycle a new seek/read still reports the idle status (a Nop right after it sees 02h)
     static constexpr uint64_t DRIVE_SETTLE_CYCLES = 169344; // ~5 ms
     static constexpr uint64_t READ_SETTLE_CYCLES  = 677376; // ~20 ms
+
     int pendingInitializationCycles = 0;
     uint8_t playingTrackNumber = 0;
 
@@ -264,5 +276,4 @@ private:
     /// @brief Finds the loudest sample of the CD-DA sector currently in the audio buffer, as the CXD2510Q reports it.
     /// @return The peak level, 0 to 7FFFh.
     uint16_t calculateSectorPeak() const;
-
 };

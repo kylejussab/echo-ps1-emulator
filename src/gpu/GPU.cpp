@@ -952,3 +952,28 @@ void GPU::chargeDrawCost() {
     busyCycles += cycles;
     if (busyCycles > Hardware::GPU_MAX_BACKLOG_CYCLES) busyCycles = Hardware::GPU_MAX_BACKLOG_CYCLES;
 }
+
+
+bool GPU::displayShowsPicture() const {
+    if (!isDisplayEnabled()) return false;
+
+    const uint32_t startX = vram.getDisplayAreaX();
+    const uint32_t startY = vram.getDisplayAreaY();
+    const bool is24Bit = isDisplay24Bit();
+
+    // 24-bit mode packs three bytes per pixel, so a row is 1.5 halfwords per pixel. In 15-bit mode bit 15 is the mask bit: a game that
+    // draws with the force-mask-bit set paints black as 0x8000, which still looks black, so it is ignored.
+    const uint32_t halfwordsPerRow = is24Bit ? (vram.getDisplayWidth() * 3u) / 2u : vram.getDisplayWidth();
+    const uint16_t colorMask = is24Bit ? 0xFFFF : 0x7FFF;
+    const uint32_t rows = vram.getDisplayHeight();
+
+    // readPixel() wraps its coordinates and reads native pixels whatever the internal resolution is. It stops at the first hit,
+    // so the full scan only costs anything while the display is on but still black (a fade-in, say).
+    for (uint32_t row = 0; row < rows; row++) {
+        for (uint32_t column = 0; column < halfwordsPerRow; column++) {
+            if (vram.readPixel(startX + column, startY + row) & colorMask) return true;
+        }
+    }
+
+    return false;
+}

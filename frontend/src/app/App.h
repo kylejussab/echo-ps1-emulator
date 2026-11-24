@@ -4,6 +4,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <string>
 #include "ui/tiles/Tile.h"
 #include "input/ControllerInput.h"
@@ -25,6 +26,7 @@
 #include "app/OptionsMenu.h"
 #include "input/GuideButton.h"
 #include "ui/components/ScreenFade.h"
+#include "app/BootIntro.h"
 #include "app/FrameScheduler.h"
 #include "app/GameSession.h"
 
@@ -43,7 +45,8 @@ class App {
         enum class Screen {
             Dashboard, // the dashboard. A paused game may be loaded behind it: runFrame() isn't called and its audio is paused.
             Game,      // the game owns the screen and the emulator runs every frame (the control center can be open over it, with the console frozen)
-            Crash      // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
+            Crash,      // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
+            Boot // A custom screen to show on startup
         };
 
         // SDL and SDL_ttf. Keep this the first member: members are destroyed in reverse order, so it goes last, after everything that uses SDL.
@@ -52,6 +55,7 @@ class App {
         ControllerInput m_gamepad;
         Renderer m_renderer;
         GameView m_gameView{ m_renderer };
+        BootIntro m_bootIntro{ m_renderer };
         GameLibrary m_library;
 
         void buildUI();
@@ -94,7 +98,7 @@ class App {
         void handleDroppedPath(const char* dropped);
 
         // The game, in this process. The session starts the console; this gives it the screen and makes the rest of the app aware of it.
-        bool startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths);
+        bool startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths, bool holdLaunchTile = false);
 
         // PS button: game <-> dashboard
         void toggleGame();
@@ -162,4 +166,21 @@ class App {
         void switchGame(const GameInfo& game);
         void switchToDisc(std::string cuePath, std::string gameId, std::string gameName, std::vector<std::string> discCuePaths);
         void switchDisc(int discIndex);
+
+
+        void stepBoot(float deltaSeconds, double elapsedSeconds);
+        void startBootIntro();
+
+
+        // Fast boot: the launch tile is held over the starting game until it has drawn its first picture
+        bool fastBootEnabled() const;
+        void beginHeldLaunch();
+        void updateSplash(double elapsedSeconds);
+        void endSplash();
+
+        std::optional<Dashboard::Request> m_pendingLaunch; // set when StartGame arrives; acted on after the frame is drawn
+        bool m_splashActive = false;
+        float m_splashSeconds = 0.0f;
+        bool m_splashFadeStarted = false;
+        std::string m_splashPlayedGameId; // recordPlayed() waits until the tile is released: it rebuilds the row the tile lives in
 };

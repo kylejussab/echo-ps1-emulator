@@ -235,12 +235,20 @@ void Dashboard::updateLaunch(float deltaSeconds) {
 	// Everything else on the dashboard melts into the background while the tile grows
 	m_launchDim.setDrawOpacity(progress);
 
-	// Once it has grown enough, the tile sits there while the black fade runs over it. That is App's to start: it says so once.
-	if (!m_launchFadeRequested && m_launchSeconds >= launchGrowSeconds * launchFadeStartFraction) {
+	// The title is gone by the time the tile is halfway grown
+	m_launchTile->setLaunchLabelScale(1.0f - std::min(1.0f, progress * 2.0f));
+
+	// Normally the tile only has to grow part of the way before the black fade starts. When the tile is held over a starting game
+	// (fast boot), the request goes out once it has fully landed instead.
+	const float requestAtSeconds = m_holdLaunch ? launchGrowSeconds : launchGrowSeconds * launchFadeStartFraction;
+
+	// App starts the game (and the fade, if there is one). It is told once.
+	if (!m_launchFadeRequested && m_launchSeconds >= requestAtSeconds) {
 		m_launchFadeRequested = true;
 
 		Request request;
 		request.type = Request::Type::StartGame;
+		request.holdSplash = m_holdLaunch;
 		request.tile = m_launchTile;
 		request.cuePath = m_launchCuePath;
 		request.gameId = m_launchTile->getInfo().id;
@@ -260,6 +268,7 @@ void Dashboard::finishLaunch() {
 	m_launchTile->setCornerRadius(m_launchStartCornerRadius);
 	m_launchTile->setFocused(m_launchWasFocused);
 	m_launchTile->setClippedToContent(m_launchWasClipped);
+	m_launchTile->setLaunchLabelScale(1.0f); // the title is back when the dashboard is
 	m_launchTile = nullptr;
 	m_launchDim.setDrawOpacity(0.0f);
 }
@@ -318,4 +327,8 @@ const char* Dashboard::animatingComponent() const {
 	if (m_recentlyPlayedRow.isAnimating()) return "recently played row";
 
 	return nullptr;
+}
+
+void Dashboard::snapBackgroundTo(const std::string& gameId) {
+	if (m_background) m_background->snapTo(gameId);
 }

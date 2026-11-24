@@ -1,12 +1,11 @@
 #include "ui/components/ScreenFade.h"
 #include <algorithm>
 
-static constexpr float fadeOutSeconds = 0.25f;
-static constexpr float fadeInSeconds = 0.25f;
 
-
-void ScreenFade::begin(std::function<void()> atBlack) {
+void ScreenFade::begin(std::function<void()> atBlack, float outSeconds, float inSeconds) {
 	m_atBlack = std::move(atBlack);
+	m_outSeconds = std::max(outSeconds, 0.001f); // never divide by zero
+	m_inSeconds = std::max(inSeconds, 0.001f);
 	m_phase = Phase::Out;
 	m_seconds = 0.0f;
 	m_overlay.setDrawOpacity(0.0f);
@@ -19,7 +18,7 @@ void ScreenFade::update(float deltaSeconds) {
 	m_seconds += deltaSeconds;
 
 	if (m_phase == Phase::Out) {
-		const float progress = std::min(m_seconds / fadeOutSeconds, 1.0f);
+		const float progress = std::min(m_seconds / m_outSeconds, 1.0f);
 		m_overlay.setDrawOpacity(progress);
 
 		if (progress >= 1.0f) {
@@ -30,7 +29,7 @@ void ScreenFade::update(float deltaSeconds) {
 		}
 	}
 	else {
-		const float progress = std::min(m_seconds / fadeInSeconds, 1.0f);
+		const float progress = std::min(m_seconds / m_inSeconds, 1.0f);
 		m_overlay.setDrawOpacity(1.0f - progress);
 		if (progress >= 1.0f) m_phase = Phase::None;
 	}

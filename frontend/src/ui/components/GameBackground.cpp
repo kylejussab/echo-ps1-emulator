@@ -273,6 +273,43 @@ void GameBackground::setRasterScale(float scale) {
 }
 
 
+void GameBackground::snapTo(const std::string& gameId) {
+	// Take in what the worker is doing. If it is decoding this very game, that saves doing it twice.
+	if (m_jobRunning) {
+		LoadedBackground finished = m_job.get(); // waits for it
+		m_jobRunning = false;
+
+		if (!finished.error.empty()) std::cout << finished.error << std::endl;
+
+		if (m_jobGameId == gameId) {
+			discardReady();
+			m_ready = finished;
+			m_readyGameId = gameId;
+			m_hasReady = true;
+		}
+		else if (finished.surface) {
+			SDL_DestroySurface(finished.surface);
+		}
+	}
+
+	// Not decoded yet: do it here. (A game with no image comes back as a null surface, which is fine: swapTo() shows nothing for it.)
+	if (!gameId.empty() && !(m_hasReady && m_readyGameId == gameId)) {
+		LoadedBackground loaded = readFromDisk(m_basePath, gameId);
+		if (!loaded.error.empty()) std::cout << loaded.error << std::endl;
+
+		discardReady();
+		m_ready = loaded;
+		m_readyGameId = gameId;
+		m_hasReady = true;
+	}
+
+	// From here on the dashboard sees this game as already shown, so setGame() with the same id does nothing
+	m_wantedGameId = gameId;
+	m_dwellSeconds = 0.0f;
+	swapTo(gameId); // releases the old texture, uploads the new one, builds the credit, and skips the next delta
+	m_fade = m_texture ? 1.0f : 0.0f;
+}
+
 // Rasterizes the credit text and pins it to the bottom left. With no text, nothing is drawn.
 void GameBackground::buildCredit() {
 	m_hasCredit = false;

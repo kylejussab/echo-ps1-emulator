@@ -104,6 +104,10 @@ public:
     
     int64_t getBusyCycles() const { return busyCycles; }
 
+
+    /// @brief True when the display is on and the active display area holds something other than black.
+    bool displayShowsPicture() const;
+
 private:
     VRAM vram;
     Rasterizer rasterizer;

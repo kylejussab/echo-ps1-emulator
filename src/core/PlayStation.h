@@ -49,6 +49,13 @@ public:
 	/// @return A reference to the card. It stays valid for the life of the console.
 	MemoryCard& getMemoryCard();
 
+
+    /// @brief True once fast boot has reached the point where the BIOS would run its shell. Only ever true when fast boot is on.
+    bool hasReachedShell() const { return cpu.hasReachedShell(); }
+
+    /// @brief Whether the display is on and shows something other than black. Call after runFrame().
+    bool displayShowsPicture() { return bus.getGPU().displayShowsPicture(); }
+
 private:
     // Emulated Hardware
     Bus bus;

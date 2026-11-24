@@ -5,6 +5,7 @@
 
 class Tile;
 class GameView;
+class BootIntro;
 
 // Owns the window, the GPU device and everything created from it (pipelines, sampler),
 // and wraps the start and end of each frame.
@@ -25,6 +26,9 @@ public:
 
 		// Draws the emulator's picture. Never clipped to the content area.
 		void draw(GameView& view);
+
+		
+		void draw(BootIntro& intro);
 
 	private:
 		friend class Renderer;

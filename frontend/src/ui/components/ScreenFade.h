@@ -10,7 +10,8 @@
 class ScreenFade {
 public:
 	// Starts fading out. atBlack runs once, when the screen is fully black, and then the fade goes back in.
-	void begin(std::function<void()> atBlack);
+	// The durations are optional: the defaults are what every transition uses, and the boot intro passes longer ones.
+	void begin(std::function<void()> atBlack, float outSeconds = defaultOutSeconds, float inSeconds = defaultInSeconds);
 
 	void update(float deltaSeconds);
 
@@ -21,10 +22,15 @@ public:
 	bool isActive() const { return m_phase != Phase::None; }
 
 private:
+	static constexpr float defaultOutSeconds = 0.25f;
+	static constexpr float defaultInSeconds = 0.25f;
+
 	enum class Phase { None, Out, In };
 
 	Phase m_phase = Phase::None;
 	float m_seconds = 0.0f;
+	float m_outSeconds = defaultOutSeconds;
+	float m_inSeconds = defaultInSeconds;
 	std::function<void()> m_atBlack;
 	Tile m_overlay{ 0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.0f, 0.0f, 0.0f, 1.0f } };
 };

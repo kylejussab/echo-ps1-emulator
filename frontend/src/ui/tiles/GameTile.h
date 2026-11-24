@@ -49,6 +49,10 @@ public:
 	// While a launch is driving the tile, update() leaves its position and size alone
 	void setDriven(bool drivenValue) { driven = drivenValue; }
 
+	// The launch animation fades the title out by scaling its opacity: 1 leaves it as it is, 0 hides it. This sits on top of the
+	// normal show/hide, so whoever shows the title for the selected tile doesn't have to know about the launch.
+	void setLaunchLabelScale(float scale) { launchLabelScale = scale; }
+
 	// Puts the tile exactly here with no easing. The targets are untouched, so snapToTarget() puts it back.
 	void placeAt(float x_, float y_, float width_, float height_);
 
@@ -95,4 +99,6 @@ private:
 
 
 	bool driven = false;
+
+	float launchLabelScale = 1.0f;
 };

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iostream>
 #include <string>
+#include "app/BootIntro.h"
 #include "gfx/GameView.h"
 #include "ui/tiles/Tile.h"
 
@@ -274,4 +275,14 @@ void Renderer::Frame::draw(GameView& view) {
 	}
 
 	view.draw(m_cmd, m_pass);
+}
+
+void Renderer::Frame::draw(BootIntro& intro) {
+    // The picture is never clipped to the content area
+	if (m_contentScissorActive) {
+		m_contentScissorActive = false;
+		SDL_SetGPUScissor(m_pass, &m_fullScissor);
+	}
+	
+    intro.draw(m_cmd, m_pass);
 }

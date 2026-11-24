@@ -37,3 +37,6 @@ frontend/boxart/*
 !frontend/boxart/README.md
 frontend/backgrounds/*
 !frontend/backgrounds/README.md
+
+# Boot sequence
+frontend/data/boot/*.mpg

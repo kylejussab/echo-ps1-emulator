@@ -42,6 +42,7 @@ public:
 		std::string gameId;                     //            the game it belongs to
 		std::string gameName;
 		std::vector<std::string> discCuePaths;  //            every disc of the game, in order
+		bool holdSplash = false;   // StartGame: don't fade. The tile stays up until App calls finishLaunch() (fast boot)
 	};
 
 	Dashboard(Renderer& renderer, const GameLibrary& library, const GameSession& session);
@@ -100,6 +101,14 @@ public:
 	// The widgets refresh themselves on a clock, and the saves menu is not here: this is only the dashboard's own timers
 	float secondsUntilWake() const { return m_widgetRow.secondsUntilWake(); }
 
+	// Makes the background the one of this game right away, with no fade. For when the screen is black, so coming back to the dashboard
+	// doesn't show the old background changing.
+	void snapBackgroundTo(const std::string& gameId);
+
+
+	// Fast boot: the tile grows fully and the StartGame request goes out when it lands, instead of partway through
+	void setHoldLaunchForGame(bool hold) { m_holdLaunch = hold; }
+
 private:
 	void setActiveTab(Tab tab);
 	void applyTabVisibility();
@@ -132,4 +141,6 @@ private:
 	float m_launchSeconds = 0.0f;
 	bool m_launchFadeRequested = false; // the StartGame request has gone out
 	Tile m_launchDim{ 0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, Renderer::defaultClearColor };
+
+	bool m_holdLaunch = false;
 };

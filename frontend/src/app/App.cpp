@@ -24,6 +24,15 @@ static constexpr float maxDeltaSeconds = 0.05f;
 // The bars around a game's 4:3 picture are black. The dashboard uses Renderer::defaultClearColor.
 static constexpr SDL_FColor gameClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 
+static constexpr float bootFadeOutSeconds = 1.0f; // intro to black (also the audio fade, and BootIntro's endLeadSeconds)
+static constexpr float bootFadeInSeconds  = 1.2f; // black to the dashboard
+static constexpr float bootAudioFadeSeconds = 0.8f; // keep equal to BootIntro's endLeadSeconds
+
+static constexpr float splashMinSeconds     = 0.4f; // shortest hold, so an instant game doesn't flash the tile
+static constexpr float splashTimeoutSeconds = 8.0f; // longest hold, for a game that never draws (black screen, homebrew test)
+static constexpr float splashFadeOutSeconds = 0.3f;
+static constexpr float splashFadeInSeconds  = 0.4f;
+
 
 App::App() {
 	m_gamepad.setRepeat(navRepeatDelaySeconds, navRepeatIntervalSeconds);
@@ -57,6 +66,7 @@ App::~App() {
 
 	// The tiles and the game view hold GPU resources, so they go before the renderer does
 	if (m_renderer.device()) SDL_WaitForGPUIdle(m_renderer.device());
+	m_bootIntro.release();
 	m_gameView.release();
 	m_dashboard.release();
 	m_crashScreen.clear();
@@ -96,6 +106,10 @@ bool App::initialize() {
 	setEmulatorFatalThrows(true);
 
 	buildUI();
+
+	m_dashboard.setHoldLaunchForGame(fastBootEnabled()); // call again whenever the setting changes
+
+	startBootIntro();
 
 	return true;
 }
@@ -153,6 +167,7 @@ void App::run() {
 
 		m_drewFrame = false;
 		if (m_screen == Screen::Game) stepGame(deltaSeconds, elapsedSeconds);
+		else if (m_screen == Screen::Boot) stepBoot(deltaSeconds, elapsedSeconds);
 		else if (m_screen == Screen::Crash) stepCrash(deltaSeconds);
 		else stepDashboard(deltaSeconds);
 
@@ -222,6 +237,7 @@ float App::nextWakeSeconds() const {
 // updated can't finish moving, so asking it would keep the app awake for nothing.
 const char* App::animatingComponent() const {
 	if (m_fade.isActive()) return "screen fade";
+	if (m_screen == Screen::Boot) return "boot intro";
 	if (m_gamepad.isHolding()) return "direction held";
 
 	if (m_screen == Screen::Crash) return m_crashScreen.isAnimating() ? "crash screen" : nullptr;
@@ -293,6 +309,11 @@ const char* App::handleEvent(const SDL_Event& event) {
 
 	const char* reason = reasonForEvent(event);
 
+	if (m_screen == Screen::Boot && !event.key.repeat &&
+		(event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)) {
+		m_bootIntro.skip();
+	}
+
 	const bool isHotplug = (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED);
 
 	if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED){
@@ -341,6 +362,8 @@ void App::stepDashboard(float deltaSeconds) {
 	}
 
 	m_fade.update(deltaSeconds);
+
+	if (m_pendingLaunch) beginHeldLaunch();
 }
 
 
@@ -365,11 +388,13 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 	m_gameView.upload(m_session.displayFrame());
 
 	updateOverlays(deltaSeconds); // the control center can still be fading out over the game after being closed
+	updateSplash(elapsedSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
 		drawOverlays(frame);
+		if (m_splashActive) m_dashboard.drawLaunch(frame);
 		m_fade.draw(frame);
 		m_renderer.endFrame(frame);
 		frameDrawn();
@@ -430,6 +455,8 @@ void App::rebuildRasterTiles() {
 
 
 void App::navigate(NavInput nav) {
+	if (m_screen == Screen::Boot) return;
+
 	if (m_dashboard.isLaunching() || m_fade.isActive()) return; // no input while a transition runs
 
 	// On the crash screen the only thing to do is leave it
@@ -445,6 +472,7 @@ void App::navigate(NavInput nav) {
 
 	m_dashboard.handleNav(nav);
 }
+
 
 void App::handleDroppedPath(const char* dropped) {
 	// Only while the "no games" screen is up
@@ -463,9 +491,10 @@ void App::handleDroppedPath(const char* dropped) {
 
 
 // The session starts the console. This gives it the screen, and makes the rest of the app aware of it.
-bool App::startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths) {
+bool App::startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths, bool holdLaunchTile) {
 	EnhancementSettings enhancementSettings;
 	enhancementSettings.internalResolutionScale = 3; // temporary: replace with the saved setting once the dashboard has a toggle
+	enhancementSettings.fastBoot = fastBootEnabled();
 
 	if (!m_session.start(cuePath, gameId, gameName, discCuePaths, enhancementSettings)) return false;
 
@@ -482,14 +511,18 @@ bool App::startGame(const std::string& cuePath, const std::string& gameId, const
 
 	std::cout << "Echo: Launching " << cuePath << std::endl;
 
-	m_history.recordPlayed(gameId);
+	if (holdLaunchTile) m_splashPlayedGameId = gameId;
+	else m_history.recordPlayed(gameId);
+
+	// Coming back from this game lands on it, first in Recently Played. Its background is put in now, behind the black, so the dashboard doesn't have to swap it in front of the player.
+	m_dashboard.snapBackgroundTo(gameId);
 	return true;
 }
 
 
 // Switches between the dashboard and the game. This is what holding the PS button does.
 void App::toggleGame() {
-	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash) return; // already switching, or nothing to switch
+	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return; // already switching, or nothing to switch
 
 	// If the control center is open over the game it goes away at the black. Pausing first means it doesn't resume the audio on its way out.
 	if (m_screen == Screen::Game) {
@@ -508,7 +541,7 @@ void App::toggleGame() {
 
 void App::toggleControlCenter() {
 	if (m_fade.isActive()) return; // a transition is running
-	if (m_dashboard.isLaunching() || m_screen == Screen::Crash) return;
+	if (m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return;
 
 	if (m_controlCenter.isOpen()) m_controlCenter.close();
 	else m_controlCenter.open();
@@ -649,6 +682,11 @@ void App::onDashboardRequest(const Dashboard::Request& request) {
 			break;
 
 		case Type::StartGame:
+			if (request.holdSplash) {
+				m_pendingLaunch = request; // started after this frame is drawn, so the tile is on screen at full size first
+				break;
+			}
+
 			// The picked tile has grown. The screen fades to black, and once nobody can see it the tile goes back and the console starts.
 			// If the game can't start, the dashboard is still the screen.
 			m_fade.begin([this, request]() {
@@ -709,6 +747,8 @@ void App::updateWindowTitle() {
 
 
 void App::showCrashScreen(const std::string& message) {
+	endSplash();
+	
 	std::cout << "FATAL: " << message << std::endl; // the console keeps the same line as before
 
 	const std::string gameName = m_session.gameName(); // stopGame clears it
@@ -744,4 +784,88 @@ void App::stepCrash(float deltaSeconds) {
 	}
 
 	m_fade.update(deltaSeconds);
+}
+
+
+void App::startBootIntro() {
+    if (m_prefs.getString("bootIntro") == "off") return; // placeholder pref, see below
+
+    const char* basePath = SDL_GetBasePath();
+    if (!basePath) return;
+
+    // No file: nothing changes, the dashboard shows as it does today
+    if (!m_bootIntro.open(std::string(basePath) + "data/boot/remaster.mpg")) return;
+
+    m_renderer.setClearColor(gameClearColor); // showDashboard() puts the dashboard color back
+    m_screen = Screen::Boot;
+}
+
+
+void App::stepBoot(float deltaSeconds, double elapsedSeconds) {
+    navigate(m_gamepad.update(deltaSeconds));
+    m_bootIntro.update(elapsedSeconds);
+
+    // The clip is about to end, or a button skipped it: fade to black, and switch to the dashboard once it is black
+    if (m_bootIntro.finished() && !m_fade.isActive()) {
+		m_bootIntro.fadeOutAudio(bootAudioFadeSeconds);
+		m_fade.begin([this]() { m_bootIntro.close(); showDashboard(false); }, bootFadeOutSeconds, bootFadeInSeconds);
+	}
+
+    m_bootIntro.upload(); // its own copy pass, so before beginFrame
+
+    Renderer::Frame frame;
+    if (m_renderer.beginFrame(frame, contentClipTop)) {
+        frame.draw(m_bootIntro);
+        m_fade.draw(frame);
+        m_renderer.endFrame(frame);
+        frameDrawn();
+    }
+
+    m_fade.update(deltaSeconds);
+}
+
+
+// One place for the setting, so the dashboard and the console agree. Replace with the saved setting.
+bool App::fastBootEnabled() const { return true; }
+
+
+void App::beginHeldLaunch() {
+	const Dashboard::Request request = *m_pendingLaunch;
+	m_pendingLaunch.reset();
+
+	m_splashActive = true;
+	m_splashSeconds = 0.0f;
+	m_splashFadeStarted = false;
+
+	if (!startGame(request.cuePath, request.gameId, request.gameName, request.discCuePaths, true)) {
+		// Couldn't start: the dashboard is still the screen. Go through black so the tile doesn't pop back.
+		m_splashActive = false;
+		m_fade.begin([this]() { m_dashboard.finishLaunch(); });
+	}
+}
+
+
+void App::updateSplash(double elapsedSeconds) {
+	if (!m_splashActive || m_splashFadeStarted) return;
+
+	m_splashSeconds += static_cast<float>(elapsedSeconds); // real time: a console running slower than real time must not stretch the timeout
+
+	const bool ready = m_splashSeconds >= splashMinSeconds && m_session.firstFrameReady();
+	const bool timedOut = m_splashSeconds >= splashTimeoutSeconds;
+	if (!ready && !timedOut) return;
+
+	m_splashFadeStarted = true;
+	m_fade.begin([this]() { endSplash(); }, splashFadeOutSeconds, splashFadeInSeconds);
+}
+
+
+// Idempotent. Runs at black, or straight away if the game crashed.
+void App::endSplash() {
+	if (!m_splashActive) return;
+	m_splashActive = false;
+
+	m_dashboard.finishLaunch(); // the tile goes back first, because recordPlayed() rebuilds the row it belongs to
+
+	if (!m_splashPlayedGameId.empty()) m_history.recordPlayed(m_splashPlayedGameId);
+	m_splashPlayedGameId.clear();
 }
