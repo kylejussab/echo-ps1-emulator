@@ -10,11 +10,16 @@ add_executable(Echo
     src/main.cpp
 
     src/app/App.cpp
+    src/app/ControlCenterOverlay.cpp
+    src/app/Dashboard.cpp
     src/app/FocusManager.cpp
     src/app/GameAudio.cpp
     src/app/GameSession.cpp
+    src/app/OptionsMenu.cpp
+    src/app/PlayHistory.cpp
     src/app/Preferences.cpp
     src/app/SaveStore.cpp
+    src/app/SdlRuntime.cpp
     src/app/UserData.cpp
 
     src/gfx/GameView.cpp

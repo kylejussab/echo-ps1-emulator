@@ -1,0 +1,291 @@
+#include "app/ControlCenterOverlay.h"
+#include <utility>
+
+namespace {
+
+constexpr size_t maxSwitcherGames = 3;
+constexpr int menuFontSize = 24;
+constexpr int iconLabelFontSize = 20;
+
+} // namespace
+
+
+ControlCenterOverlay::ControlCenterOverlay(Renderer& renderer, const GameSession& session, const GameLibrary& library)
+	: m_renderer(renderer), m_session(session), m_library(library) {}
+
+ControlCenterOverlay::~ControlCenterOverlay() = default;
+
+
+void ControlCenterOverlay::create(const std::string& fontPath, float rasterScale) {
+	m_menu = std::make_unique<MenuTile>(m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
+	m_menu->setFont(fontPath, menuFontSize);
+	m_menu->setRasterScale(rasterScale);
+	m_menu->setImagePipeline(m_renderer.imagePipeline());
+
+	m_view.setFont(fontPath, iconLabelFontSize);
+	m_view.setRasterScale(rasterScale);
+	m_view.setBoxArtPipelines(m_renderer.rectanglePipeline(), m_renderer.imagePipeline(), m_renderer.sampler());
+	build();
+}
+
+
+void ControlCenterOverlay::release() {
+	m_menuOpen = false;
+	m_menu.reset();
+	m_view.release();
+}
+
+
+void ControlCenterOverlay::build() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_view.build(device, uploadCmd, m_renderer.textPipeline(), m_renderer.sampler());
+	});
+}
+
+
+void ControlCenterOverlay::setRasterScale(float scale) {
+	m_view.setRasterScale(scale);
+	if (m_menu) m_menu->setRasterScale(scale);
+
+	if (m_menuOpen) buildMenu();
+	build();
+}
+
+
+void ControlCenterOverlay::send(const Request& request) const {
+	if (m_onRequest) m_onRequest(request);
+}
+
+
+void ControlCenterOverlay::send(Request::Type type) const {
+	Request request;
+	request.type = type;
+	send(request);
+}
+
+
+void ControlCenterOverlay::showGameInSwitcher(const std::string& gameId) {
+	const GameInfo game = m_library.at(gameId);
+
+	m_renderer.uploadNow([&](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_view.setSwitcherArt(game, device, uploadCmd);
+	});
+}
+
+
+void ControlCenterOverlay::clearSwitcherArt() {
+	m_view.clearSwitcherArt();
+}
+
+
+void ControlCenterOverlay::open() {
+	if (m_view.isOpen()) return;
+
+	m_view.setDiscChangerVisible(m_session.isLoaded() && m_session.discCuePaths().size() > 1);
+	m_view.open();
+
+	send(Request::Type::Opened);
+}
+
+
+void ControlCenterOverlay::close(bool immediate) {
+	if (!m_view.isOpen() && !(immediate && m_view.isVisible())) return;
+
+	closeMenu();
+
+	const bool wasOpen = m_view.isOpen();
+	m_view.close(immediate);
+
+	if (wasOpen) send(Request::Type::Closed);
+}
+
+
+bool ControlCenterOverlay::handleNav(NavInput nav) {
+	if (!m_view.isOpen()) return false;
+
+	if (m_menuOpen) navigateMenu(nav);
+	else navigateBar(nav);
+	return true;
+}
+
+
+void ControlCenterOverlay::navigateBar(NavInput nav) {
+	switch (nav) {
+		case NavInput::Back:
+			close();
+			break;
+
+		case NavInput::Left:
+			m_view.moveSelection(-1);
+			break;
+
+		case NavInput::Right:
+			m_view.moveSelection(1);
+			break;
+
+		case NavInput::Select:
+			selectItem();
+			break;
+
+		default:
+			break;
+	}
+}
+
+
+void ControlCenterOverlay::selectItem() {
+	switch (m_view.selectedItem()) {
+		case ControlCenterItem::Home:
+			send(Request::Type::GoHome);
+			break;
+
+		case ControlCenterItem::DiscChanger:
+			openMenu(discChangerRows());
+			break;
+
+		case ControlCenterItem::Power:
+			openMenu({ { MenuAction::QuitEcho, "Quit Echo", "" } });
+			break;
+
+		case ControlCenterItem::Switcher:
+			openMenu(switcherRows());
+			break;
+
+		default:
+			break; // the other icons come later
+	}
+}
+
+
+std::vector<MenuRowInfo> ControlCenterOverlay::discChangerRows() const {
+	std::vector<MenuRowInfo> rows;
+	for (int index = 0; index < static_cast<int>(m_session.discCuePaths().size()); ++index) {
+		if (m_session.discCuePaths()[index] == m_session.cuePath()) continue; // that disc is already in the console
+
+		rows.push_back({ MenuAction::SwitchDisc, "Disc " + std::to_string(index + 1), "", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, index });
+	}
+	return rows;
+}
+
+
+std::vector<MenuRowInfo> ControlCenterOverlay::switcherRows() const {
+	std::vector<MenuRowInfo> rows;
+
+	// The loaded game was played last, so it comes first in this order. One extra is asked for to make up for skipping it.
+	for (const std::string& id : m_library.recentlyPlayed(maxSwitcherGames + 1)) {
+		if (id == m_session.gameId()) continue;
+		if (rows.size() == maxSwitcherGames) break;
+
+		const GameInfo& info = m_library.at(id);
+		rows.push_back({ MenuAction::SwitchGame, info.name, "", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, 0, info });
+	}
+	return rows;
+}
+
+
+void ControlCenterOverlay::openMenu(std::vector<MenuRowInfo> rows) {
+	if (rows.empty()) return;
+	m_menu->setRows(std::move(rows));
+	buildMenu();
+	m_menu->openAbove(m_view.selectedIconCenterX(), m_view.selectedLabelTop());
+
+	m_menuOpen = true;
+}
+
+
+void ControlCenterOverlay::closeMenu() {
+	if (!m_menuOpen) return;
+	m_menuOpen = false;
+
+	// No rows means the text textures are released while the menu is closed
+	m_menu->setRows({});
+}
+
+
+void ControlCenterOverlay::buildMenu() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_menu->build(device, uploadCmd);
+	});
+}
+
+
+void ControlCenterOverlay::navigateMenu(NavInput nav) {
+	switch (nav) {
+	case NavInput::Up:
+		m_menu->moveSelection(-1);
+		break;
+
+	case NavInput::Down:
+		m_menu->moveSelection(1);
+		break;
+
+	case NavInput::Back:
+		closeMenu();
+		break;
+
+	case NavInput::Select: {
+		const MenuRowInfo* selected = m_menu->selectedRow();
+		if (!selected) break;
+
+		// Closing clears the rows, so the row is copied first
+		const MenuRowInfo row = *selected;
+		closeMenu();
+
+		runMenuAction(row);
+		break;
+	}
+
+	default:
+		break; // everything else is locked out while the menu is open
+	}
+}
+
+
+void ControlCenterOverlay::runMenuAction(const MenuRowInfo& row) {
+	switch (row.action) {
+	case MenuAction::SwitchDisc: {
+		Request request;
+		request.type = Request::Type::SwitchDisc;
+		request.discIndex = row.argument;
+		send(request);
+		break;
+	}
+
+	case MenuAction::SwitchGame: {
+		if (!row.game) break;
+
+		Request request;
+		request.type = Request::Type::SwitchGame;
+		request.game = *row.game;
+		send(request);
+		break;
+	}
+
+	case MenuAction::QuitEcho:
+		send(Request::Type::Quit);
+		break;
+
+	default:
+		break;
+	}
+}
+
+
+void ControlCenterOverlay::update(float deltaSeconds) {
+	if (m_menuOpen) m_menu->update(deltaSeconds);
+	m_view.update(deltaSeconds);
+}
+
+
+void ControlCenterOverlay::draw(Renderer::Frame& frame) {
+	m_view.draw(frame);
+	if (m_menuOpen) frame.draw(*m_menu);
+}
+
+
+bool ControlCenterOverlay::isAnimating() const {
+	if (m_view.isAnimating()) return true;
+
+	// Mirrors update(): only an open menu is updated
+	return m_menuOpen && m_menu->isAnimating();
+}

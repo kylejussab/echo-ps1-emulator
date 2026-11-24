@@ -215,9 +215,6 @@ void ControlCenter::update(float deltaSeconds) {
 		m_progress = (m_progress < target) ? std::min(m_progress + step, target) : std::max(m_progress - step, target);
 	}
 
-	// The highlight eases onto the selected icon and off the one that was left
-	const float selectStep = deltaSeconds / selectFadeSeconds;
-
 	// The highlight eases onto the selected icon and off the one that was left. The tiles do the easing themselves.
 	for (int index = 0; index < static_cast<int>(m_entries.size()); ++index) {
 		m_entries[index].icon->setFocused(index == m_selected);

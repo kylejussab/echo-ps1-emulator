@@ -1,0 +1,135 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+#include "app/FocusManager.h"
+#include "app/GameSession.h"
+#include "gfx/Renderer.h"
+#include "input/ControllerInput.h"
+#include "library/GameLibrary.h"
+#include "ui/components/GameBackground.h"
+#include "ui/components/NavBar.h"
+#include "ui/components/TabFader.h"
+#include "ui/layouts/CollectionGrid.h"
+#include "ui/layouts/RecentlyPlayedRow.h"
+#include "ui/layouts/WidgetRow.h"
+#include "ui/screens/EmptyState.h"
+#include "ui/tiles/GameTile.h"
+#include "ui/tiles/Tile.h"
+
+// The dashboard: the screen with the tabs, the games, the widgets and the background. It owns all of that, what the controller does there,
+// and the animation that plays when a game is picked (the tile grows to fill the screen).
+//
+// It never starts or stops a game, and it doesn't know about the menus that open over it. What it needs to know comes in through the
+// constructor (the library, and the session, to tell which game is paused behind it). What it wants done goes out as a Request, and
+// App decides what that means.
+//
+// Created in App's constructor; create() makes the tiles in buildUI(), because they need the renderer's pipelines.
+class Dashboard {
+public:
+	struct Request {
+		enum class Type {
+			OpenOptions, // open the options menu on `tile`
+			ResumeGame,  // the game that is paused behind the dashboard was picked: go back to it
+			StartGame    // the picked game's tile has grown. Fade to black, then call finishLaunch() and start the game described below.
+		};
+
+		Type type = Type::OpenOptions;
+		GameTile* tile = nullptr;               // OpenOptions
+		std::string cuePath;                    // StartGame: the disc to start
+		std::string gameId;                     //            the game it belongs to
+		std::string gameName;
+		std::vector<std::string> discCuePaths;  //            every disc of the game, in order
+	};
+
+	Dashboard(Renderer& renderer, const GameLibrary& library, const GameSession& session);
+
+	Dashboard(const Dashboard&) = delete;
+	Dashboard& operator=(const Dashboard&) = delete;
+
+	void setOnRequest(std::function<void(const Request&)> callback) { m_onRequest = std::move(callback); }
+
+	// Makes the tiles, from what the library holds now. Call once the renderer is up, after the play history was applied to the library.
+	// controllerStatusSource is where the controller widget gets its data on every refresh.
+	void create(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource);
+
+	// Releases every tile (and so every GPU texture). Has to happen before the renderer shuts down.
+	void release();
+
+	// The library was scanned again (or got its play history applied): builds the rows, the grid and the empty-state message again
+	void rebuildLibrary();
+
+	// The order of Recently Played changed. Only that row is built again: rebuilding the grid would throw away its scroll position.
+	void rebuildRecentlyPlayed();
+
+	// A game's total time played changed
+	void setTimePlayedSeconds(const std::string& gameId, int64_t seconds);
+
+	// The text and icons are rasterized again at the new scale
+	void setRasterScale(float scale);
+
+	// A controller was plugged in or removed, or the players were renumbered
+	void controllersChanged() { m_widgetRow.requestControllerUpdate(); }
+
+	// Selects Recently Played and its first game, the way the dashboard is when you come back from a game
+	void landOnGame();
+
+	// What a button does here. Back does nothing; Select starts the selected game (or goes back to it, if it is the paused one).
+	void handleNav(NavInput nav);
+
+	// Starts the launch animation: the tile grows to the middle of the screen. When it is big enough a StartGame request goes out.
+	// Input should be ignored until it is over (isLaunching()).
+	void beginLaunch(const std::string& cuePath, GameTile* tile);
+
+	// Called once the screen is black after StartGame. Puts the tile back where it belongs, so the game can take its time starting.
+	void finishLaunch();
+
+	bool isLaunching() const { return m_launchTile != nullptr; }
+
+	void update(float deltaSeconds);
+	void draw(Renderer::Frame& frame);
+
+	// The grown tile and the dim layer under it. Drawn after the overlays, so a menu that is still fading out is under it.
+	void drawLaunch(Renderer::Frame& frame);
+
+	// What is still moving (a name, for the frame scheduler's reasons), or nullptr. Mirrors what update() runs.
+	const char* animatingComponent() const;
+
+	// The widgets refresh themselves on a clock, and the saves menu is not here: this is only the dashboard's own timers
+	float secondsUntilWake() const { return m_widgetRow.secondsUntilWake(); }
+
+private:
+	void setActiveTab(Tab tab);
+	void applyTabVisibility();
+	void updateLaunch(float deltaSeconds);
+	void send(const Request& request) const;
+
+	Renderer& m_renderer;
+	const GameLibrary& m_library;
+	const GameSession& m_session;
+	std::function<void(const Request&)> m_onRequest;
+
+	float m_rasterScale = 1.0f;
+
+	EmptyState m_emptyState{ m_renderer };
+	RecentlyPlayedRow m_recentlyPlayedRow{ m_renderer };
+	CollectionGrid m_collectionGrid{ m_renderer };
+	TabFader m_tabs;
+	FocusManager m_focus;
+	NavBar m_navBar{ m_renderer };
+	WidgetRow m_widgetRow{ m_renderer };
+	std::unique_ptr<GameBackground> m_background; // created in create(), because it needs the renderer's pipelines
+
+	// Launch animation
+	GameTile* m_launchTile = nullptr; // set for as long as the launch runs
+	std::string m_launchCuePath;
+	SDL_FRect m_launchStartRect{};
+	bool m_launchWasClipped = false;
+	bool m_launchWasFocused = false;
+	float m_launchStartCornerRadius = 0.0f;
+	float m_launchSeconds = 0.0f;
+	bool m_launchFadeRequested = false; // the StartGame request has gone out
+	Tile m_launchDim{ 0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, Renderer::defaultClearColor };
+};

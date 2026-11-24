@@ -12,22 +12,17 @@
 #include "gfx/Renderer.h"
 #include "gfx/GameView.h"
 #include "library/GameLibrary.h"
-#include "ui/layouts/CollectionGrid.h"
-#include "ui/layouts/RecentlyPlayedRow.h"
-#include "ui/screens/EmptyState.h"
-#include "ui/components/TabFader.h"
-#include "app/FocusManager.h"
-#include "ui/components/NavBar.h"
-#include "ui/layouts/WidgetRow.h"
+#include "app/Dashboard.h"
+#include "app/SdlRuntime.h"
 #include <functional>
-#include "app/UserData.h"
+#include "app/PlayHistory.h"
+#include "app/Overlay.h"
 #include "ui/tiles/MenuTile.h"
-#include "ui/components/ControlCenter.h"
-#include "ui/components/GameBackground.h"
+#include "app/ControlCenterOverlay.h"
 #include "core/EmulatorFatal.h"
 #include "ui/screens/CrashScreen.h"
 #include "app/SaveStore.h"
-#include "ui/tiles/SavesMenuTile.h"
+#include "app/OptionsMenu.h"
 #include "input/GuideButton.h"
 #include "ui/components/ScreenFade.h"
 #include "app/FrameScheduler.h"
@@ -43,27 +38,22 @@ class App {
         void run();
 
     private:
-        // What the app is doing right now. The game itself only exists in GameRunning and GameIdle.
-        enum class AppState {
-            Dashboard,   // no game loaded, the dashboard is on screen
-            Launching,   // the picked tile is growing to the middle of the screen, then fading to black; the game starts when it is black
-            GameRunning, // the game owns the screen, the emulator runs every frame
-            GameIdle,     // a game is loaded but paused behind the dashboard: runFrame() isn't called and its audio is paused
-            Crashed     // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
+        // Which screen owns the display. Whether a game is loaded is a separate question (m_session.isLoaded()), and so is whether a launch is
+        // running (m_dashboard.isLaunching()): a game can be loaded behind the dashboard, paused, and the launch animation plays on the dashboard.
+        enum class Screen {
+            Dashboard, // the dashboard. A paused game may be loaded behind it: runFrame() isn't called and its audio is paused.
+            Game,      // the game owns the screen and the emulator runs every frame (the control center can be open over it, with the console frozen)
+            Crash      // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
         };
+
+        // SDL and SDL_ttf. Keep this the first member: members are destroyed in reverse order, so it goes last, after everything that uses SDL.
+        SdlRuntime m_runtime;
 
         ControllerInput m_gamepad;
         Renderer m_renderer;
         GameView m_gameView{ m_renderer };
         GameLibrary m_library;
-        EmptyState m_emptyState{ m_renderer };
-        RecentlyPlayedRow m_recentlyPlayedRow{ m_renderer };
-        CollectionGrid m_collectionGrid{ m_renderer };
-        TabFader m_tabs;
-        FocusManager m_focus;
-        NavBar m_navBar{ m_renderer };
-        WidgetRow m_widgetRow{ m_renderer };
-        
+
         void buildUI();
 
         bool m_isRunning = false;
@@ -84,9 +74,7 @@ class App {
         float m_rasterScale = 1.0f;
         Uint64 m_rasterRebuildAt = 0;
 
-        std::unique_ptr<GameBackground> m_background; // created in buildUI(), because it needs the renderer's pipelines
-
-        // One event loop for everything. Decides where each event goes based on m_state.
+        // One event loop for everything. Decides where each event goes based on the screen.
         // Returns why the event needs a frame drawn, or nullptr when it can't have changed anything on screen (a stick drifting, the mouse moving).
         const char* handleEvent(const SDL_Event& event);
 
@@ -98,20 +86,15 @@ class App {
 
         void navigate(NavInput nav);
 
-        void setActiveTab(Tab tab);
-        void applyTabVisibility();
-
         Preferences m_prefs;
-        UserData m_userData;
 
-        void rebuildLibrary();
+        // What has been played and for how long. It tells the app when a number changes (see the constructor), and the tiles that show it are updated there.
+        PlayHistory m_history{ m_library };
+
         void handleDroppedPath(const char* dropped);
 
         // The game, in this process. The session starts the console; this gives it the screen and makes the rest of the app aware of it.
         bool startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths);
-
-        // The session reports the time played here. It is added to the saved total and shown on the tiles.
-        void onPlaytimeCommitted(const std::string& gameId, int64_t seconds);
 
         // PS button: game <-> dashboard
         void toggleGame();
@@ -121,10 +104,21 @@ class App {
         // Powers the console off and goes back to the plain dashboard
         void stopGame();
 
-        AppState m_state = AppState::Dashboard;
+        // The screen changes, in one place each. Both set what goes with the screen: the clear color and the window title.
+        // landOnGame: come back as from a game, on the Recently Played tab with the game first in the row. (A game that was just closed leaves the focus where it was.)
+        void showDashboard(bool landOnGame);
+        void showGame();
+
+        Screen m_screen = Screen::Dashboard;
 
         SaveStore m_saveStore; // where each game's memory card lives on disk. The session loads and saves the card; the saves menu edits it.
-        GameSession m_session{ m_saveStore }; // the loaded game: the console, its audio, its memory card and its play time. Not loaded in the Dashboard state.
+        GameSession m_session{ m_saveStore }; // the loaded game: the console, its audio, its memory card and its play time. Not loaded until a game is started.
+
+        // The dashboard: the tabs, the games, the widgets and the background, with what the controller does there and the launch animation.
+        // It never starts or stops a game; what it needs the app to do (open the options menu, go back to the paused game, start a game)
+        // comes back through onDashboardRequest(). Its tiles are made in buildUI().
+        Dashboard m_dashboard{ m_renderer, m_library, m_session };
+        void onDashboardRequest(const Dashboard::Request& request);
 
         CrashScreen m_crashScreen{ m_renderer };
 		void stepCrash(float deltaSeconds);
@@ -132,84 +126,40 @@ class App {
 		void leaveCrashScreen();
 
 
-        // Options menu. Created in buildUI() because it needs the renderer's pipelines.
-		std::unique_ptr<MenuTile> m_optionsMenu;
-		bool m_optionsMenuOpen = false;
-		std::string m_optionsGameId; // the game the menu was opened on
-        GameTile* m_optionsTile = nullptr; // the tile the menu was opened on
-		void runOptionsAction(MenuAction action, int argument, GameTile* tile);
+        // The options menu a game tile opens, with its Manage Saves sub menu. It owns the menus and what they do; what it needs the app
+        // to do (play a disc, close the game) comes back through onOptionsMenuRequest(). Its tiles are made in buildUI().
+        OptionsMenu m_optionsMenu{ m_renderer, m_saveStore, m_session };
+        void onOptionsMenuRequest(const OptionsMenu::Request& request);
 
-		std::vector<MenuRowInfo> optionsMenuRows(const GameInfo& info) const;
-		void openOptionsMenu(GameTile* tile);
-		void closeOptionsMenu();
-		void navigateOptionsMenu(NavInput nav);
-		void buildOptionsMenu();
-
-
-        // Manage Saves sub menu, opened from the options menu. Created in buildUI() like the options menu.
-		std::unique_ptr<SavesMenuTile> m_savesMenu;
-		bool m_savesMenuOpen = false;
-		void openSavesMenu();
-		void closeSavesMenu();
-		void buildSavesMenu();
-		void navigateSavesMenu(NavInput nav);
-		void deleteSaveFromCard(int firstBlock);
-        std::vector<SavesMenuEntry> savesMenuEntries(const std::vector<uint8_t>& image) const;
-
-
-        // Launch animation
-		void beginLaunch(const std::string& cuePath, GameTile* tile);
-		void updateLaunch(float deltaSeconds);
-		void drawLaunch(Renderer::Frame& frame);
-		void finishLaunch();
-
-		GameTile* m_launchTile = nullptr;
-		std::string m_launchCuePath;
-		SDL_FRect m_launchStartRect{};
-		bool m_launchWasClipped = false;
-		float m_launchSeconds = 0.0f;
-		Tile m_launchDim{ 0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, Renderer::defaultClearColor };
 
 		// A fade to black and back. When the screen is fully black its callback runs; that is where the real switch happens.
 		ScreenFade m_fade;
-
-        float m_launchStartCornerRadius = 0.0f;
-		bool m_launchWasFocused = false;
-
-        void applyPlayHistory();
-		void recordPlayed(const std::string& gameId);
 
         // The window title shows the game's name only while the game is on screen
         void updateWindowTitle();
 
 
-        ControlCenter m_controlCenter;
+        // The control center: the icon row the PS button's tap brings up, and the menu some of its icons open. It owns what they show and what
+        // the controller does there; what it needs the app to do (pause or resume the game, go home, switch discs or games, quit) comes back
+        // through onControlCenterRequest(). Its tiles are made in buildUI().
+        ControlCenterOverlay m_controlCenter{ m_renderer, m_session, m_library };
+        void onControlCenterRequest(const ControlCenterOverlay::Request& request);
 
-        void buildControlCenter();
+        // Everything that opens on top of a screen, topmost first: the controller goes to the first one that is open. They are updated and
+        // drawn through this list too (a closed one does nothing), so only this list names them.
+        std::vector<Overlay*> m_overlays{ &m_controlCenter, &m_optionsMenu };
+        void updateOverlays(float deltaSeconds);
+        void drawOverlays(Renderer::Frame& frame);
+        void closeAllOverlays(bool immediate); // immediate skips the control center's fade out
 
         // The PS button. A tap toggles the control center, a hold toggles between the game and the dashboard (wired up in the constructor).
         GuideButton m_guide;
 
         void toggleControlCenter();
-        void openControlCenter();
-        void closeControlCenter(bool immediate = false);
-        void navigateControlCenter(NavInput nav);
         void stepGameFrozen(float deltaSeconds);
 
-
-        // The menu the Disc Changer and Power icons open above the control center's row. Created in buildUI() like the other menus.
-        std::unique_ptr<MenuTile> m_controlCenterMenu;
-        bool m_controlCenterMenuOpen = false;
-        void selectControlCenterItem();
-        void openControlCenterMenu(std::vector<MenuRowInfo> rows);
-        void closeControlCenterMenu();
-        void buildControlCenterMenu();
-        void navigateControlCenterMenu(NavInput nav);
-        void runControlCenterMenuAction(const MenuRowInfo& row);
-        std::vector<MenuRowInfo> switcherRows() const;
+        // Closes whatever is loaded and starts a disc, behind a fade
         void switchGame(const GameInfo& game);
         void switchToDisc(std::string cuePath, std::string gameId, std::string gameName, std::vector<std::string> discCuePaths);
-        void showGameInSwitcher(const std::string& gameId);
-        std::vector<MenuRowInfo> discChangerRows() const;
         void switchDisc(int discIndex);
 };
