@@ -29,6 +29,7 @@
 #include "app/BootIntro.h"
 #include "app/FrameScheduler.h"
 #include "app/GameSession.h"
+#include "core/EnhancementSettings.h"
 
 
 class App {
@@ -57,6 +58,7 @@ class App {
         GameView m_gameView{ m_renderer };
         BootIntro m_bootIntro{ m_renderer };
         GameLibrary m_library;
+        EnhancementSettings m_enhancements;
 
         void buildUI();
 
@@ -172,8 +174,6 @@ class App {
         void startBootIntro();
 
 
-        // Fast boot: the launch tile is held over the starting game until it has drawn its first picture
-        bool fastBootEnabled() const;
         void beginHeldLaunch();
         void updateSplash(double elapsedSeconds);
         void endSplash();

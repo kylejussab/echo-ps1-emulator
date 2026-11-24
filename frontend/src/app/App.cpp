@@ -93,6 +93,10 @@ bool App::initialize() {
 	}
 
 	m_prefs.load();
+	// temporary: read these from m_prefs once the dashboard has toggles
+	m_enhancements.internalResolutionScale = 3;
+	m_enhancements.fastBoot = true;
+
 	m_history.load();
 
 	if (char* preferencesPath = SDL_GetPrefPath(nullptr, "Echo")) {
@@ -107,7 +111,7 @@ bool App::initialize() {
 
 	buildUI();
 
-	m_dashboard.setHoldLaunchForGame(fastBootEnabled()); // call again whenever the setting changes
+	m_dashboard.setHoldLaunchForGame(m_enhancements.fastBoot);
 
 	startBootIntro();
 
@@ -492,11 +496,7 @@ void App::handleDroppedPath(const char* dropped) {
 
 // The session starts the console. This gives it the screen, and makes the rest of the app aware of it.
 bool App::startGame(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths, bool holdLaunchTile) {
-	EnhancementSettings enhancementSettings;
-	enhancementSettings.internalResolutionScale = 3; // temporary: replace with the saved setting once the dashboard has a toggle
-	enhancementSettings.fastBoot = fastBootEnabled();
-
-	if (!m_session.start(cuePath, gameId, gameName, discCuePaths, enhancementSettings)) return false;
+	if (!m_session.start(cuePath, gameId, gameName, discCuePaths, m_enhancements)) return false;
 
 	// Whoever launched the game is the lowest player present, so close any gap below them: a lone player 2 becomes player 1,
 	// in the game and on the dashboard. The widget row shows the new numbers.
@@ -823,10 +823,6 @@ void App::stepBoot(float deltaSeconds, double elapsedSeconds) {
 
     m_fade.update(deltaSeconds);
 }
-
-
-// One place for the setting, so the dashboard and the console agree. Replace with the saved setting.
-bool App::fastBootEnabled() const { return true; }
 
 
 void App::beginHeldLaunch() {
