@@ -14,9 +14,8 @@ bool lessIgnoringCase(const std::string& a, const std::string& b) {
 
 } // namespace
 
-void GameLibrary::loadDatabase(const std::string& databasePath, const std::string& boxArtFolder) {
+void GameLibrary::loadDatabase(const std::string& databasePath) {
 	m_database.load(databasePath);
-	m_database.setBoxArtFolder(boxArtFolder);
 }
 
 void GameLibrary::scan(const std::string& gamesFolder) {

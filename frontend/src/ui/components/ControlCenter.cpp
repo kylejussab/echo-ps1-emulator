@@ -134,13 +134,17 @@ int ControlCenter::firstVisibleIndex() const {
 
 void ControlCenter::setSwitcherArt(const GameInfo& game, SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
 	m_switcherArt.reset();
-	if (game.boxArtPath.empty()) return;
 
 	// A circle the size of the icon, so it covers the icon's own fill and picture. The ring the icon draws around itself stays visible.
-	m_switcherArt = std::make_unique<GameTile>(0.0f, 0.0f, iconDiameter, iconDiameter, game);
-	m_switcherArt->setBoxArt(m_rectanglePipeline, m_imagePipeline, m_boxArtSampler);
-	m_switcherArt->setCornerRadius(iconDiameter / 2.0f);
-	m_switcherArt->build(gpuDevice, uploadCmd);
+	auto art = std::make_unique<GameTile>(0.0f, 0.0f, iconDiameter, iconDiameter, game);
+	art->setBoxArt(m_rectanglePipeline, m_imagePipeline, m_boxArtSampler);
+	art->setCornerRadius(iconDiameter / 2.0f);
+	art->build(gpuDevice, uploadCmd);
+
+	// No art in the game's folder (or it wouldn't load): keep the plain switcher icon
+	if (!art->hasBoxArt()) return;
+
+	m_switcherArt = std::move(art);
 
 	layout();
 	applyVisuals();

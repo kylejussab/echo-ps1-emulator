@@ -1,6 +1,7 @@
 #include "app/Dashboard.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include "ui/layouts/Layout.h"
@@ -17,6 +18,16 @@ constexpr float launchFadeStartFraction = 0.4f; // how far through the grow the 
 float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }
 
 float easeInOutCubic(float progress) { return progress < 0.5f ? 4.0f * progress * progress * progress : 1.0f - std::pow(-2.0f * progress + 2.0f, 3.0f) / 2.0f; }
+
+// The folder the game lives in: where disc 1's .cue is. Its art sits there too.
+std::string gameFolderOfCue(const std::string& cuePath) {
+	return std::filesystem::path(cuePath).parent_path().string();
+}
+
+std::string gameFolderOf(const GameInfo* game) {
+	if (!game || game->discs.empty()) return std::string();
+	return gameFolderOfCue(game->discs.front().cuePath);
+}
 
 } // namespace
 
@@ -281,7 +292,7 @@ void Dashboard::update(float deltaSeconds) {
 	applyTabVisibility();
 
 	const GameInfo* featuredGame = m_recentlyPlayedRow.selectedGame();
-	m_background->setGame(featuredGame ? featuredGame->id : std::string());
+	m_background->setGame(featuredGame ? featuredGame->id : std::string(), gameFolderOf(featuredGame));
 	m_background->update(deltaSeconds);
 
 	m_navBar.update(deltaSeconds);
@@ -329,6 +340,7 @@ const char* Dashboard::animatingComponent() const {
 	return nullptr;
 }
 
-void Dashboard::snapBackgroundTo(const std::string& gameId) {
-	if (m_background) m_background->snapTo(gameId);
+
+void Dashboard::snapBackgroundTo(const std::string& gameId, const std::string& cuePath) {
+	if (m_background) m_background->snapTo(gameId, gameFolderOfCue(cuePath));
 }

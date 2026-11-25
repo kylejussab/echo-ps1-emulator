@@ -5,10 +5,10 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <filesystem>
 
 namespace {
 
-constexpr const char* backgroundFolder = "backgrounds"; // next to the executable, like boxart
 const char* const imageExtensions[] = { ".png", ".jpg" };
 
 constexpr float overlayOpacity = 0.7f;
@@ -50,8 +50,6 @@ GameBackground::GameBackground(SDL_GPUDevice* device, SDL_GPUGraphicsPipeline* r
 {
 	m_creditLabel = std::make_unique<TextTile>(0.0f, 0.0f, textPipeline, sampler);
 	m_creditLabel->setMaxWidth(creditMaxWidth)->setBackgroundColor(SDL_FColor{ 0.0f, 0.0f, 0.0f, 0.0f });
-
-	if (const char* basePath = SDL_GetBasePath()) m_basePath = basePath;
 }
 
 
@@ -72,10 +70,11 @@ void GameBackground::releaseTexture() {
 }
 
 
-void GameBackground::setGame(const std::string& gameId) {
+void GameBackground::setGame(const std::string& gameId, const std::string& gameFolder) {
 	if (gameId == m_wantedGameId) return;
 
 	m_wantedGameId = gameId;
+	m_wantedFolder = gameFolder;
 	m_dwellSeconds = 0.0f; // landing on a new tile restarts the wait
 }
 
@@ -150,14 +149,14 @@ void GameBackground::swapTo(const std::string& gameId) {
 }
 
 
-GameBackground::LoadedBackground GameBackground::readFromDisk(std::string basePath, std::string gameId) {
+GameBackground::LoadedBackground GameBackground::readFromDisk(std::string gameFolder, std::string gameId) {
 	LoadedBackground result;
-	if (basePath.empty() || gameId.empty()) return result;
+	if (gameFolder.empty() || gameId.empty()) return result;
 
-	const std::string pathWithoutExtension = basePath + backgroundFolder + "/" + gameId;
+	const std::string stem = (std::filesystem::path(gameFolder) / "background").string();
 
 	for (const char* extension : imageExtensions) {
-		const std::string path = pathWithoutExtension + extension;
+		const std::string path = stem + extension;
 
 		SDL_PathInfo pathInfo;
 		if (!SDL_GetPathInfo(path.c_str(), &pathInfo)) continue; // no such file, so the game has no background
@@ -173,7 +172,7 @@ GameBackground::LoadedBackground GameBackground::readFromDisk(std::string basePa
 		if (!surface) continue;
 
 		result.surface = surface;
-		result.credit = readFirstLine(pathWithoutExtension + ".txt");
+		result.credit = readFirstLine(stem + ".txt");
 		result.error.clear();
 		return result;
 	}
@@ -207,7 +206,7 @@ void GameBackground::pollLoad() {
 void GameBackground::startLoad(const std::string& gameId) {
 	m_jobGameId = gameId;
 	m_jobRunning = true;
-	m_job = std::async(std::launch::async, &GameBackground::readFromDisk, m_basePath, gameId);
+	m_job = std::async(std::launch::async, &GameBackground::readFromDisk, m_wantedFolder, gameId);
 }
 
 
@@ -273,7 +272,7 @@ void GameBackground::setRasterScale(float scale) {
 }
 
 
-void GameBackground::snapTo(const std::string& gameId) {
+void GameBackground::snapTo(const std::string& gameId, const std::string& gameFolder) {
 	// Take in what the worker is doing. If it is decoding this very game, that saves doing it twice.
 	if (m_jobRunning) {
 		LoadedBackground finished = m_job.get(); // waits for it
@@ -294,7 +293,7 @@ void GameBackground::snapTo(const std::string& gameId) {
 
 	// Not decoded yet: do it here. (A game with no image comes back as a null surface, which is fine: swapTo() shows nothing for it.)
 	if (!gameId.empty() && !(m_hasReady && m_readyGameId == gameId)) {
-		LoadedBackground loaded = readFromDisk(m_basePath, gameId);
+		LoadedBackground loaded = readFromDisk(gameFolder, gameId);
 		if (!loaded.error.empty()) std::cout << loaded.error << std::endl;
 
 		discardReady();
@@ -305,8 +304,9 @@ void GameBackground::snapTo(const std::string& gameId) {
 
 	// From here on the dashboard sees this game as already shown, so setGame() with the same id does nothing
 	m_wantedGameId = gameId;
+	m_wantedFolder = gameFolder;
 	m_dwellSeconds = 0.0f;
-	swapTo(gameId); // releases the old texture, uploads the new one, builds the credit, and skips the next delta
+	swapTo(gameId);
 	m_fade = m_texture ? 1.0f : 0.0f;
 }
 

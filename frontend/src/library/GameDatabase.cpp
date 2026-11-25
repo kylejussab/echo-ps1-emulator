@@ -3,7 +3,6 @@
 #include <cctype>
 #include <fstream>
 #include <iostream>
-#include <filesystem>
 
 namespace {
 
@@ -70,19 +69,6 @@ GameInfo GameDatabase::describe(const ScannedGame& scanned) const {
 
 	const DiscInfo& firstDisc = scanned.discs.front();
 	info.id = firstDisc.serial.empty() ? firstDisc.cuePath : firstDisc.serial;
-
-    // Box art is optional. It's a file named after the game's id, like boxart/SLUS-00594.png
-	if (!firstDisc.serial.empty() && !boxArtFolder.empty()) {
-		for (const char* extension : { ".png", ".jpg" }) {
-			const std::filesystem::path candidate = std::filesystem::path(boxArtFolder) / (info.id + extension);
-
-			std::error_code errorCode;
-			if (std::filesystem::is_regular_file(candidate, errorCode)) {
-				info.boxArtPath = candidate.string();
-				break;
-			}
-		}
-	}
 
 	// Fallbacks for games that aren't in the dictionary
 	info.name = scanned.name;

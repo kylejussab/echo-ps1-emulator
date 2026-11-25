@@ -10,8 +10,8 @@
 // Every game found in the games folder, with the name, box art and discs for each.
 class GameLibrary {
 public:
-	// The dictionary of serial -> name and developer, and where box art images live
-	void loadDatabase(const std::string& databasePath, const std::string& boxArtFolder);
+	// The dictionary of serial -> name and developer
+	void loadDatabase(const std::string& databasePath);
 
 	// Scans the folder and replaces the current contents. Remembers the folder it scanned.
 	void scan(const std::string& gamesFolder);

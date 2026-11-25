@@ -32,11 +32,5 @@ ps1-unit-tester/public-tests/
 ps1-unit-tester/results/
 ps1-unit-tester/generated/
 
-# Dashboard graphics
-frontend/boxart/*
-!frontend/boxart/README.md
-frontend/backgrounds/*
-!frontend/backgrounds/README.md
-
 # Boot sequence
 frontend/data/boot/*.mpg

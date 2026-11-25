@@ -13,9 +13,6 @@ public:
 	// Turns a scanned game into display-ready info, using the dictionary where it can
 	GameInfo describe(const ScannedGame& scanned) const;
 
-	// Folder holding box art images named after each game's id, like SLUS-00594.png
-	void setBoxArtFolder(const std::string& folder) { boxArtFolder = folder; }
-
 private:
 	struct Entry {
 		std::string name;
@@ -23,6 +20,4 @@ private:
 	};
 
 	std::unordered_map<std::string, Entry> entries; // keyed by uppercase serial
-
-	std::string boxArtFolder;
 };

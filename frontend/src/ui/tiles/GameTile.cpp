@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <SDL3_image/SDL_image.h>
 #include <iostream>
+#include <filesystem>
 
 namespace {
 
@@ -19,6 +20,19 @@ SDL_FColor randomTileColor() {
 float approach(float current, float target, float t) {
 	const float next = current + (target - current) * t;
 	return std::abs(target - next) < 0.05f ? target : next;
+}
+
+// The art sits in the game's own folder, next to disc 1's .cue. Empty if there is none.
+std::string resolveBoxArtPath(const GameInfo& info) {
+	if (info.discs.empty()) return std::string();
+
+	const std::filesystem::path folder = std::filesystem::path(info.discs.front().cuePath).parent_path();
+	for (const char* extension : { ".png", ".jpg" }) {
+		std::error_code error;
+		const std::filesystem::path candidate = folder / (std::string("boxart") + extension);
+		if (std::filesystem::exists(candidate, error)) return candidate.string();
+	}
+	return std::string();
 }
 
 } // namespace
@@ -170,11 +184,13 @@ void GameTile::setBoxArt(SDL_GPUGraphicsPipeline* rectanglePipeline_, SDL_GPUGra
 
 void GameTile::loadBoxArt(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
 	boxArtLoadAttempted = true;
-	if (info.boxArtPath.empty()) return; // no art, the tile keeps its color
 
-	SDL_Surface* loadedSurface = IMG_Load(info.boxArtPath.c_str());
+	const std::string boxArtPath = resolveBoxArtPath(info);
+	if (boxArtPath.empty()) return; // no art, the tile keeps its color
+
+	SDL_Surface* loadedSurface = IMG_Load(boxArtPath.c_str());
 	if (!loadedSurface) {
-		std::cout << "Failed to load box art " << info.boxArtPath << ": " << SDL_GetError() << std::endl;
+		std::cout << "Failed to load box art " << boxArtPath << ": " << SDL_GetError() << std::endl;
 		return;
 	}
 

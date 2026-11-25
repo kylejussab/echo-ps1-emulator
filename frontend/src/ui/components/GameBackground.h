@@ -14,7 +14,7 @@ public:
 	~GameBackground() override;
 
 	// Which game's background should be showing, or an empty string for none. Call it every frame, it only does work when the game changes.
-	void setGame(const std::string& gameId);
+	void setGame(const std::string& gameId, const std::string& gameFolder);
 
 	// Fades the whole background, for the tabs. 0 is hidden, 1 is fully shown.
 	void setOpacity(float opacity) { m_visibility = opacity; }
@@ -30,7 +30,7 @@ public:
 
 	// Shows this game's background right now: no dwell, no fade. For when nobody is looking (the screen is black), so the dashboard is already
 	// right when it comes back. It decodes on the calling thread if the worker hasn't, so don't call it while something is animating.
-	void snapTo(const std::string& gameId);
+	void snapTo(const std::string& gameId, const std::string& gameFolder);
 
 private:
 	void swapTo(const std::string& gameId);
@@ -45,7 +45,7 @@ private:
 	// Decoding an image takes tens of milliseconds, and doing that between two frames shows as a hitch in the fade, so it happens on a worker
 	// thread instead: it starts once the selection has rested on a game for a moment, and is long done by the time the fade needs it.
 	// Only the upload to the GPU is left for the main thread. This runs on the worker thread, so it touches nothing of this object.
-	static LoadedBackground readFromDisk(std::string basePath, std::string gameId);
+	static LoadedBackground readFromDisk(std::string gameFolder, std::string gameId);
 
 	void pollLoad();                              // takes in the decode if the worker thread has finished
 	void startLoad(const std::string& gameId);
@@ -60,7 +60,6 @@ private:
 	SDL_GPUSampler* m_sampler;
 	SDL_GPUTexture* m_texture = nullptr;
 
-	std::string m_basePath;                    // the executable's folder, looked up here because the worker thread needs it
 	std::future<LoadedBackground> m_job;       // the decode running on the worker thread. At most one at a time.
 	std::string m_jobGameId;
 	bool m_jobRunning = false;
@@ -70,6 +69,7 @@ private:
 	bool m_skipNextDelta = false;              // the frame after a swap includes the time the swap took
 
 	std::string m_wantedGameId; // what the dashboard asked for
+	std::string m_wantedFolder; // the folder of the wanted game, where its background lives
 	std::string m_shownGameId;  // the game whose image is loaded (m_texture is null if it has none)
 
 	float m_fade = 0.0f;       // fades out and in as the game changes

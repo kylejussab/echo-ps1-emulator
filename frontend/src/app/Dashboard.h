@@ -109,6 +109,8 @@ public:
 	// Fast boot: the tile grows fully and the StartGame request goes out when it lands, instead of partway through
 	void setHoldLaunchForGame(bool hold) { m_holdLaunch = hold; }
 
+	void snapBackgroundTo(const std::string& gameId, const std::string& cuePath);
+
 private:
 	void setActiveTab(Tab tab);
 	void applyTabVisibility();

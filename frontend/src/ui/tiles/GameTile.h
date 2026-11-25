@@ -13,11 +13,14 @@ public:
 
     ~GameTile() override;
 
-	// Lets the tile draw its box art (info.boxArtPath) in place of its color. Call before build().
+	// Lets the tile draw its box art (boxart.png in the game's folder) in place of its color. Call before build().
     void setBoxArt(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUSampler* sampler);
 
 	const GameInfo& getInfo() const { return info; }
 	const std::string& getGameName() const { return info.name; }
+
+	// True once the box art has been loaded. Only meaningful after build().
+	bool hasBoxArt() const { return boxArtTexture != nullptr; }
 
 
 	// Where the tile is heading. It eases there over the next few frames.

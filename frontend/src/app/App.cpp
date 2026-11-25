@@ -88,8 +88,7 @@ bool App::initialize() {
 	}
 
 	if (const char* basePath = SDL_GetBasePath()) {
-		m_library.loadDatabase(std::string(basePath) + "data/games.db",
-		                       std::string(basePath) + "boxart");
+		m_library.loadDatabase(std::string(basePath) + "data/games.db");
 	}
 
 	m_prefs.load();
@@ -515,7 +514,8 @@ bool App::startGame(const std::string& cuePath, const std::string& gameId, const
 	else m_history.recordPlayed(gameId);
 
 	// Coming back from this game lands on it, first in Recently Played. Its background is put in now, behind the black, so the dashboard doesn't have to swap it in front of the player.
-	m_dashboard.snapBackgroundTo(gameId);
+	// The art lives next to disc 1, whichever disc is starting.
+	m_dashboard.snapBackgroundTo(gameId, discCuePaths.empty() ? cuePath : discCuePaths.front());
 	return true;
 }
 
