@@ -68,5 +68,5 @@ target_include_directories(Echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_
 target_link_libraries(Echo PRIVATE echo_core SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image)
 
 # Copy runtime assets and the emulator BIOS to the build directory next to the executable
-file(COPY backgrounds boxart data fonts icons shaders DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+file(COPY data fonts icons shaders DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 file(COPY ${CMAKE_SOURCE_DIR}/assets/SCPH1001.BIN DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/assets)

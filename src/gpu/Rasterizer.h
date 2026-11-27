@@ -19,6 +19,12 @@ public:
         uint8_t  u = 0;
         uint8_t  v = 0;
         uint32_t color = 0; // RAW 24-bit GP0 color, 0x00BBGGRR. Do NOT truncate to 15-bit before passing it in the GPU shades/modulates at 8 bits per channel and only truncates on write.
+
+        // Set by the GPU only when the vertex came from a tracked GTE projection. Positions are before the drawing offset.
+        float preciseX = 0.0f;
+        float preciseY = 0.0f;
+        float preciseW = 0.0f;   // the vertex's depth
+        bool hasPrecise = false;
     };
 
 	explicit Rasterizer(VRAM& vram) : vram(vram), internalResolutionScale(static_cast<int>(vram.getResolutionScale())) {
@@ -26,6 +32,10 @@ public:
 			workerPool = std::make_unique<RasterWorkerPool>(RasterWorkerPool::chooseWorkerCount());
 		}
 	}
+
+
+    /// @brief Turns on the enhancements that use a vertex's precise GTE data. With both off (the default) polygons are drawn exactly as the hardware does.
+    void setPrecisionOptions(bool subpixelGeometry, bool perspectiveTextures) { this->subpixelGeometry = subpixelGeometry; this->perspectiveTextures = perspectiveTextures; }
 
 
     /// @brief Sets the texture window mask and offset for texture wrapping/mirroring.
@@ -155,6 +165,8 @@ private:
     bool maskForceSet = false;
     bool maskPreserve = false;
     bool ditherEnabled = false;
+    bool subpixelGeometry = false;
+    bool perspectiveTextures = false;
 
     uint16_t activeCLUT[256] = {0};
     uint32_t cachedClutTag = 0xFFFFFFFF;
@@ -232,7 +244,8 @@ private:
     /// @param isGouraud True if vertex colors are smoothly interpolated across the face.
     /// @param colorLookupTableX The CLUT X base coordinate in VRAM.
     /// @param colorLookupTableY The CLUT Y base coordinate in VRAM.
-	void drawTriangle(const Vertex& vertex0, const Vertex& vertex1, const Vertex& vertex2, bool isTextured, bool isSemiTransparent, bool isRawTexture, bool isGouraud, uint16_t colorLookupTableX, uint16_t colorLookupTableY);
+    /// @param perspectiveCorrect True to interpolate U and V with each vertex's preciseW instead of affinely. Decided per polygon, so both halves of a quad agree.
+	void drawTriangle(const Vertex& vertex0, const Vertex& vertex1, const Vertex& vertex2, bool isTextured, bool isSemiTransparent, bool isRawTexture, bool isGouraud, uint16_t colorLookupTableX, uint16_t colorLookupTableY, bool perspectiveCorrect);
 	
 	
     /// @brief Blends a calculated foreground color with the existing VRAM background pixel.

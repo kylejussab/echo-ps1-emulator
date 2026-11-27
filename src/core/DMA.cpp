@@ -431,7 +431,7 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 
 			uint32_t payloadAddress = currentAddress + 4;
 			for (uint8_t wordIndex = 0; wordIndex < wordCount; wordIndex++) {
-				bus->getGPU().writeGP0(readRAM(channel, payloadAddress));
+				bus->getGPU().writeGP0FromRAM(readRAM(channel, payloadAddress), payloadAddress);
 				payloadAddress += 4;
 			}
 			wordsTransferred += wordCount;
@@ -458,7 +458,7 @@ uint32_t DMA::performGPUTransfer(bool directionToRAM) {
 			writeRAM(channel, currentAddress, bus->getGPU().readGP0());
 		}
 		else {
-			bus->getGPU().writeGP0(readRAM(channel, currentAddress));
+			bus->getGPU().writeGP0FromRAM(readRAM(channel, currentAddress), currentAddress);
 		}
 		currentAddress = (currentAddress + stepBytes) & 0x00FFFFFF;
 	}

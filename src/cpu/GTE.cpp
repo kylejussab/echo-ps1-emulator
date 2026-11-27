@@ -1,11 +1,12 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include "cpu/GTE.h"
 #include "core/EmulatorFatal.h"
 
 
-GTE::GTE() {
+GTE::GTE(bool trackPrecision) : trackPrecision(trackPrecision) {
     for (int i = 0; i < 32; i++) {
         dataRegisters[i] = 0;
         controlRegisters[i] = 0;
@@ -44,6 +45,9 @@ void GTE::writeDataRegister(uint32_t index, uint32_t value) {
             dataRegisters[13] = dataRegisters[14];
             dataRegisters[14] = value;
             dataRegisters[15] = value;
+            preciseSXY[0] = preciseSXY[1];
+            preciseSXY[1] = preciseSXY[2];
+            preciseSXY[2].valid = false; // written by the CPU, so there is no precise position
             break;
         }
         case 28: {
@@ -190,6 +194,33 @@ void GTE::executeCommand(uint32_t instruction) {
     }
 }
 
+
+bool GTE::getPreciseVertex(uint32_t dataRegisterIndex, PreciseVertex& vertex) const {
+    if (!trackPrecision || dataRegisterIndex < 12 || dataRegisterIndex > 15) return false;
+
+    const uint32_t slot = std::min<uint32_t>(dataRegisterIndex - 12, 2); // SXYP reads back SXY2
+    const PreciseVertex& entry = preciseSXY[slot];
+
+    // MTC2/LWC2 into SXY0-2 changes the integer register without touching the shadow, so check they still agree
+    if (!entry.valid || entry.packedXY != dataRegisters[12 + slot]) return false;
+
+    vertex = entry;
+    return true;
+}
+
+
+void GTE::attachPreciseVertex(uint32_t dataRegisterIndex, const PreciseVertex* vertex) {
+    if (!trackPrecision || dataRegisterIndex < 12 || dataRegisterIndex > 15) return;
+
+    const uint32_t slot = std::min<uint32_t>(dataRegisterIndex - 12, 2); // SXYP lands in SXY2
+    if (vertex) {
+        preciseSXY[slot] = *vertex;
+        preciseSXY[slot].packedXY = dataRegisters[12 + slot]; // same coordinates, exact word
+    }
+    else {
+        preciseSXY[slot].valid = false;
+    }
+}
 
 
 //Privates
@@ -779,10 +810,39 @@ void GTE::stepPerspectiveTransform(uint32_t instruction, uint32_t vertexIndex, b
         dataRegisters[24] = (uint32_t)(int32_t)mac0Z; // MAC0
     }
 
+    const uint32_t packedSXY = ((uint32_t)(uint16_t)SY << 16) | (uint16_t)(uint32_t)SX;
+
+    if (trackPrecision) {
+        // The same projection from the unrounded accumulators. Not used if any of the hardware's values saturated, since hardware and float would then disagree wildly.
+        PreciseVertex precise;
+        const double preciseZ = (double)accumulator[2] / 4096.0;
+        const bool unsaturated = (mac0X >> 16) == SX && (mac0Y >> 16) == SY && z == (int32_t)SZ3;
+
+        if (unsaturated && preciseZ > 0.0) {
+            const double projectionScale = (double)H / preciseZ;
+            const double preciseIR1 = std::clamp((double)accumulator[0] / (double)(1 << shift), (double)irLo, 32767.0);
+            const double preciseIR2 = std::clamp((double)accumulator[1] / (double)(1 << shift), (double)irLo, 32767.0);
+            const double preciseX = projectionScale * preciseIR1 + (double)OFX / 65536.0;
+            const double preciseY = projectionScale * preciseIR2 + (double)OFY / 65536.0;
+
+            if (std::abs(preciseX - SX) <= maximumPreciseError && std::abs(preciseY - SY) <= maximumPreciseError) {
+                precise.x = (float)preciseX;
+                precise.y = (float)preciseY;
+                precise.w = (float)preciseZ;
+                precise.packedXY = packedSXY;
+                precise.valid = true;
+            }
+        }
+
+        preciseSXY[0] = preciseSXY[1];
+        preciseSXY[1] = preciseSXY[2];
+        preciseSXY[2] = precise;
+    }
+
     // Push into the SXY FIFO (registers 12-14, mirrored to 15)
     dataRegisters[12] = dataRegisters[13];
     dataRegisters[13] = dataRegisters[14];
-    dataRegisters[14] = ((uint32_t)(uint16_t)SY << 16) | (uint16_t)(uint32_t)SX;
+    dataRegisters[14] = packedSXY;
     dataRegisters[15] = dataRegisters[14];
 
     dataRegisters[9]  = (uint32_t)IR1;

@@ -6,6 +6,7 @@
 #include <vector>
 #include "Constants.h"
 #include "DMA.h"
+#include "PrecisionVertexStore.h"
 #include "Timers.h"
 #include "core/EmulatorFatal.h"
 #include "../cdrom/CDROM.h"
@@ -89,6 +90,14 @@ public:
     void write32(uint32_t address, uint32_t value);
 
 
+    /// @brief SWC2 store of a projected vertex: write32, plus a note of the unrounded vertex the word came from, for the GPU's DMA path.
+    void writeVertexWord32(uint32_t address, uint32_t value, const PreciseVertex& vertex);
+
+
+    /// @brief For LWC2: the precise vertex tracked at an address, if its integer position still matches the word that was loaded.
+    bool findPreciseVertex(uint32_t address, uint32_t word, PreciseVertex& vertex) const;
+
+
     /// @brief Advances the system clocks for peripherals, timers, and interrupts.
     /// @param cycles The number of CPU cycles that just executed.
     void advanceClock(int cycles);
@@ -125,6 +134,7 @@ private:
     MDEC mdec;
     DMA dma;
     Timers timers;
+    PrecisionVertexStore precisionVertices;
 
     std::vector<uint8_t> ram;
     std::vector<uint8_t> bios;

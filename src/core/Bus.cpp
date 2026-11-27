@@ -6,14 +6,17 @@
 #include "Bus.h"
 
 
-Bus::Bus(const EnhancementSettings& enhancementSettings) : gpu(enhancementSettings), dma(this) {
+Bus::Bus(const EnhancementSettings& enhancementSettings) : gpu(enhancementSettings), dma(this), precisionVertices(enhancementSettings.needsPrecisionTracking()) {
     ram.resize(Hardware::RAM_SIZE, 0);
     bios.resize(Hardware::BIOS_SIZE, 0);
+
+    if (precisionVertices.enabled()) gpu.setPrecisionVertexStore(&precisionVertices);
 
     timers.setInterruptCallback([this](uint16_t interruptBit) { interruptStatus |= interruptBit; });
     timers.setVBlankCallback([this]() {
         interruptStatus |= Hardware::IRQ_VBLANK; // IRQ0
         totalFrames++;
+        precisionVertices.beginFrame();
         gpu.toggleFrameBit();
     });
 
@@ -163,6 +166,7 @@ void Bus::write8(uint32_t address, uint8_t value) {
     // Scratchpad RAM (0x1F800000 - 0x1F8003FF)
     if (address >= 0x1F800000 && address <= 0x1F8003FF) {
         scratchpad[address & 0x3FF] = value;
+        if (precisionVertices.enabled()) precisionVertices.invalidate(address);
         return;
     }
 
@@ -170,6 +174,7 @@ void Bus::write8(uint32_t address, uint8_t value) {
     // Main RAM with 8MB Mirroring (0x00000000 - 0x007FFFFF)
     if (address >= Hardware::RAM_STARTING_ADDRESS && address < Hardware::RAM_STARTING_ADDRESS + (8 * 1024 * 1024)) {
         ram[address & 0x001FFFFF] = value;
+        if (precisionVertices.enabled()) precisionVertices.invalidate(address);
     }
 
     // Hardware Registers: SIO0 (0x1F801040)
@@ -351,6 +356,7 @@ void Bus::write16(uint32_t address, uint16_t value) {
         uint32_t offset = address & 0x3FF;
         scratchpad[offset + 0] = value & 0xFF;
         scratchpad[offset + 1] = (value >> 8) & 0xFF;
+        if (precisionVertices.enabled()) precisionVertices.invalidate(address);
         return;
     }
 
@@ -360,6 +366,7 @@ void Bus::write16(uint32_t address, uint16_t value) {
         uint32_t offset = address & 0x001FFFFF;
         ram[offset + 0] = value & 0xFF;
         ram[offset + 1] = (value >> 8) & 0xFF;
+        if (precisionVertices.enabled()) precisionVertices.invalidate(offset);
     }
 
     // Hardware Registers: SIO0 (0x1F801040)
@@ -551,6 +558,7 @@ void Bus::write32(uint32_t address, uint32_t value) {
         scratchpad[offset + 1] = (value >> 8) & 0xFF;
         scratchpad[offset + 2] = (value >> 16) & 0xFF;
         scratchpad[offset + 3] = (value >> 24) & 0xFF;
+        if (precisionVertices.enabled()) precisionVertices.invalidate(address);
         return;
     }
 
@@ -562,6 +570,7 @@ void Bus::write32(uint32_t address, uint32_t value) {
         ram[offset + 1] = (value >> 8) & 0xFF;
         ram[offset + 2] = (value >> 16) & 0xFF;
         ram[offset + 3] = (value >> 24) & 0xFF;
+        if (precisionVertices.enabled()) precisionVertices.invalidate(offset);
     }
 
     // Memory Control (0x1F801000 - 0x1F801020)
@@ -643,6 +652,33 @@ void Bus::write32(uint32_t address, uint32_t value) {
         /// @todo psx-spx: unmapped regions raise a Bus Error (DBE), see the todo in Bus::read8.
         reportUnhandledAccess("write32", address);
     }
+}
+
+
+void Bus::writeVertexWord32(uint32_t address, uint32_t value, const PreciseVertex& vertex) {
+    write32(address, value); // also clears whatever entry was here
+
+    if (!precisionVertices.enabled()) return;
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) return;
+
+    precisionVertices.set(physicalAddress, vertex);
+    precisionVertices.addWeld(vertex);
+}
+
+
+bool Bus::findPreciseVertex(uint32_t address, uint32_t word, PreciseVertex& vertex) const {
+    if (!precisionVertices.enabled()) return false;
+
+    uint32_t physicalAddress;
+    if (!normalizeAddress(address, physicalAddress)) return false;
+
+    const PreciseVertex* found = precisionVertices.find(physicalAddress, word);
+    if (!found) return false;
+
+    vertex = *found;
+    return true;
 }
 
 

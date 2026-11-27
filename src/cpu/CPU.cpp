@@ -30,7 +30,7 @@ namespace {
 }
 
 
-CPU::CPU(Bus* bus, const EnhancementSettings& enhancementSettings) : bus(bus), enhancementSettings(enhancementSettings) {
+CPU::CPU(Bus* bus, const EnhancementSettings& enhancementSettings) : bus(bus), enhancementSettings(enhancementSettings), gte(enhancementSettings.needsPrecisionTracking()) {
     programCounter = Hardware::BIOS_STARTING_ADDRESS;
     nextProgramCounter = programCounter + Hardware::INSTRUCTION_SIZE;
     
@@ -771,6 +771,12 @@ void CPU::execute(uint32_t instruction) {
                     uint32_t gteRegister = (instruction >> 11) & 0x1F;
                     pendingLoadRegister = registerTarget;
                     pendingLoadValue = gte.readDataRegister(gteRegister);
+
+                    // A vertex read out of an SXY register keeps its precise position while it sits in the CPU register
+                    PreciseVertex precise;
+                    if (gte.getPreciseVertex(gteRegister, precise)) registerVertices[registerTarget] = precise;
+                    else registerVertices[registerTarget].valid = false;
+
                     break;
                 }
                 case 0x02: { // CFC2 (Move From Coprocessor 2 Control Register)
@@ -891,6 +897,19 @@ void CPU::execute(uint32_t instruction) {
             uint32_t loadedValue = bus->read32(address);
             pendingLoadRegister = registerTarget;
             pendingLoadValue = loadedValue;
+
+            // A vertex word loaded from tracked memory keeps its precise position while it sits in the CPU register
+            if (enhancementSettings.needsPrecisionTracking()) {
+                PreciseVertex precise;
+                if (registerTarget != 0 && bus->findPreciseVertex(address, loadedValue, precise)) {
+                    precise.packedXY = loadedValue; // the exact word, so the SW check below matches
+                    registerVertices[registerTarget] = precise;
+                }
+                else {
+                    registerVertices[registerTarget].valid = false;
+                }
+            }
+
             fillDataCacheOnLoad(address, loadedValue);
 
             break;
@@ -1021,7 +1040,14 @@ void CPU::execute(uint32_t instruction) {
                 break;
             }
 
-            bus->write32(address, getRegister(registerTarget));
+            const uint32_t storedWord = getRegister(registerTarget);
+            const PreciseVertex& registerVertex = registerVertices[registerTarget];
+            if (registerTarget != 0 && registerVertex.valid && registerVertex.packedXY == storedWord) {
+                bus->writeVertexWord32(address, storedWord, registerVertex);
+            }
+            else {
+                bus->write32(address, storedWord);
+            }
             checkDataBreakpoint(address, true);
             break;
         }
@@ -1067,7 +1093,15 @@ void CPU::execute(uint32_t instruction) {
                 break;
             }
 
-            gte.writeDataRegister(coprocessor2RegisterTarget, bus->read32(address));
+            const uint32_t loadedValue = bus->read32(address);
+            gte.writeDataRegister(coprocessor2RegisterTarget, loadedValue);
+
+            // A vertex reloaded from memory keeps the precise position it was stored with
+            if (coprocessor2RegisterTarget >= 12 && coprocessor2RegisterTarget <= 15) {
+                PreciseVertex precise;
+                const bool found = bus->findPreciseVertex(address, loadedValue, precise);
+                gte.attachPreciseVertex(coprocessor2RegisterTarget, found ? &precise : nullptr);
+            }
             break;
         }
         case 0x3A: { // SWC2 (Store Word from Coprocessor 2)
@@ -1082,8 +1116,15 @@ void CPU::execute(uint32_t instruction) {
                 break;
             }
 
-            
-            bus->write32(address, gte.readDataRegister(coprocessor2RegisterSource));
+            const uint32_t storedValue = gte.readDataRegister(coprocessor2RegisterSource);
+            PreciseVertex preciseVertex;
+
+            if (gte.getPreciseVertex(coprocessor2RegisterSource, preciseVertex)) {
+                bus->writeVertexWord32(address, storedValue, preciseVertex);
+            }
+            else {
+                bus->write32(address, storedValue);
+            }
             checkDataBreakpoint(address, true);
             break;
         }

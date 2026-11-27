@@ -8,7 +8,10 @@
 #include "core/EmulatorFatal.h"
 
 
-GPU::GPU(const EnhancementSettings& enhancementSettings) : vram(std::clamp(enhancementSettings.internalResolutionScale, 1u, EnhancementSettings::maximumInternalResolutionScale)), rasterizer(vram) { writeGP1(0x00000000); }
+GPU::GPU(const EnhancementSettings& enhancementSettings) : vram(std::clamp(enhancementSettings.internalResolutionScale, 1u, EnhancementSettings::maximumInternalResolutionScale)), rasterizer(vram) {
+    rasterizer.setPrecisionOptions(enhancementSettings.subpixelGeometry, enhancementSettings.perspectiveCorrectTextures);
+    writeGP1(0x00000000);
+}
 
 
 uint32_t GPU::readGP0() {
@@ -49,6 +52,38 @@ void GPU::writeGP0(uint32_t value) {
     }
 
     beginNewCommand(value);
+}
+
+
+void GPU::writeGP0FromRAM(uint32_t value, uint32_t ramAddress) {
+    wordRAMAddress = ramAddress;
+    wordIsFromRAM = true;
+    writeGP0(value);
+    wordIsFromRAM = false;
+}
+
+
+void GPU::attachPreciseVertex(Rasterizer::Vertex& vertex, uint32_t positionWord) const {
+    vertex.hasPrecise = false;
+    if (!precisionVertices) return;
+
+    if (wordIsFromRAM) {
+        if (const PreciseVertex* precise = precisionVertices->find(wordRAMAddress, positionWord)) {
+            vertex.preciseX = precise->x;
+            vertex.preciseY = precise->y;
+            vertex.preciseW = precise->w;
+            vertex.hasPrecise = true;
+            return;
+        }
+    }
+
+    float weldedX, weldedY;
+    if (precisionVertices->findWeld(positionWord, weldedX, weldedY)) {
+        vertex.preciseX = weldedX;
+        vertex.preciseY = weldedY;
+        vertex.preciseW = 0.0f; // a polygon with a welded vertex is textured affinely
+        vertex.hasPrecise = true;
+    }
 }
 
 
@@ -597,6 +632,7 @@ void GPU::handleMonotonePolygonWord(uint32_t value) {
 
     primitiveVertices[vertexIndex].x = rawX;
     primitiveVertices[vertexIndex].y = rawY;
+    attachPreciseVertex(primitiveVertices[vertexIndex], value);
 
     uint8_t red   = currentCommand & 0xFF;
     uint8_t green = (currentCommand >> 8) & 0xFF;
@@ -803,6 +839,7 @@ void GPU::handleTexturedPolygonWord(uint32_t value) {
 
         primitiveVertices[vertexIndex].x = rawX;
         primitiveVertices[vertexIndex].y = rawY;
+        attachPreciseVertex(primitiveVertices[vertexIndex], value);
         
         uint8_t red   = currentCommand & 0xFF;
         uint8_t green = (currentCommand >> 8) & 0xFF;
@@ -866,6 +903,7 @@ void GPU::handleGouraudPolygonWord(uint32_t value) {
 
             primitiveVertices[primitiveCurrentVertexIndex].x = rawX;
             primitiveVertices[primitiveCurrentVertexIndex].y = rawY;
+            attachPreciseVertex(primitiveVertices[primitiveCurrentVertexIndex], value);
             break;
         }
         case GouraudPolygonWordRole::Texture: {

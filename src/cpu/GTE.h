@@ -1,13 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include "../core/PrecisionVertexStore.h"
 
 
 /// @brief Geometry Transformation Engine (GTE) Coprocessor (COP2).
 /// Handles 3D vector math, perspective projection, and lighting calculations.
 class GTE {
 public:
-    GTE();
+    /// @param trackPrecision Keep the unrounded position and depth of each projected vertex (see getPreciseVertex). Off, the GTE behaves exactly as before.
+    explicit GTE(bool trackPrecision = false);
 
     /// @brief Reads a 32-bit value from the specified GTE data register.
     /// @param index Register index (0-31).
@@ -37,7 +39,21 @@ public:
     /// @param instruction The 32-bit COP2 instruction word.
     void executeCommand(uint32_t instruction);
 
+
+    /// @brief The unrounded vertex behind an SXY register (12-14, or 15 for SXYP), if one is tracked and the register still holds the integer value it was made with.
+    bool getPreciseVertex(uint32_t dataRegisterIndex, PreciseVertex& vertex) const;
+
+    
+    /// @brief After an SXY register (12-15) was loaded from memory, gives it the precise vertex that was stored there, or clears the stale one if there is none.
+    void attachPreciseVertex(uint32_t dataRegisterIndex, const PreciseVertex* vertex);
+
 private:
+    bool trackPrecision;
+    PreciseVertex preciseSXY[3]; // shadows SXY0..SXY2 (data registers 12-14)
+
+    /// How far the precise position may be from the hardware's integer one before it is distrusted (divide overflow and the like). A tuning knob.
+    static constexpr double maximumPreciseError = 8.0;
+
     uint32_t dataRegisters[32];
     uint32_t controlRegisters[32];
 

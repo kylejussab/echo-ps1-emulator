@@ -95,6 +95,8 @@ bool App::initialize() {
 	// temporary: read these from m_prefs once the dashboard has toggles
 	m_enhancements.internalResolutionScale = 3;
 	m_enhancements.fastBoot = true;
+	m_enhancements.subpixelGeometry = true;
+	m_enhancements.perspectiveCorrectTextures = true;
 
 	m_history.load();
 

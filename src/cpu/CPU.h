@@ -177,4 +177,8 @@ private:
     void performFastBoot();
 
     bool shellReached = false;
+
+
+    // The precise vertex a CPU register picked up from an SXY register with MFC2. Only trusted while the register still holds that same word.
+    PreciseVertex registerVertices[32];
 };

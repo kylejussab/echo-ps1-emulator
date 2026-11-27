@@ -7,6 +7,7 @@
 #include "VRAM.h"
 #include "../core/Constants.h"
 #include "../core/EnhancementSettings.h"
+#include "../core/PrecisionVertexStore.h"
 
 
 /// @brief Emulates the PS1 Graphics Processing Unit, handling display timing, VRAM management, and rendering primitives.
@@ -23,6 +24,15 @@ public:
     /// @brief Writes a command or data word to the GP0 port (drawing commands and VRAM transfers).
 	/// @param value The 32-bit word being written.
     void writeGP0(uint32_t value);
+
+
+    /// @brief writeGP0 for a word DMA read from main RAM, so a polygon vertex can be matched with its precise position.
+    /// @param ramAddress The RAM address the word was read from.
+    void writeGP0FromRAM(uint32_t value, uint32_t ramAddress);
+
+
+    /// @brief Gives the GPU the precise vertices the GTE left in RAM. Leave unset when no enhancement wants them.
+    void setPrecisionVertexStore(const PrecisionVertexStore* store) { precisionVertices = store; }
 
 
     /// @brief Reads the GPU status register via the GP1 port.
@@ -162,6 +172,13 @@ private:
     Rasterizer::Vertex primitiveVertices[4];
     int primitiveVertexCount = 0;
     int primitiveCurrentVertexIndex = 0;
+
+    const PrecisionVertexStore* precisionVertices = nullptr;
+    uint32_t wordRAMAddress = 0;
+    bool wordIsFromRAM = false; // the word being parsed came from DMA, at wordRAMAddress
+
+    /// @brief Looks up the precise position for a vertex position word and stores it in the vertex, or marks the vertex as having none.
+    void attachPreciseVertex(Rasterizer::Vertex& vertex, uint32_t positionWord) const;
 
     // Gouraud Parsing Order
     enum class GouraudPolygonWordRole { Color, Position, Texture };

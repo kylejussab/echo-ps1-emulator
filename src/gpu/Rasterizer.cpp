@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include "Rasterizer.h"
@@ -61,22 +62,42 @@ void Rasterizer::setDrawingOffset(int16_t offsetX, int16_t offsetY) {
 void Rasterizer::drawPolygon(const Vertex* vertices, int vertexCount, bool isTextured, bool isSemiTransparent, bool isRawTexture, bool isGouraud, uint16_t colorLookupTableX, uint16_t colorLookupTableY) {
     if (isTextured) loadCLUT(colorLookupTableX, colorLookupTableY);
 
-    Vertex offsetVertices[4];
+    Vertex offsetVertices[4]; // where the hardware puts the vertices: whole pixels, scaled up
+    Vertex drawVertices[4];   // where they are drawn: the same, or the GTE's unrounded position when there is one
+    bool everyVertexHasDepth = true;
 
     for (int index = 0; index < vertexCount; index++) {
         offsetVertices[index] = vertices[index];
         offsetVertices[index].x += drawingOffsetX;
         offsetVertices[index].y += drawingOffsetY;
-		offsetVertices[index].x *= internalResolutionScale;
+        offsetVertices[index].x *= internalResolutionScale;
         offsetVertices[index].y *= internalResolutionScale;
+
+        drawVertices[index] = offsetVertices[index];
+        if (subpixelGeometry && vertices[index].hasPrecise) {
+            // Positions live on a grid of 1/internalResolutionScale of a native pixel
+            drawVertices[index].x = static_cast<int16_t>(std::lround((vertices[index].preciseX + drawingOffsetX) * internalResolutionScale));
+            drawVertices[index].y = static_cast<int16_t>(std::lround((vertices[index].preciseY + drawingOffsetY) * internalResolutionScale));
+        }
+
+        if (!vertices[index].hasPrecise || !(vertices[index].preciseW > 0.0f)) everyVertexHasDepth = false;
     }
 
-    drawTriangle(offsetVertices[0], offsetVertices[1], offsetVertices[2], isTextured, isSemiTransparent, isRawTexture, isGouraud, colorLookupTableX, colorLookupTableY);
+    const bool perspectiveCorrect = perspectiveTextures && isTextured && everyVertexHasDepth;
 
-    // Quads are two triangles: (V0, V1, V2) and (V1, V2, V3). The vertex order matters because the attribute interpolation below is anchored to the first vertex it is given.
-    if (vertexCount == 4) {
-        drawTriangle(offsetVertices[1], offsetVertices[2], offsetVertices[3], isTextured, isSemiTransparent, isRawTexture, isGouraud, colorLookupTableX, colorLookupTableY);
-    }
+    // Real hardware silently drops any triangle with an edge wider than 1023 or taller than 511. That is judged on the whole-pixel positions, so subpixel drawing can't change which triangles disappear.
+    auto tooLarge = [this](const Vertex& a, const Vertex& b) {
+        return std::abs(a.x - b.x) > 1023 * internalResolutionScale || std::abs(a.y - b.y) > 511 * internalResolutionScale;
+    };
+
+    // Quads are two triangles: (V0, V1, V2) and (V1, V2, V3). The vertex order matters because the attribute interpolation is anchored to the first vertex it is given.
+    auto drawOne = [&](int first, int second, int third) {
+        if (tooLarge(offsetVertices[first], offsetVertices[second]) || tooLarge(offsetVertices[second], offsetVertices[third]) || tooLarge(offsetVertices[third], offsetVertices[first])) return;
+        drawTriangle(drawVertices[first], drawVertices[second], drawVertices[third], isTextured, isSemiTransparent, isRawTexture, isGouraud, colorLookupTableX, colorLookupTableY, perspectiveCorrect);
+    };
+
+    drawOne(0, 1, 2);
+    if (vertexCount == 4) drawOne(1, 2, 3);
 }
 
 
@@ -368,16 +389,10 @@ void Rasterizer::loadCLUT(uint16_t clutX, uint16_t clutY) {
 }
 
 
-void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, const Vertex& vertex2, bool isTextured, bool isSemiTransparent, bool isRawTexture, bool isGouraud, uint16_t colorLookupTableX, uint16_t colorLookupTableY) {
+void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, const Vertex& vertex2, bool isTextured, bool isSemiTransparent, bool isRawTexture, bool isGouraud, uint16_t colorLookupTableX, uint16_t colorLookupTableY, bool perspectiveCorrect) {
 	// Signed area in the ORIGINAL vertex order. It is the denominator of the attribute gradients below.
 	const int32_t denominator = edgeFunction(vertex0.x, vertex0.y, vertex1.x, vertex1.y, vertex2.x, vertex2.y);
 	if (denominator == 0) return; // Degenerate triangle
-
-	// Real hardware silently drops any triangle with an edge wider than 1023 or taller than 511
-	auto tooLarge = [this](const Vertex& a, const Vertex& b) {
-		return std::abs(a.x - b.x) > 1023 * internalResolutionScale || std::abs(a.y - b.y) > 511 * internalResolutionScale;
-	};
-	if (tooLarge(vertex0, vertex1) || tooLarge(vertex1, vertex2) || tooLarge(vertex2, vertex0)) return;
 
 	// Winding-normalized copies, used only for the edge (coverage) test
 	Vertex first = vertex0;
@@ -427,6 +442,30 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 		planeV = makePlane(vertex0.v, vertex1.v, vertex2.v);
 	}
 
+	// Perspective-correct texturing: u/w, v/w and 1/w are linear across the screen, so each gets a plane, and U and V come back from a divide per pixel
+	struct FloatPlane { double dx = 0.0; double dy = 0.0; };
+
+	auto makeFloatPlane = [&](double c0, double c1, double c2) -> FloatPlane {
+		FloatPlane plane;
+		plane.dx = ((c1 - c0) * (vertex2.y - vertex0.y) - (c2 - c0) * (vertex1.y - vertex0.y)) / denominator;
+		plane.dy = ((c2 - c0) * (vertex1.x - vertex0.x) - (c1 - c0) * (vertex2.x - vertex0.x)) / denominator;
+		return plane;
+	};
+
+	FloatPlane planeUOverW, planeVOverW, planeOneOverW;
+	double anchorUOverW = 0.0, anchorVOverW = 0.0, anchorOneOverW = 0.0;
+	if (perspectiveCorrect) {
+		const double reciprocal0 = 1.0 / vertex0.preciseW;
+		const double reciprocal1 = 1.0 / vertex1.preciseW;
+		const double reciprocal2 = 1.0 / vertex2.preciseW;
+		anchorUOverW = vertex0.u * reciprocal0;
+		anchorVOverW = vertex0.v * reciprocal0;
+		anchorOneOverW = reciprocal0;
+		planeUOverW = makeFloatPlane(anchorUOverW, vertex1.u * reciprocal1, vertex2.u * reciprocal2);
+		planeVOverW = makeFloatPlane(anchorVOverW, vertex1.v * reciprocal1, vertex2.v * reciprocal2);
+		planeOneOverW = makeFloatPlane(anchorOneOverW, reciprocal1, reciprocal2);
+	}
+
 	const bool isEdge0TopLeft = isTopLeftEdge(second.x, second.y, third.x, third.y);
 	const bool isEdge1TopLeft = isTopLeftEdge(third.x, third.y, first.x, first.y);
 	const bool isEdge2TopLeft = isTopLeftEdge(first.x, first.y, second.x, second.y);
@@ -467,6 +506,12 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 			+ int64_t(plane.dx) * (startX - anchor->x)
 			+ int64_t(plane.dy) * (pixelY - anchor->y)
 			- int64_t(plane.dx + plane.dy) * (internalResolutionScale - 1) / 2;
+	};
+
+	// The same half-native-pixel sampling shift as above, for the float planes
+	const double samplingShift = (internalResolutionScale - 1) / 2.0;
+	auto floatAttributeAtRowSpanStart = [&](const FloatPlane& plane, double anchorValue, int startX, int pixelY) -> double {
+		return anchorValue + plane.dx * (startX - anchor->x - samplingShift) + plane.dy * (pixelY - anchor->y - samplingShift);
 	};
 
 	const int anchorRed   = vertex0.color & 0xFF;
@@ -528,13 +573,20 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 			valueV = attributeAtRowSpanStart(planeV, anchor->v, spanFirst, pixelY);
 		}
 
+		double rowUOverW = 0.0, rowVOverW = 0.0, rowOneOverW = 0.0; // the values at spanFirst
+		if (perspectiveCorrect) {
+			rowUOverW = floatAttributeAtRowSpanStart(planeUOverW, anchorUOverW, spanFirst, pixelY);
+			rowVOverW = floatAttributeAtRowSpanStart(planeVOverW, anchorVOverW, spanFirst, pixelY);
+			rowOneOverW = floatAttributeAtRowSpanStart(planeOneOverW, anchorOneOverW, spanFirst, pixelY);
+		}
+
 		// Consecutive scaled pixels mostly land in the same texel, so the last lookup is reused
 		int lastTextureCoordinateX = -1;
 		int lastTextureCoordinateY = -1;
 		uint16_t lastTexel = 0;
 
 		for (int pixelX = spanFirst; pixelX <= spanLast; pixelX++,
-		     valueRed += planeRed.dx, valueGreen += planeGreen.dx, valueBlue += planeBlue.dx, valueU += planeU.dx, valueV += planeV.dx) {
+			valueRed += planeRed.dx, valueGreen += planeGreen.dx, valueBlue += planeBlue.dx, valueU += planeU.dx, valueV += planeV.dx) {
 
 			int shadeRed = anchorRed;
 			int shadeGreen = anchorGreen;
@@ -551,8 +603,18 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 			bool blendThisPixel = isSemiTransparent && !isTextured;
 
 			if (isTextured) {
-				int textureCoordinateX = std::clamp(static_cast<int>(valueU >> 12), minimumU, maximumU);
-				int textureCoordinateY = std::clamp(static_cast<int>(valueV >> 12), minimumV, maximumV);
+				int textureCoordinateX, textureCoordinateY;
+				if (perspectiveCorrect) {
+					const double pixelOffset = pixelX - spanFirst;
+					const double oneOverW = rowOneOverW + planeOneOverW.dx * pixelOffset;
+					const double reciprocal = oneOverW > 1e-9 ? 1.0 / oneOverW : 0.0;
+					textureCoordinateX = std::clamp(static_cast<int>(std::floor((rowUOverW + planeUOverW.dx * pixelOffset) * reciprocal + 0.5)), minimumU, maximumU);
+					textureCoordinateY = std::clamp(static_cast<int>(std::floor((rowVOverW + planeVOverW.dx * pixelOffset) * reciprocal + 0.5)), minimumV, maximumV);
+				}
+				else {
+					textureCoordinateX = std::clamp(static_cast<int>(valueU >> 12), minimumU, maximumU);
+					textureCoordinateY = std::clamp(static_cast<int>(valueV >> 12), minimumV, maximumV);
+				}
 
 				textureCoordinateX = (textureCoordinateX & ~(textureWindowMaskX * 8)) | ((textureWindowOffsetX & textureWindowMaskX) * 8);
 				textureCoordinateY = (textureCoordinateY & ~(textureWindowMaskY * 8)) | ((textureWindowOffsetY & textureWindowMaskY) * 8);
