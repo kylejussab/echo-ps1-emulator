@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <libchdr/chd.h>
 #include <string>
 #include <vector>
 
@@ -30,13 +31,21 @@ public:
         std::string filename;
         bool hasIndex0 = false;
         uint32_t pregapStartLogicalBlockAddress = 0; // first sector of this track's pregap (== startLogicalBlockAddress when there is none)
+        uint32_t chdFrameOffset = 0;                 // CHD only: index of the first frame of this track inside the CHD (the CHD pads every track to a multiple of 4 frames)
+        uint32_t virtualPregapSectors = 0;           // CHD only: pregap sectors at the start of the track that are not stored in the CHD and read as zeros
     };
 
+    Disc() = default;
+	~Disc();
+	Disc(const Disc&) = delete;
+	Disc& operator=(const Disc&) = delete;
+
     
-    /// @brief Loads and parses a CUE sheet to construct the disc's track layout.
-    /// @param cuePath The file system path to the .cue file.
-    /// @return True if the CUE sheet was loaded and parsed successfully, false otherwise.
-    bool loadCue(const std::string& cuePath);
+    /// @brief Loads a disc image and builds its track layout. A path ending in .chd is read as a CHD, anything else as a CUE sheet.
+	/// @param path The file system path to the disc image.
+	/// @param announce Whether to print the disc's title and track count once it is loaded.
+	/// @return True if the disc was loaded and parsed successfully, false otherwise.
+	bool load(const std::string& path, bool announce = true);
 
 
     /// @brief Reads a raw 2352-byte sector from the disc into the provided destination buffer.
@@ -69,6 +78,53 @@ public:
 private:
     std::vector<Track> tracks;
     uint32_t totalSectors = 0;
+
+    /// @brief Which kind of image the loaded disc came from, which decides how its sectors are read.
+	enum class Format {
+		CueBin,
+		Chd
+	};
+
+	Format format = Format::CueBin;
+	chd_file* chdFile = nullptr;
+	std::vector<uint8_t> chdHunkBuffer; // the most recently decompressed hunk: a sector read decompresses a whole hunk, and reads are mostly sequential
+	uint32_t chdCachedHunk = UINT32_MAX; // which hunk chdHunkBuffer holds, UINT32_MAX = none
+	uint32_t chdFramesPerHunk = 0;
+
+
+    /// @brief Parses a CUE sheet and its BIN files into the track table.
+	/// @param cuePath The file system path to the .cue file.
+	/// @return True if the CUE sheet and every BIN it references were found and parsed.
+	bool parseCue(const std::string& cuePath);
+
+
+	/// @brief Parses a CHD image's track metadata into the track table.
+	/// @param chdPath The file system path to the .chd file.
+	/// @return True if the CHD is a CD image with only track types the drive can read.
+	bool parseChd(const std::string& chdPath);
+
+
+	/// @brief Reads a raw 2352-byte sector from a BIN file.
+	/// @param logicalBlockAddress The Logical Block Address of the sector to read.
+	/// @param destination2352 Pointer to the buffer where the 2352 bytes will be written.
+	/// @return True if the full sector was read.
+	bool readSectorFromBin(uint32_t logicalBlockAddress, uint8_t* destination2352);
+
+
+	/// @brief Reads a raw 2352-byte sector out of the CHD.
+	/// @param logicalBlockAddress The Logical Block Address of the sector to read.
+	/// @param destination2352 Pointer to the buffer where the 2352 bytes will be written.
+	/// @return True if the sector was read.
+	bool readSectorFromChd(uint32_t logicalBlockAddress, uint8_t* destination2352);
+
+
+	/// @brief Forgets the loaded disc: closes the CHD if one is open and empties the track table.
+	void unload();
+
+
+	/// @brief Prints the inserted disc's title (from the ISO 9660 volume identifier) and track count.
+	void printInsertedDisc();
+
 
     /// @brief Converts a Minute/Second/Frame timestamp into a Logical Block Address.
     /// @param minutes The minute component of the timestamp.

@@ -16,8 +16,8 @@ CDROM::CDROM() {
 }
 
 
-bool CDROM::mount(const std::string& cuePath) {
-    return compactDisc.loadCue(cuePath);
+bool CDROM::mount(const std::string& discPath, bool announce) {
+    return compactDisc.load(discPath, announce);
 }
 
 

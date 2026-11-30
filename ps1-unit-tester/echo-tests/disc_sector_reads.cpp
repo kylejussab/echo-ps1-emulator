@@ -33,10 +33,10 @@ std::string joinLines(const std::vector<std::string>& lines) {
 	return text;
 }
 
-bool load(Disc& disc, const std::string& cuePath) {
+bool load(Disc& disc, const std::string& discPath) {
 	CapturedOutput output;
 	try {
-		return disc.loadCue(cuePath);
+		return disc.load(discPath);
 	} catch (const std::exception& exception) {
 		check(false, "loadCue did not throw", exception.what());
 		return false;

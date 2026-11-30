@@ -602,7 +602,7 @@ void App::switchGame(const GameInfo& game) {
 	if (game.discs.empty()) return;
 
 	std::vector<std::string> discCuePaths;
-	for (const auto& disc : game.discs) discCuePaths.push_back(disc.cuePath);
+	for (const auto& disc : game.discs) discCuePaths.push_back(disc.discPath);
 
 	// Disc 1, like picking the game on the dashboard
 	switchToDisc(discCuePaths.front(), game.id, game.name, discCuePaths);
@@ -730,7 +730,7 @@ void App::onOptionsMenuRequest(const OptionsMenu::Request& request) {
 
 		const GameInfo& info = tile->getInfo();
 		if (request.discIndex < 0 || request.discIndex >= static_cast<int>(info.discs.size())) break;
-		const std::string cuePath = info.discs[request.discIndex].cuePath;
+		const std::string cuePath = info.discs[request.discIndex].discPath;
 
 		// Switching discs is a close followed by a launch. Nothing else is rebuilt in between, so the tile is still valid.
 		if (m_session.isLoaded()) stopGame();

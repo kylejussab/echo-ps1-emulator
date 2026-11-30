@@ -22,6 +22,11 @@ list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew" "/usr/local")
 
 find_package(SDL3 REQUIRED CONFIG)
 
+# libchdr reads CHD disc images. Its own tests are not part of our build.
+# CACHE ... FORCE: libchdr declares its option with an older CMake policy, which would otherwise ignore a plain set().
+set(CHDR_WANT_TESTS OFF CACHE BOOL "Build libchdr tests" FORCE)
+add_subdirectory(thirdParty/libchdr EXCLUDE_FROM_ALL)
+
 # Everything that makes up the emulated console, with no window of its own (PlayStation::runFrame, VideoOutput).
 # The Echo app (frontend/) and the headless test runner both link this.
 add_library(echo_core STATIC
@@ -54,7 +59,7 @@ add_library(echo_core STATIC
     src/core/EmulatorFatal.cpp)
 
 target_include_directories(echo_core PUBLIC src)
-target_link_libraries(echo_core PUBLIC SDL3::SDL3)
+target_link_libraries(echo_core PUBLIC SDL3::SDL3 chdr-static)
 
 # Windowless runner used by ps1-unit-tester/run_tests.py
 add_executable(echo-headless ps1-unit-tester/runner/echo_headless.cpp)

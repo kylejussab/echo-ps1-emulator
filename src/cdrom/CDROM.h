@@ -15,10 +15,11 @@ public:
     CDROM();
 
 
-    /// @brief Mounts a disc image into the virtual drive using the provided cue sheet.
-    /// @param cuePath The file path to the .cue sheet representing the disc.
+    /// @brief Mounts a disc image into the virtual drive.
+    /// @param discPath The file path to the disc image.
+    /// @param announce Whether to print the disc's title and track count once it is mounted.
     /// @return True if the disc was successfully loaded, false otherwise.
-    bool mount(const std::string& cuePath);
+    bool mount(const std::string& discPath, bool announce = true);
 
 
     /// @brief Reads a single byte from the CD-ROM hardware registers.

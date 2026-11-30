@@ -50,7 +50,7 @@ std::vector<MenuRowInfo> OptionsMenu::rowsFor(const GameInfo& info) const {
 	int loadedDiscIndex = -1;
 	if (isLoadedGame) {
 		for (int index = 0; index < static_cast<int>(info.discs.size()); ++index) {
-			if (info.discs[index].cuePath == m_session.cuePath()) loadedDiscIndex = index;
+			if (info.discs[index].discPath == m_session.cuePath()) loadedDiscIndex = index;
 		}
 	}
 

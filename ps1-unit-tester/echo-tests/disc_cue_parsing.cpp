@@ -34,11 +34,11 @@ std::string joinLines(const std::vector<std::string>& lines, const std::string& 
 
 // Loads a cue sheet without letting Disc's console messages through; `printed` receives them
 // An exception out of loadCue would end the whole test (nothing in the emulator catches it either), so it is turned into a failed check here
-bool load(Disc& disc, const std::string& cuePath, std::string* printed = nullptr) {
+bool load(Disc& disc, const std::string& discPath, std::string* printed = nullptr) {
 	CapturedOutput output;
 	bool loaded = false;
 	try {
-		loaded = disc.loadCue(cuePath);
+		loaded = disc.load(discPath);
 	} catch (const std::exception& exception) {
 		check(false, "loadCue did not throw", exception.what());
 	}
@@ -368,7 +368,7 @@ void checkFailures() {
 		isolated_probe::Outcome orphan = isolated_probe::run([orphanCue] {
 			CapturedOutput output;
 			Disc disc;
-			uint32_t result = disc.loadCue(orphanCue) ? 1 : 0;
+			uint32_t result = disc.load(orphanCue) ? 1 : 0;
 			result |= disc.isLoaded() ? 2 : 0;
 			return result;
 		});

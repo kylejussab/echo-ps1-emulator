@@ -17,6 +17,10 @@ std::string lowercase(std::string text) {
 	return text;
 }
 
+bool hasExtension(const fs::path& path, const std::string& extension) {
+	return lowercase(path.extension().string()) == extension;
+}
+
 // Finds a "(Disc N)" tag, removes it from `name` and returns N. Returns 1 if there is no tag.
 int extractDiscNumber(std::string& name) {
 	const std::string lower = lowercase(name);
@@ -65,13 +69,23 @@ std::vector<ScannedGame> scanForGames(const std::string& rootFolder) {
 
 		// Skip hidden files, like macOS's ._ copies and .DS_Store
 		if (filename.empty() || filename[0] == '.') continue;
-		if (lowercase(path.extension().string()) != ".cue") continue;
+		if (!hasExtension(path, ".cue") && !hasExtension(path, ".chd")) continue;
 
 		std::string name = path.stem().string();
 		const int discNumber = extractDiscNumber(name);
 
 		ScannedGame& game = byName[lowercase(name)];
 		if (game.name.empty()) game.name = name;
+
+		// The same disc can sit in the folder in more than one format. It is listed once, and the .cue wins because it needs no decompressing.
+		auto sameDisc = std::find_if(game.discs.begin(), game.discs.end(), [discNumber](const DiscInfo& disc) { return disc.discNumber == discNumber; });
+		if (sameDisc != game.discs.end()) {
+			const bool keepExistingDisc = hasExtension(sameDisc->discPath, ".cue") || !hasExtension(path, ".cue");
+			if (keepExistingDisc) continue;
+
+			game.discs.erase(sameDisc);
+		}
+
 		game.discs.push_back({ path.string(), discNumber, readDiscSerial(path.string()) });
 	}
 

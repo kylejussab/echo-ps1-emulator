@@ -7,7 +7,7 @@
 
 // pl_mpeg is a single header: this is the one place its implementation is compiled
 #define PL_MPEG_IMPLEMENTATION
-#include "../frontend/thirdParty/pl_mpeg.h"
+#include "../thirdParty/pl_mpeg.h"
 
 namespace {
 	// finished() turns true this long before the clip ends, so the last frames play out underneath App's screen fade (ScreenFade::fadeOutSeconds)

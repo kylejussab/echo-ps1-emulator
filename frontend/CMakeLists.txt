@@ -64,7 +64,7 @@ add_executable(Echo
 
 # CMAKE_CURRENT_SOURCE_DIR, not CMAKE_SOURCE_DIR: the latter points at the repo root (the emulator's src).
 # Linking echo_core also puts the emulator's src on the include path, so emulator headers are included as "core/PlayStation.h" and so on.
-target_include_directories(Echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/third_party/pl_mpeg)
+target_include_directories(Echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/thirdParty/pl_mpeg)
 target_link_libraries(Echo PRIVATE echo_core SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image)
 
 # Copy runtime assets and the emulator BIOS to the build directory next to the executable

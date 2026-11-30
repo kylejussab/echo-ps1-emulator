@@ -5,7 +5,7 @@
 //#include "library/DiscReader.h"
 
 struct DiscInfo {
-	std::string cuePath; // full path to this disc's .cue file
+	std::string discPath; // full path to this disc's .cue or .chd file
 	int discNumber = 1;
 	std::string serial;  // e.g. "SCUS-94900", empty if it couldn't be read
 };

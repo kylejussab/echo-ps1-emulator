@@ -26,7 +26,7 @@ std::string gameFolderOfCue(const std::string& cuePath) {
 
 std::string gameFolderOf(const GameInfo* game) {
 	if (!game || game->discs.empty()) return std::string();
-	return gameFolderOfCue(game->discs.front().cuePath);
+	return gameFolderOfCue(game->discs.front().discPath);
 }
 
 } // namespace
@@ -188,7 +188,7 @@ void Dashboard::handleNav(NavInput nav) {
 
 		// Disc 1 for now. Picking a disc for multi-disc games comes later.
 		if (game && !game->discs.empty()) {
-			const std::string& cuePath = game->discs.front().cuePath;
+			const std::string& cuePath = game->discs.front().discPath;
 
 			if (!m_session.isLoaded()) {
 				beginLaunch(cuePath, tile);
@@ -264,7 +264,7 @@ void Dashboard::updateLaunch(float deltaSeconds) {
 		request.cuePath = m_launchCuePath;
 		request.gameId = m_launchTile->getInfo().id;
 		request.gameName = m_launchTile->getGameName();
-		for (const auto& disc : m_launchTile->getInfo().discs) request.discCuePaths.push_back(disc.cuePath);
+		for (const auto& disc : m_launchTile->getInfo().discs) request.discCuePaths.push_back(disc.discPath);
 		send(request);
 	}
 }

@@ -26,7 +26,7 @@ float approach(float current, float target, float t) {
 std::string resolveBoxArtPath(const GameInfo& info) {
 	if (info.discs.empty()) return std::string();
 
-	const std::filesystem::path folder = std::filesystem::path(info.discs.front().cuePath).parent_path();
+	const std::filesystem::path folder = std::filesystem::path(info.discs.front().discPath).parent_path();
 	for (const char* extension : { ".png", ".jpg" }) {
 		std::error_code error;
 		const std::filesystem::path candidate = folder / (std::string("boxart") + extension);

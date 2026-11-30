@@ -68,7 +68,7 @@ GameInfo GameDatabase::describe(const ScannedGame& scanned) const {
 	info.discs = scanned.discs;
 
 	const DiscInfo& firstDisc = scanned.discs.front();
-	info.id = firstDisc.serial.empty() ? firstDisc.cuePath : firstDisc.serial;
+	info.id = firstDisc.serial.empty() ? firstDisc.discPath : firstDisc.serial;
 
 	// Fallbacks for games that aren't in the dictionary
 	info.name = scanned.name;
