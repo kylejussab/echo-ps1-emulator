@@ -31,6 +31,9 @@ public:
 	// Where a game's total time played changed
 	void setOnPlayTimeChanged(std::function<void(const std::string& gameId, int64_t totalSeconds)> callback) { m_onPlayTime = std::move(callback); }
 
+		// Links a library game to its RetroAchievements game. Saved straight away, and only when it changes.
+	void setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId);
+
 private:
 	GameLibrary& m_library;
 	UserData m_userData;

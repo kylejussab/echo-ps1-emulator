@@ -32,7 +32,7 @@ public:
 	// For the focus manager
 	Tile* recentlyPlayedTab() const;
 	Tile* collectionTab() const;
-	Tile* searchIcon() const;
+	Tile* settingsIcon() const;
 	Tile* trophiesIcon() const;
 
 private:
@@ -45,6 +45,6 @@ private:
 	std::vector<std::unique_ptr<Tile>> m_tiles; // draw order
 	TextTile* m_recentlyPlayedTab = nullptr;    // non-owning, owned by m_tiles
 	TextTile* m_collectionTab = nullptr;
-	IconTile* m_searchIcon = nullptr;
+	IconTile* m_settingsIcon = nullptr;
 	IconTile* m_trophiesIcon = nullptr;
 };

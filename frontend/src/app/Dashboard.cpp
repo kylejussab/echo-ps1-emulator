@@ -15,6 +15,8 @@ constexpr float launchEndSize = Renderer::designHeight; // the tile ends up a sq
 
 constexpr float launchFadeStartFraction = 0.4f; // how far through the grow the black fade begins (1.0 = only after it lands)
 
+constexpr float trophyLandSeconds = 0.4f; // how long the selection has to stay on a game before its trophies are looked at
+
 float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }
 
 float easeInOutCubic(float progress) { return progress < 0.5f ? 4.0f * progress * progress * progress : 1.0f - std::pow(-2.0f * progress + 2.0f, 3.0f) / 2.0f; }
@@ -41,8 +43,9 @@ void Dashboard::send(const Request& request) const {
 }
 
 
-void Dashboard::create(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource) {
-	m_rasterScale = rasterScale;
+void Dashboard::create(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource, std::function<std::optional<TrophySummary>(const std::string&)> trophySummarySource) {
+ 	m_rasterScale = rasterScale;
+	m_trophySummarySource = std::move(trophySummarySource);
 
 	m_background = std::make_unique<GameBackground>(m_renderer.device(), m_renderer.rectanglePipeline(), m_renderer.imagePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
 	m_background->setCreditFont(fontItalic, 20);
@@ -51,17 +54,12 @@ void Dashboard::create(float rasterScale, std::function<std::vector<ControllerSt
 	m_focus.setComponent(FocusManager::RowCollection, &m_collectionGrid);
 	m_focus.setComponent(FocusManager::RowGames, &m_recentlyPlayedRow);
 
-	m_focus.setOnChanged([this]() {
-		// Landing on a tab selects it, no press needed
-		if (const std::optional<Tab> tab = m_navBar.tabOf(m_focus.focusedTile())) setActiveTab(*tab);
-	});
-
 	rebuildLibrary();
 
 	m_navBar.build(m_rasterScale);
 	m_focus.addTile(FocusManager::RowNav, m_navBar.recentlyPlayedTab());
 	m_focus.addTile(FocusManager::RowNav, m_navBar.collectionTab());
-	m_focus.addTile(FocusManager::RowNav, m_navBar.searchIcon());
+	m_focus.addTile(FocusManager::RowNav, m_navBar.settingsIcon());
 	m_focus.addTile(FocusManager::RowNav, m_navBar.trophiesIcon());
 
 	// Moving up out of a tab's content lands on that tab, whichever tile was selected
@@ -93,6 +91,7 @@ void Dashboard::rebuildLibrary() {
 	m_collectionGrid.build(m_library, m_rasterScale);
 	m_emptyState.build(m_library, m_rasterScale);
 
+	m_trophiesStale = true;
 	applyTabVisibility();
 }
 
@@ -137,7 +136,7 @@ void Dashboard::setActiveTab(Tab tab) {
 	const bool recent = (tab == Tab::RecentlyPlayed);
 	m_focus.setRowEnabled(FocusManager::RowCollection, !recent);
 	m_focus.setRowEnabled(FocusManager::RowGames, recent);
-	m_focus.setRowEnabled(FocusManager::RowWidgets, recent);
+	m_focus.setRowEnabled(FocusManager::RowWidgets, recent && m_trophyWidgetShown);
 
 	applyTabVisibility();
 }
@@ -157,7 +156,14 @@ void Dashboard::applyTabVisibility() {
 
 
 void Dashboard::handleNav(NavInput nav) {
-	if (nav == NavInput::Back) return;
+	// Circle on the settings or trophies icon goes back to the games of the tab that is showing. The row remembers its selection, so that is
+	// the game that was last selected there, or the first one if none was.
+	if (nav == NavInput::Back) {
+		const Tile* focused = m_focus.focusedTile();
+		const bool onIcon = focused && (focused == m_navBar.settingsIcon() || focused == m_navBar.trophiesIcon() || focused == m_widgetRow.trophiesTile());
+		if (onIcon) m_focus.focusRow(m_tabs.isActive(Tab::RecentlyPlayed) ? FocusManager::RowGames : FocusManager::RowCollection);
+		return;
+	}
 
 	if (nav == NavInput::Options) {
 		GameTile* tile = nullptr;
@@ -171,6 +177,27 @@ void Dashboard::handleNav(NavInput nav) {
 			send(request);
 		}
 		return;
+	}
+
+	// X on a tab selects it. Moving onto it only highlights it.
+	if (nav == NavInput::Select) {
+		if (const std::optional<Tab> tab = m_navBar.tabOf(m_focus.focusedTile())) {
+			setActiveTab(*tab);
+			return;
+		}
+	}
+
+	// X on either trophy icon opens the trophy screen
+	if (nav == NavInput::Select) {
+		const Tile* focused = m_focus.focusedTile();
+		if (focused && (focused == m_navBar.trophiesIcon() || focused == m_widgetRow.trophiesTile())) {
+			Request request;
+			request.type = Request::Type::OpenTrophies;
+			// The widget goes to the game it is showing. The nav bar's icon goes to the list.
+			if (focused == m_widgetRow.trophiesTile()) request.gameId = m_trophyWidgetGameId;
+			send(request);
+			return;
+		}
 	}
 
 	// X on a game starts it (or, if it's the game that's idling, goes back to it). Everywhere else Select behaves as before.
@@ -206,7 +233,7 @@ void Dashboard::handleNav(NavInput nav) {
 		}
 	}
 
-	if (nav == NavInput::Search) m_focus.focusTile(m_navBar.searchIcon());
+	if (nav == NavInput::Search) m_focus.focusTile(m_navBar.settingsIcon());
 	else m_focus.navigate(nav);
 }
 
@@ -295,6 +322,9 @@ void Dashboard::update(float deltaSeconds) {
 	m_background->setGame(featuredGame ? featuredGame->id : std::string(), gameFolderOf(featuredGame));
 	m_background->update(deltaSeconds);
 
+	// The trophy widget follows the featured game
+	updateTrophyWidget(featuredGame);
+
 	m_navBar.update(deltaSeconds);
 	m_widgetRow.update(deltaSeconds);
 
@@ -343,4 +373,59 @@ const char* Dashboard::animatingComponent() const {
 
 void Dashboard::snapBackgroundTo(const std::string& gameId, const std::string& cuePath) {
 	if (m_background) m_background->snapTo(gameId, gameFolderOfCue(cuePath));
+}
+
+
+// The trophy widget only reacts once the selection has stayed on a game for a moment. A game that has a list shows its numbers (sliding in
+// first, if the widget was hidden); one that hasn't slides the widget away. Selecting past games in between changes nothing.
+void Dashboard::updateTrophyWidget(const GameInfo* featuredGame) {
+	const std::string gameId = featuredGame ? featuredGame->id : std::string();
+	const Uint64 now = SDL_GetTicksNS();
+
+	if (m_trophyEvaluated && gameId != m_trophyLandingId) {
+		m_trophyLandingId = gameId;
+		m_trophyLandAtNs = now + static_cast<Uint64>(trophyLandSeconds * static_cast<float>(SDL_NS_PER_SECOND));
+		m_trophyWaiting = true;
+	}
+
+	// The first look is at once and doesn't animate. After that a look is due when the selection has landed, or, with the selection
+	// where it was, when the files may have changed (see refreshTrophies()).
+	const bool first = !m_trophyEvaluated;
+	bool look = first;
+	if (m_trophyWaiting) look = look || now >= m_trophyLandAtNs;
+	else look = look || m_trophiesStale;
+	if (!look) return;
+
+	m_trophyEvaluated = true;
+	m_trophiesStale = false;
+	m_trophyWaiting = false;
+	m_trophyLandingId = gameId;
+	m_trophyWidgetGameId = gameId;
+
+	std::optional<TrophySummary> summary;
+	if (!gameId.empty() && m_trophySummarySource) summary = m_trophySummarySource(gameId);
+	const bool hasList = summary.has_value();
+
+	// A game without a list keeps the old numbers while the widget slides away, rather than flashing zeros
+	if (hasList) m_widgetRow.setTrophySummary(*summary);
+
+	// A hidden widget can't hold the focus, and nothing can move onto it
+	if (!hasList && m_focus.focusedTile() == m_widgetRow.trophiesTile()) m_focus.focusRow(FocusManager::RowGames);
+	m_trophyWidgetShown = hasList;
+	m_focus.setRowEnabled(FocusManager::RowWidgets, hasList && m_tabs.isActive(Tab::RecentlyPlayed));
+
+	m_widgetRow.setTrophyShown(hasList, !first);
+}
+
+
+// The widgets refresh themselves on a clock, and so does the wait for the selection to land on a game
+float Dashboard::secondsUntilWake() const {
+	float wake = m_widgetRow.secondsUntilWake();
+
+	if (m_trophyWaiting) {
+		const Uint64 now = SDL_GetTicksNS();
+		const float remaining = m_trophyLandAtNs > now ? static_cast<float>(m_trophyLandAtNs - now) / static_cast<float>(SDL_NS_PER_SECOND) : 0.0f;
+		wake = std::min(wake, remaining);
+	}
+	return wake;
 }

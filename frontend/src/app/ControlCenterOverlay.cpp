@@ -151,6 +151,10 @@ void ControlCenterOverlay::selectItem() {
 			openMenu(switcherRows());
 			break;
 
+		case ControlCenterItem::Trophies:
+			send(Request::Type::OpenTrophies);
+			break;
+
 		default:
 			break; // the other icons come later
 	}

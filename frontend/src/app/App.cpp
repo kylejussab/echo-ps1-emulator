@@ -11,8 +11,13 @@
 #include "core/Constants.h"
 #include "core/PlayStation.h"
 #include "ui/layouts/Layout.h"
+#include "achievements/Trophy.h"
+#include "achievements/GameTrophies.h"
+#include <filesystem>
+#include "ui/screens/TrophyScreenCommon.h"
 
 using namespace layout;
+namespace fs = std::filesystem;
 
 // Holding left/right on the d-pad or stick
 static constexpr float navRepeatDelaySeconds    = 0.35f; // hold this long before it starts scrolling
@@ -46,11 +51,28 @@ App::App() {
 	m_history.setOnPlayTimeChanged([this](const std::string& gameId, int64_t totalSeconds) { m_dashboard.setTimePlayedSeconds(gameId, totalSeconds); });
 	m_history.setOnLastPlayedChanged([this](const std::string&) { m_dashboard.rebuildRecentlyPlayed(); });
 
+	m_session.setAchievements(&m_achievements);
+
+	// An achievement unlocks: it is a trophy, and its notification shows. (Called from inside the achievements' doFrame() or update().)
+	m_achievements.setOnTrophyEarned([this](const Trophy& trophy) { postTrophyNotification(trophy); });
+	m_achievements.setOnNotice([this](AchievementsNotice notice) { postAchievementsNotice(notice); });
+
+	// RetroAchievements identified the game: its library entry is linked to it, so the trophy screens can find its trophies
+	m_achievements.setOnGameIdentified([this](const std::string& gameId, uint32_t retroAchievementsId) {
+		m_history.setRetroAchievementsGameId(gameId, retroAchievementsId);
+	});
+
+	// Select on a game in the trophy list opens that game's trophies
+	m_trophyScreen.setOnOpenGame([this](uint32_t retroAchievementsId) { openGameTrophies(retroAchievementsId); });
+
 	// What the dashboard wants done (open the options menu, go back to the paused game, start a game) comes back here
 	m_dashboard.setOnRequest([this](const Dashboard::Request& request) { onDashboardRequest(request); });
 
 	// What the options menu wants done (play a disc, close the game) comes back here
 	m_optionsMenu.setOnRequest([this](const OptionsMenu::Request& request) { onOptionsMenuRequest(request); });
+
+	// "View Echo Trophies" is only offered for a game whose trophy file is on disk
+	m_optionsMenu.setHasTrophies([this](const std::string& gameId) { return hasTrophyFile(m_library.at(gameId).retroAchievementsId); });
 
 	// What the control center wants done (pause or resume the game, go home, switch, quit) comes back here
 	m_controlCenter.setOnRequest([this](const ControlCenterOverlay::Request& request) { onControlCenterRequest(request); });
@@ -70,8 +92,11 @@ App::~App() {
 	m_gameView.release();
 	m_dashboard.release();
 	m_crashScreen.clear();
+	m_gameTrophyScreen.clear();
+	m_trophyScreen.clear();
 	m_optionsMenu.release();
 	m_controlCenter.release();
+	m_notifications.release();
 
 	m_renderer.shutdown();
 }
@@ -79,6 +104,18 @@ App::~App() {
 
 bool App::initialize() {
 	if (!m_runtime.initialize()) return false;
+
+	// Server responses arrive on the HTTP thread. This wakes the main loop, which can sleep indefinitely waiting for input, so they get delivered.
+	const Uint32 achievementsWakeEvent = SDL_RegisterEvents(1);
+	if (achievementsWakeEvent != 0) {
+		m_achievements.setWakeCallback([achievementsWakeEvent]() {
+			SDL_Event event;
+			SDL_zero(event);
+			event.type = achievementsWakeEvent;
+			SDL_PushEvent(&event);
+		});
+	}
+	m_achievements.beginLoginWithLocalCredentials();
 
 	if (!m_renderer.initialize("Echo", 1280, 720)) return false;
 
@@ -147,6 +184,8 @@ void App::run() {
 			haveEvent = SDL_PollEvent(&event);
 		}
 
+		m_achievements.update();
+
 		if (m_guide.update() && !reason) reason = "PS button held";
 		if (applyPendingRasterRebuild() && !reason) reason = "window resized";
 		if (!reason && nextWakeSeconds() <= 0.0f) reason = "timer";
@@ -174,6 +213,7 @@ void App::run() {
 		if (m_screen == Screen::Game) stepGame(deltaSeconds, elapsedSeconds);
 		else if (m_screen == Screen::Boot) stepBoot(deltaSeconds, elapsedSeconds);
 		else if (m_screen == Screen::Crash) stepCrash(deltaSeconds);
+		else if (onTrophyScreen()) stepTrophies(deltaSeconds);
 		else stepDashboard(deltaSeconds);
 
 		// What is still moving, asked after the step, because the step is what starts and finishes movements
@@ -234,6 +274,9 @@ float App::nextWakeSeconds() const {
 		for (const Overlay* overlay : m_overlays) wake = std::min(wake, overlay->secondsUntilWake());
 	}
 
+	// Drawn over the dashboard, and over a game with the control center open
+	if (m_screen == Screen::Dashboard || m_screen == Screen::Game || onTrophyScreen()) wake = std::min(wake, m_notifications.secondsUntilWake());
+
 	return wake;
 }
 
@@ -247,12 +290,17 @@ const char* App::animatingComponent() const {
 
 	if (m_screen == Screen::Crash) return m_crashScreen.isAnimating() ? "crash screen" : nullptr;
 
+	if (m_notifications.isAnimating()) return "notifications";
+
 	for (const Overlay* overlay : m_overlays) {
 		if (overlay->isAnimating()) return "overlay";
 	}
 
 	// A game with the control center open over it: nothing else is on screen
 	if (m_screen == Screen::Game) return nullptr;
+
+	if (m_screen == Screen::Trophies) return m_trophyScreen.isAnimating() ? "trophy screen" : nullptr;
+	if (m_screen == Screen::GameTrophies) return m_gameTrophyScreen.isAnimating() ? "game trophy screen" : nullptr;
 
 	// The dashboard
 	return m_dashboard.animatingComponent();
@@ -355,12 +403,15 @@ void App::stepDashboard(float deltaSeconds) {
 	m_dashboard.update(deltaSeconds);
 	updateOverlays(deltaSeconds);
 
+	m_notifications.update(deltaSeconds);
+
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		m_dashboard.draw(frame);
 		drawOverlays(frame);
 		m_dashboard.drawLaunch(frame); // over the overlays: a menu that is still fading out goes under the growing tile
 		m_fade.draw(frame);
+		m_notifications.draw(frame);
 
 		m_renderer.endFrame(frame);
 		frameDrawn();
@@ -395,12 +446,15 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 	updateOverlays(deltaSeconds); // the control center can still be fading out over the game after being closed
 	updateSplash(elapsedSeconds);
 
+	m_notifications.update(deltaSeconds);
+
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
 		drawOverlays(frame);
 		if (m_splashActive) m_dashboard.drawLaunch(frame);
 		m_fade.draw(frame);
+		m_notifications.draw(frame);
 		m_renderer.endFrame(frame);
 		frameDrawn();
 	}
@@ -417,11 +471,14 @@ void App::stepGameFrozen(float deltaSeconds) {
 	navigate(m_gamepad.update(deltaSeconds));
 	updateOverlays(deltaSeconds);
 
+	m_notifications.update(deltaSeconds);
+
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
 		drawOverlays(frame);
 		m_fade.draw(frame);
+		m_notifications.draw(frame);
 		m_renderer.endFrame(frame);
 		frameDrawn();
 	}
@@ -439,11 +496,13 @@ void App::buildUI() {
 			statuses.push_back({ info.playerNumber, info.batteryPercent, info.charging });
 		}
 		return statuses;
-	});
+	}, [this](const std::string& gameId) { return trophySummaryOf(gameId); });
 
 	m_optionsMenu.create(fontRegular, 24, m_rasterScale);
 
 	m_controlCenter.create(fontRegular, m_rasterScale);
+
+	m_notifications.setRasterScale(m_rasterScale);
 }
 
 
@@ -454,8 +513,11 @@ void App::rebuildRasterTiles() {
 
 	m_dashboard.setRasterScale(m_rasterScale);
 	m_crashScreen.setRasterScale(m_rasterScale);
+	m_trophyScreen.setRasterScale(m_rasterScale);
+	m_gameTrophyScreen.setRasterScale(m_rasterScale);
 	m_optionsMenu.setRasterScale(m_rasterScale); // also rasterizes again whichever of its menus is open
 	m_controlCenter.setRasterScale(m_rasterScale); // also rasterizes again the icons, and the menu if it is open
+	m_notifications.setRasterScale(m_rasterScale);
 }
 
 
@@ -473,6 +535,31 @@ void App::navigate(NavInput nav) {
 	// An open overlay owns the controller. The list is topmost first, so the control center gets it before any menu does.
 	for (Overlay* overlay : m_overlays) {
 		if (overlay->handleNav(nav)) return;
+	}
+
+	// The trophy list: Up and Down and Select are its own. Circle goes back to the dashboard.
+	if (m_screen == Screen::Trophies) {
+		if (nav == NavInput::Back) m_fade.begin([this]() { leaveTrophyScreen(); });
+		else m_trophyScreen.handleNav(nav);
+		return;
+	}
+
+	// One game's trophies: Circle goes back to the list, which kept its place
+	if (m_screen == Screen::GameTrophies) {
+		if (nav != NavInput::Back) {
+			m_gameTrophyScreen.handleNav(nav);
+		}
+		else if (m_gameTrophiesOrigin == GameTrophiesOrigin::List) {
+			m_gameTrophyScreen.clear();
+			m_screen = Screen::Trophies;
+		}
+		else if (m_gameTrophiesOrigin == GameTrophiesOrigin::Game) {
+			m_fade.begin([this]() { leaveTrophyScreen(); resumeGame(); }); // the same as the PS button's hold
+		}
+		else {
+			m_fade.begin([this]() { leaveTrophyScreen(); });
+		}
+		return;
 	}
 
 	m_dashboard.handleNav(nav);
@@ -531,8 +618,15 @@ void App::toggleGame() {
 		m_fade.begin([this]() { pauseGame(); closeAllOverlays(true); });
 	}
 	else if (m_session.isLoaded()) {
-		// A game is paused behind the dashboard
-		m_fade.begin([this]() { closeAllOverlays(true); resumeGame(); });
+		// A game is paused behind the dashboard (or behind the trophy screen, which goes first)
+		m_fade.begin([this]() {
+			closeAllOverlays(true);
+			if (onTrophyScreen()) leaveTrophyScreen();
+			resumeGame();
+		});
+	}
+	else if (onTrophyScreen()) {
+		m_fade.begin([this]() { closeAllOverlays(true); leaveTrophyScreen(); });
 	}
 	else {
 		// With no game to switch to, this just closes the overlays
@@ -570,6 +664,9 @@ void App::onControlCenterRequest(const ControlCenterOverlay::Request& request) {
 			if (m_screen == Screen::Game) {
 				toggleGame();
 			}
+			else if (onTrophyScreen()) {
+				m_fade.begin([this]() { closeAllOverlays(true); leaveTrophyScreen(); });
+			}
 			else {
 				closeAllOverlays(false);
 			}
@@ -581,6 +678,10 @@ void App::onControlCenterRequest(const ControlCenterOverlay::Request& request) {
 
 		case Type::SwitchGame:
 			switchGame(request.game);
+			break;
+
+		case Type::OpenTrophies:
+			openControlCenterTrophies();
 			break;
 
 		case Type::Quit:
@@ -657,6 +758,7 @@ void App::showDashboard(bool landOnGame) {
 	m_screen = Screen::Dashboard;
 	m_renderer.setClearColor(Renderer::defaultClearColor);
 	updateWindowTitle();
+	m_dashboard.refreshTrophies(); // trophies may have synced or been earned while the dashboard was away
 
 	if (landOnGame) m_dashboard.landOnGame();
 }
@@ -682,6 +784,14 @@ void App::onDashboardRequest(const Dashboard::Request& request) {
 		case Type::ResumeGame:
 			m_fade.begin([this]() { resumeGame(); });
 			break;
+
+		case Type::OpenTrophies: {
+			// The widget opens its game's trophies. The nav bar's icon, or a game with no trophy file yet, opens the list.
+			const uint32_t retroAchievementsId = request.gameId.empty() ? 0 : m_library.at(request.gameId).retroAchievementsId;
+			if (hasTrophyFile(retroAchievementsId)) openTrophiesOfGame(retroAchievementsId);
+			else openTrophyScreen();
+			break;
+		}
 
 		case Type::StartGame:
 			if (request.holdSplash) {
@@ -719,24 +829,32 @@ void App::closeAllOverlays(bool immediate) {
 // What the options menu asks the app to do. The menu is already closed when this runs.
 void App::onOptionsMenuRequest(const OptionsMenu::Request& request) {
 	switch (request.type) {
-	case OptionsMenu::Request::Type::CloseGame:
-		// The same thing Escape does while a game is running
-		if (m_session.isLoaded()) stopGame();
-		break;
+		case OptionsMenu::Request::Type::CloseGame:
+			// The same thing Escape does while a game is running
+			if (m_session.isLoaded()) stopGame();
+			break;
 
-	case OptionsMenu::Request::Type::PlayDisc: {
-		GameTile* tile = request.tile;
-		if (!tile) break;
+		case OptionsMenu::Request::Type::PlayDisc: {
+			GameTile* tile = request.tile;
+			if (!tile) break;
 
-		const GameInfo& info = tile->getInfo();
-		if (request.discIndex < 0 || request.discIndex >= static_cast<int>(info.discs.size())) break;
-		const std::string cuePath = info.discs[request.discIndex].discPath;
+			const GameInfo& info = tile->getInfo();
+			if (request.discIndex < 0 || request.discIndex >= static_cast<int>(info.discs.size())) break;
+			const std::string cuePath = info.discs[request.discIndex].discPath;
 
-		// Switching discs is a close followed by a launch. Nothing else is rebuilt in between, so the tile is still valid.
-		if (m_session.isLoaded()) stopGame();
-		m_dashboard.beginLaunch(cuePath, tile);
-		break;
-	}
+			// Switching discs is a close followed by a launch. Nothing else is rebuilt in between, so the tile is still valid.
+			if (m_session.isLoaded()) stopGame();
+			m_dashboard.beginLaunch(cuePath, tile);
+			break;
+		}
+
+		case OptionsMenu::Request::Type::ViewTrophies: {
+			if (!request.tile) break;
+
+			const uint32_t retroAchievementsId = m_library.at(request.tile->getInfo().id).retroAchievementsId;
+			if (hasTrophyFile(retroAchievementsId)) openTrophiesOfGame(retroAchievementsId);
+			break;
+		}
 	}
 }
 
@@ -786,6 +904,166 @@ void App::stepCrash(float deltaSeconds) {
 	}
 
 	m_fade.update(deltaSeconds);
+}
+
+
+void App::stepTrophies(float deltaSeconds) {
+	navigate(m_gamepad.update(deltaSeconds));
+
+	// Whichever of the two is on screen (the controller may just have moved between them)
+	const bool gameScreen = m_screen == Screen::GameTrophies;
+	if (gameScreen) m_gameTrophyScreen.update(deltaSeconds);
+	else m_trophyScreen.update(deltaSeconds);
+
+	updateOverlays(deltaSeconds); // the control center can be opened over it
+	m_notifications.update(deltaSeconds);
+
+	Renderer::Frame frame;
+	if (m_renderer.beginFrame(frame, contentClipTop)) {
+		if (gameScreen) m_gameTrophyScreen.draw(frame);
+		else m_trophyScreen.draw(frame);
+		drawOverlays(frame);
+		m_fade.draw(frame);
+		m_notifications.draw(frame);
+		m_renderer.endFrame(frame);
+		frameDrawn();
+	}
+
+	m_fade.update(deltaSeconds);
+}
+
+
+// From the control center or the dashboard. The screen fades to black, and the switch happens there.
+void App::openTrophyScreen() {
+	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return;
+
+	// Already here, with the control center open over it: it just closes
+	if (m_screen == Screen::Trophies) {
+		closeAllOverlays(false);
+		return;
+	}
+
+	// On one game's trophies, the Trophies icon goes to the list
+	if (m_screen == Screen::GameTrophies) {
+		closeAllOverlays(true);
+		m_gameTrophyScreen.clear();
+		if (m_gameTrophiesOrigin != GameTrophiesOrigin::List) m_trophyScreen.open(m_achievements.username(), m_rasterScale);
+		m_screen = Screen::Trophies;
+		return;
+	}
+
+	m_fade.begin([this]() {
+		// From a game, the game stays loaded and paused behind the dashboard, as with the PS button's hold. This comes before the overlays
+		// close, so the control center doesn't resume the game on its way out.
+		if (m_screen == Screen::Game) pauseGame();
+		closeAllOverlays(true);
+		showTrophies();
+	});
+}
+
+
+void App::showTrophies() {
+	m_screen = Screen::Trophies;
+	m_renderer.setClearColor(Renderer::defaultClearColor);
+	updateWindowTitle();
+
+	m_trophyScreen.open(m_achievements.username(), m_rasterScale);
+}
+
+
+// Select on a game of the trophy list. The list stays loaded behind the game's screen, so Circle finds it as it was left.
+void App::openGameTrophies(uint32_t retroAchievementsId) {
+	if (m_fade.isActive() || m_screen != Screen::Trophies) return;
+
+	// No trophy file for it (it was deleted since the list was made): stay on the list
+	if (!m_gameTrophyScreen.open(m_achievements.username(), retroAchievementsId, m_rasterScale)) return;
+
+	m_screen = Screen::GameTrophies;
+	m_gameTrophiesOrigin = GameTrophiesOrigin::List;
+	downloadMissingBadges();
+}
+
+
+bool App::hasTrophyFile(uint32_t retroAchievementsId) {
+	if (retroAchievementsId == 0) return false;
+
+	const fs::path folder = trophyscreen::accountFolder(m_achievements.username());
+	if (folder.empty()) return false;
+
+	std::error_code error;
+	return fs::is_regular_file(folder / (std::to_string(retroAchievementsId) + ".txt"), error);
+}
+
+
+std::optional<TrophySummary> App::trophySummaryOf(const std::string& gameId) {
+	const uint32_t retroAchievementsId = m_library.at(gameId).retroAchievementsId;
+	if (retroAchievementsId == 0) return std::nullopt;
+
+	const fs::path folder = trophyscreen::accountFolder(m_achievements.username());
+	if (folder.empty()) return std::nullopt;
+
+	GameTrophies trophies;
+	if (!trophies.load((folder / (std::to_string(retroAchievementsId) + ".txt")).string())) return std::nullopt;
+	return trophies.summary();
+}
+
+
+// The control center's Trophies icon. Over the running game it opens that game's trophies (the game has no trophy file yet: the list). Anywhere else it opens the list.
+void App::openControlCenterTrophies() {
+	if (m_screen == Screen::Game) {
+		const uint32_t retroAchievementsId = m_library.at(m_session.gameId()).retroAchievementsId;
+		if (hasTrophyFile(retroAchievementsId)) {
+			openTrophiesOfGame(retroAchievementsId);
+			return;
+		}
+	}
+
+	openTrophyScreen();
+}
+
+
+// One game's trophies, from the options menu or the control center over the running game. The screen fades to black, and the switch happens there.
+void App::openTrophiesOfGame(uint32_t retroAchievementsId) {
+	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return;
+
+	m_fade.begin([this, retroAchievementsId]() {
+		// Read before the game is paused: this is what Circle goes back to
+		m_gameTrophiesOrigin = m_screen == Screen::Game ? GameTrophiesOrigin::Game : GameTrophiesOrigin::Dashboard;
+
+		// Same order as openTrophyScreen(): the game is paused before the overlays close, so the control center doesn't resume it
+		if (m_screen == Screen::Game) pauseGame();
+		closeAllOverlays(true);
+		showGameTrophies(retroAchievementsId);
+	});
+}
+
+
+void App::showGameTrophies(uint32_t retroAchievementsId) {
+	if (!m_gameTrophyScreen.open(m_achievements.username(), retroAchievementsId, m_rasterScale)) {
+		showTrophies(); // the file went away since it was checked
+		return;
+	}
+
+	m_screen = Screen::GameTrophies;
+	m_renderer.setClearColor(Renderer::defaultClearColor);
+	updateWindowTitle();
+	downloadMissingBadges();
+}
+
+
+// Trophies earned before this install (on the server, or on another machine) have no picture on disk. They are fetched, and show up as they arrive.
+void App::downloadMissingBadges() {
+	m_achievements.downloadBadges(m_gameTrophyScreen.missingBadgeUrls(), [this](const std::string& imageUrl, const std::string& path) {
+		m_gameTrophyScreen.badgeDownloaded(imageUrl, path); // does nothing when the screen was left in the meantime
+	});
+}
+
+
+// Back to the dashboard. Where the dashboard's focus is was left alone, so it is wherever it was.
+void App::leaveTrophyScreen() {
+	m_gameTrophyScreen.clear();
+	m_trophyScreen.clear();
+	showDashboard(false);
 }
 
 
@@ -866,4 +1144,55 @@ void App::endSplash() {
 
 	if (!m_splashPlayedGameId.empty()) m_history.recordPlayed(m_splashPlayedGameId);
 	m_splashPlayedGameId.clear();
+}
+
+
+// A trophy's card: the trophy's own picture when it has one (the trophy icon stands in otherwise), and the trophy icon in the tier's color by the heading
+void App::postTrophyNotification(const Trophy& trophy) {
+	const bool platinum = trophy.tier == TrophyTier::Platinum;
+	const char* trophyIcon = platinum ? "icons/platinumtrophy.svg" : "icons/trophy.svg";
+
+	Notification notification;
+	notification.iconPath = trophyIcon;
+	notification.imagePath = trophy.badgeImagePath;
+	notification.headingIconPath = trophyIcon;
+	notification.headingIconColor = trophyTierColor(trophy.tier);
+	notification.heading = trophy.title;
+	notification.subheading = platinum ? "Platinum trophy earned!" : "Trophy earned!";
+	m_notifications.post(std::move(notification));
+}
+
+// RetroAchievements telling the player about the connection or the trophy list: a cloud as the big icon, no heading icon
+void App::postAchievementsNotice(AchievementsNotice notice) {
+	Notification notification;
+	notification.heading = "Retro Achievements";
+
+	switch (notice) {
+		case AchievementsNotice::TrophiesAdded:
+			notification.iconPath = "icons/cloudadded.svg";
+			notification.subheading = "Trophies added";
+			break;
+
+		case AchievementsNotice::TrophiesSynced:
+			notification.iconPath = "icons/cloudsync.svg";
+			notification.subheading = "Synced trophies";
+			break;
+
+		case AchievementsNotice::TrophyListNotFound:
+			notification.iconPath = "icons/cloudnone.svg";
+			notification.subheading = "No trophies found";
+			break;
+
+		case AchievementsNotice::ConnectionLost:
+			notification.iconPath = "icons/cloudoff.svg";
+			notification.subheading = "Lost connection";
+			break;
+
+		case AchievementsNotice::ConnectionRestored:
+			notification.iconPath = "icons/cloudcheck.svg";
+			notification.subheading = "Reconnected";
+			break;
+	}
+
+	m_notifications.post(std::move(notification));
 }

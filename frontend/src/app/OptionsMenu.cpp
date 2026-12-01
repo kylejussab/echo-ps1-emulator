@@ -71,7 +71,8 @@ std::vector<MenuRowInfo> OptionsMenu::rowsFor(const GameInfo& info) const {
 	// The loaded game's card is in the console, so its saves can't be edited from here until it is closed
 	if (!isLoadedGame) rows.push_back({ MenuAction::ManageSaves, "Manage Saves", "icons/memorycard.svg" });
 
-	rows.push_back({ MenuAction::ViewTrophies,    "View Echo Trophies", "icons/trophy.svg" });
+	if (m_hasTrophies && m_hasTrophies(info.id)) rows.push_back({ MenuAction::ViewTrophies, "View Echo Trophies", "icons/trophy.svg" });
+
 	rows.push_back({ MenuAction::GameInformation, "Game Information",   "icons/info.svg" });
 	rows.push_back({ MenuAction::ToggleFavorite,  "Add to Favorites",   "icons/bookmark.svg" });
 
@@ -156,6 +157,10 @@ void OptionsMenu::navigateMenu(NavInput nav) {
 
 		case MenuAction::PlayDisc:
 			send({ Request::Type::PlayDisc, tile, argument });
+			break;
+		
+		case MenuAction::ViewTrophies:
+			send({ Request::Type::ViewTrophies, tile, 0 });
 			break;
 
 		default:

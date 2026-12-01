@@ -27,7 +27,8 @@ public:
 	struct Request {
 		enum class Type {
 			CloseGame, // power off the loaded game
-			PlayDisc   // start disc `discIndex` of the game on `tile`
+			PlayDisc,   // start disc `discIndex` of the game on `tile`
+			ViewTrophies // open the trophies of the game on `tile`
 		};
 
 		Type type = Type::CloseGame;
@@ -42,6 +43,9 @@ public:
 	OptionsMenu& operator=(const OptionsMenu&) = delete;
 
 	void setOnRequest(std::function<void(const Request&)> callback) { m_onRequest = std::move(callback); }
+
+	// Says whether a game has a trophy file on disk. "View Echo Trophies" is only offered for games where this returns true.
+	void setHasTrophies(std::function<bool(const std::string& gameId)> callback) { m_hasTrophies = std::move(callback); }
 
 	// Makes the menu tiles. Call once the renderer is up.
 	void create(const std::string& fontPath, int fontSize, float rasterScale);
@@ -87,6 +91,7 @@ private:
 	SaveStore& m_saveStore;
 	const GameSession& m_session;
 	std::function<void(const Request&)> m_onRequest;
+	std::function<bool(const std::string&)> m_hasTrophies;
 
 	std::unique_ptr<MenuTile> m_menu;
 	std::unique_ptr<SavesMenuTile> m_savesMenu;

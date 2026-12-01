@@ -6,9 +6,25 @@ find_package(SDL3 REQUIRED CONFIG)
 find_package(SDL3_ttf REQUIRED CONFIG)
 find_package(SDL3_image REQUIRED)
 
+find_package(CURL REQUIRED)
+
+set(RCHEEVOS_DIR ${CMAKE_SOURCE_DIR}/thirdParty/rcheevos)
+
+file(GLOB_RECURSE RCHEEVOS_SOURCES CONFIGURE_DEPENDS ${RCHEEVOS_DIR}/src/*.c )
+
+list(FILTER RCHEEVOS_SOURCES EXCLUDE REGEX "rc_libretro|raintegration")
+
+add_library(rcheevos STATIC ${RCHEEVOS_SOURCES})
+target_include_directories(rcheevos PUBLIC ${RCHEEVOS_DIR}/include)
+target_compile_definitions(rcheevos PUBLIC RC_CLIENT_SUPPORTS_HASH=1 RC_DISABLE_LUA=1)
+
 add_executable(Echo
     src/main.cpp
 
+    src/achievements/Achievements.cpp
+    src/achievements/AchievementsHttp.cpp
+    src/achievements/GameTrophies.cpp
+    
     src/app/App.cpp
     src/app/BootIntro.cpp
     src/app/ControlCenterOverlay.cpp
@@ -38,6 +54,7 @@ add_executable(Echo
     src/ui/components/ControlCenter.cpp
     src/ui/components/GameBackground.cpp
     src/ui/components/NavBar.cpp
+    src/ui/components/NotificationCenter.cpp
     src/ui/components/ScreenFade.cpp
     src/ui/components/TabFader.cpp
 
@@ -47,11 +64,15 @@ add_executable(Echo
     
     src/ui/screens/CrashScreen.cpp
     src/ui/screens/EmptyState.cpp
+    src/ui/screens/GameTrophyScreen.cpp
+    src/ui/screens/TrophyScreen.cpp
     
+    src/ui/tiles/BadgeTile.cpp
     src/ui/tiles/CircleIconTile.cpp
     src/ui/tiles/GradientTile.cpp
     src/ui/tiles/GameTile.cpp
     src/ui/tiles/IconTile.cpp
+    src/ui/tiles/ImageTile.cpp
     src/ui/tiles/MenuTile.cpp
     src/ui/tiles/RingTile.cpp
     src/ui/tiles/SaveIconTile.cpp
@@ -60,12 +81,13 @@ add_executable(Echo
     src/ui/tiles/Tile.cpp
     src/ui/tiles/WidgetTile.cpp
     
-    src/ui/widgets/ControllerWidget.cpp)
+    src/ui/widgets/ControllerWidget.cpp
+    src/ui/widgets/TrophyWidget.cpp)
 
 # CMAKE_CURRENT_SOURCE_DIR, not CMAKE_SOURCE_DIR: the latter points at the repo root (the emulator's src).
 # Linking echo_core also puts the emulator's src on the include path, so emulator headers are included as "core/PlayStation.h" and so on.
 target_include_directories(Echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/thirdParty/pl_mpeg)
-target_link_libraries(Echo PRIVATE echo_core SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image)
+target_link_libraries(Echo PRIVATE echo_core SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image rcheevos CURL::libcurl)
 
 # Copy runtime assets and the emulator BIOS to the build directory next to the executable
 file(COPY data fonts icons shaders DESTINATION ${CMAKE_CURRENT_BINARY_DIR})

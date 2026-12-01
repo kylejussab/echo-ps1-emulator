@@ -16,7 +16,7 @@ public:
 	static constexpr float designHeight = 1080.0f;
 
 	// The dashboard's background. Game mode uses black instead (see setClearColor).
-	static constexpr SDL_FColor defaultClearColor{ 0.05f, 0.06f, 0.09f, 1.0f };
+	static constexpr SDL_FColor defaultClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 
 	// Handed out by beginFrame(). Everything that gets drawn goes through it.
 	class Frame {

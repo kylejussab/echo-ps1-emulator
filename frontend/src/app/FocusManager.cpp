@@ -137,9 +137,6 @@ void FocusManager::refresh(bool animate) {
 		}
 	}
 
-	// The callback can switch tabs, so it runs before the component rows are laid out
-	if (m_onChanged) m_onChanged();
-
 	// A component row's selected item only gets its border while the row has focus
 	for (int row = 0; row < RowCount; ++row) {
 		if (m_components[row]) m_components[row]->setFocused(row == m_row, animate);

@@ -50,6 +50,10 @@ public:
 	MemoryCard& getMemoryCard();
 
 
+    /// @brief Memory for the achievement runtime, with no side effects. See Bus::peekAchievementMemory.
+    uint32_t peekAchievementMemory(uint32_t address, uint8_t* destination, uint32_t byteCount) const { return bus.peekAchievementMemory(address, destination, byteCount); }
+
+
     /// @brief True once fast boot has reached the point where the BIOS would run its shell. Only ever true when fast boot is on.
     bool hasReachedShell() const { return cpu.hasReachedShell(); }
 

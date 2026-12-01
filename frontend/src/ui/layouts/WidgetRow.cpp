@@ -1,21 +1,43 @@
 #include "ui/layouts/WidgetRow.h"
 #include <algorithm>
 #include <limits>
+#include <cmath>
+
+namespace {
+
+constexpr float widgetY = 800.0f;
+constexpr float trophyWidgetX = 120.0f;         // where the trophy widget rests
+constexpr float trophyWidgetWidth = 410.0f;
+constexpr float trophyWidgetGoneX = -trophyWidgetWidth - 40.0f; // all the way off the left edge, with room to spare
+constexpr float controllerWidgetX = 565.0f;     // where the controller widget rests while the trophy widget is shown
+constexpr float slideSeconds = 0.25f;
+
+float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }
+
+float easeInOutCubic(float progress) { return progress < 0.5f ? 4.0f * progress * progress * progress : 1.0f - std::pow(-2.0f * progress + 2.0f, 3.0f) / 2.0f; }
+
+} // namespace
+
 
 void WidgetRow::build(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource) {
 	clear();
 	m_rasterScale = rasterScale;
+	m_trophyShown = true;
+	m_sliding = false;
+	m_trophyX = trophyWidgetX;
+	m_controllerX = controllerWidgetX;
 
 	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
 
-	// Placeholder (custom tiles will be made for these)
-	auto trophiesWidget = std::make_unique<Tile>(120.0f, 800.0f, 410.0f, 160.0f, SDL_FColor{0.0f, 0.0f, 0.0f, 0.8f});
-	trophiesWidget->setCornerRadius(16.0f);
-	m_trophiesTile = trophiesWidget.get();
-	m_tiles.push_back(std::move(trophiesWidget));
+	auto trophyWidget = std::make_unique<TrophyWidget>(trophyWidgetX, widgetY, trophyWidgetWidth, 160.0f, m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
+	trophyWidget->setBackgroundColor(SDL_FColor{0.0f, 0.0f, 0.0f, 0.8f})->setCornerRadius(16.0f);
+	trophyWidget->setRasterScale(m_rasterScale);
+	trophyWidget->build(m_renderer.device(), uploadCmd);
+	m_trophyWidget = trophyWidget.get();
+	m_trophiesTile = trophyWidget.get();
+	m_tiles.push_back(std::move(trophyWidget));
 
-	auto controllerWidget = std::make_unique<ControllerWidget>(565.0f, 800.0f, 160.0f, 160.0f,
-	                                                           m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
+	auto controllerWidget = std::make_unique<ControllerWidget>(controllerWidgetX, widgetY, 160.0f, 160.0f, m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
 	controllerWidget->setStatusSource(std::move(controllerStatusSource))
 	                ->setUpdateInterval(2.0f)
 	                ->setBackgroundColor(SDL_FColor{0.0f, 0.0f, 0.0f, 0.8f})
@@ -34,15 +56,18 @@ void WidgetRow::clear() {
 
 	m_tiles.clear();
 	m_trophiesTile = nullptr;
+	m_trophyWidget = nullptr;
 	m_controllerWidget = nullptr;
 }
 
 void WidgetRow::update(float deltaSeconds) {
+	updateSlide(deltaSeconds); // before the tiles, so their children follow in the same frame
 	for (auto& tile : m_tiles) tile->update(deltaSeconds);
 }
 
 
 bool WidgetRow::isAnimating() const {
+	if (m_sliding) return true;
 	for (const auto& tile : m_tiles) {
 		if (tile->isAnimating()) return true;
 	}
@@ -62,12 +87,17 @@ void WidgetRow::draw(Renderer::Frame& frame) {
 
 void WidgetRow::setRasterScale(float rasterScale) {
 	m_rasterScale = rasterScale;
-	if (!m_controllerWidget) return;
+	if (!m_trophyWidget && !m_controllerWidget) return;
 
-	// Only the controller widget has rasterized content. The trophies placeholder is a plain rectangle.
 	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
-	m_controllerWidget->setRasterScale(m_rasterScale);
-	m_controllerWidget->build(m_renderer.device(), uploadCmd);
+	if (m_trophyWidget) {
+		m_trophyWidget->setRasterScale(m_rasterScale);
+		m_trophyWidget->build(m_renderer.device(), uploadCmd);
+	}
+	if (m_controllerWidget) {
+		m_controllerWidget->setRasterScale(m_rasterScale);
+		m_controllerWidget->build(m_renderer.device(), uploadCmd);
+	}
 	SDL_SubmitGPUCommandBuffer(uploadCmd);
 }
 
@@ -83,4 +113,42 @@ void WidgetRow::setOpacity(float opacity) {
 
 void WidgetRow::requestControllerUpdate() {
 	if (m_controllerWidget) m_controllerWidget->requestUpdate();
+}
+
+
+void WidgetRow::setTrophySummary(const TrophySummary& summary) {
+	if (m_trophyWidget) m_trophyWidget->setSummary(summary);
+}
+
+void WidgetRow::setTrophyShown(bool shown, bool animate) {
+	if (!m_trophyWidget || !m_controllerWidget || shown == m_trophyShown) return;
+	m_trophyShown = shown;
+
+	m_trophyFromX = m_trophyX;
+	m_controllerFromX = m_controllerX;
+	m_trophyToX = shown ? trophyWidgetX : trophyWidgetGoneX;
+	m_controllerToX = shown ? controllerWidgetX : trophyWidgetX;
+
+	m_sliding = animate;
+	m_slideSeconds = animate ? 0.0f : slideSeconds;
+	applySlide();
+}
+
+
+void WidgetRow::updateSlide(float deltaSeconds) {
+	if (!m_sliding) return;
+
+	m_slideSeconds = std::min(m_slideSeconds + deltaSeconds, slideSeconds);
+	if (m_slideSeconds >= slideSeconds) m_sliding = false;
+	applySlide();
+}
+
+
+void WidgetRow::applySlide() {
+	const float progress = easeInOutCubic(m_slideSeconds / slideSeconds);
+	m_trophyX = interpolate(m_trophyFromX, m_trophyToX, progress);
+	m_controllerX = interpolate(m_controllerFromX, m_controllerToX, progress);
+
+	m_trophyWidget->setPosition(m_trophyX, widgetY);
+	m_controllerWidget->setPosition(m_controllerX, widgetY);
 }

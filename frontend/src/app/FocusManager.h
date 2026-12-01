@@ -1,8 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <functional>
-#include <utility>
 #include "input/ControllerInput.h"
 #include "ui/layouts/FocusableRow.h"
 #include "ui/tiles/Tile.h"
@@ -28,8 +26,6 @@ public:
 	// Moving out of `from` into a row of tiles lands on `tile`, instead of the one closest in x
 	void setLeaveTarget(Row from, Tile* tile);
 
-	// Called after focus changes, once the tiles have been updated
-	void setOnChanged(std::function<void()> callback) { m_onChanged = std::move(callback); }
 
 	void navigate(NavInput nav);
 	void focusRow(Row row, bool animate = true);
@@ -59,5 +55,4 @@ private:
 	bool m_enabled[RowCount] = { true, false, true, true }; // Nav, Collection, Games, Widgets
 	Tile* m_leaveTarget[RowCount] = {};
 	Row m_row = RowGames;
-	std::function<void()> m_onChanged;
 };

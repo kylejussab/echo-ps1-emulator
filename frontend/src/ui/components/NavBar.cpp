@@ -19,7 +19,7 @@ void NavBar::build(float rasterScale) {
 
 	m_recentlyPlayedTab = makeTab(100.0f, 60.0f, "Recently Played", fontSemiBold, uploadCmd);
 	m_collectionTab = makeTab(410.0f, 60.0f, "Your Collection", fontRegular, uploadCmd);
-	m_searchIcon = makeIcon(1675.0f, 80.0f, "icons/search.svg", uploadCmd);
+	m_settingsIcon = makeIcon(1675.0f, 80.0f, "icons/settings.svg", uploadCmd);
 	m_trophiesIcon = makeIcon(1765.0f, 80.0f, "icons/trophy.svg", uploadCmd);
 
 	SDL_SubmitGPUCommandBuffer(uploadCmd);
@@ -31,7 +31,7 @@ void NavBar::clear() {
 	m_tiles.clear();
 	m_recentlyPlayedTab = nullptr;
 	m_collectionTab = nullptr;
-	m_searchIcon = nullptr;
+	m_settingsIcon = nullptr;
 	m_trophiesIcon = nullptr;
 }
 
@@ -90,7 +90,7 @@ std::optional<Tab> NavBar::tabOf(const Tile* tile) const {
 
 Tile* NavBar::recentlyPlayedTab() const { return m_recentlyPlayedTab; }
 Tile* NavBar::collectionTab() const { return m_collectionTab; }
-Tile* NavBar::searchIcon() const { return m_searchIcon; }
+Tile* NavBar::settingsIcon() const { return m_settingsIcon; }
 Tile* NavBar::trophiesIcon() const { return m_trophiesIcon; }
 
 

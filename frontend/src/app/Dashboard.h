@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include "app/FocusManager.h"
@@ -33,13 +34,14 @@ public:
 		enum class Type {
 			OpenOptions, // open the options menu on `tile`
 			ResumeGame,  // the game that is paused behind the dashboard was picked: go back to it
-			StartGame    // the picked game's tile has grown. Fade to black, then call finishLaunch() and start the game described below.
+			StartGame,   // the picked game's tile has grown. Fade to black, then call finishLaunch() and start the game described below.
+			OpenTrophies // a trophy icon was picked: show the trophy screen. From the widget, gameId is the game it was showing.
 		};
 
 		Type type = Type::OpenOptions;
 		GameTile* tile = nullptr;               // OpenOptions
 		std::string cuePath;                    // StartGame: the disc to start
-		std::string gameId;                     //            the game it belongs to
+		std::string gameId;                     // StartGame: the game it belongs to. OpenTrophies: the game the trophy widget was showing (empty from the nav bar's icon).
 		std::string gameName;
 		std::vector<std::string> discCuePaths;  //            every disc of the game, in order
 		bool holdSplash = false;   // StartGame: don't fade. The tile stays up until App calls finishLaunch() (fast boot)
@@ -54,7 +56,8 @@ public:
 
 	// Makes the tiles, from what the library holds now. Call once the renderer is up, after the play history was applied to the library.
 	// controllerStatusSource is where the controller widget gets its data on every refresh.
-	void create(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource);
+	// trophySummarySource gives the trophy widget a game's trophy counts, or nothing when the game has no trophy list on disk.
+	void create(float rasterScale, std::function<std::vector<ControllerStatus>()> controllerStatusSource, std::function<std::optional<TrophySummary>(const std::string& gameId)> trophySummarySource);
 
 	// Releases every tile (and so every GPU texture). Has to happen before the renderer shuts down.
 	void release();
@@ -74,10 +77,13 @@ public:
 	// A controller was plugged in or removed, or the players were renumbered
 	void controllersChanged() { m_widgetRow.requestControllerUpdate(); }
 
+	// The trophy files may have changed (a game was played, trophies synced): the widget reads its game's again on the next update
+	void refreshTrophies() { m_trophiesStale = true; }
+
 	// Selects Recently Played and its first game, the way the dashboard is when you come back from a game
 	void landOnGame();
 
-	// What a button does here. Back does nothing; Select starts the selected game (or goes back to it, if it is the paused one).
+	// What a button does here. Back on the settings or trophies icon goes to the games; Select on a tab shows it, and on a game starts it (or goes back to it, if it is the paused one).
 	void handleNav(NavInput nav);
 
 	// Starts the launch animation: the tile grows to the middle of the screen. When it is big enough a StartGame request goes out.
@@ -99,7 +105,7 @@ public:
 	const char* animatingComponent() const;
 
 	// The widgets refresh themselves on a clock, and the saves menu is not here: this is only the dashboard's own timers
-	float secondsUntilWake() const { return m_widgetRow.secondsUntilWake(); }
+	float secondsUntilWake() const;
 
 	// Makes the background the one of this game right away, with no fade. For when the screen is black, so coming back to the dashboard
 	// doesn't show the old background changing.
@@ -115,12 +121,22 @@ private:
 	void setActiveTab(Tab tab);
 	void applyTabVisibility();
 	void updateLaunch(float deltaSeconds);
+	void updateTrophyWidget(const GameInfo* featuredGame);
 	void send(const Request& request) const;
 
 	Renderer& m_renderer;
 	const GameLibrary& m_library;
 	const GameSession& m_session;
 	std::function<void(const Request&)> m_onRequest;
+
+	std::function<std::optional<TrophySummary>(const std::string&)> m_trophySummarySource;
+	std::string m_trophyWidgetGameId;  // the game the trophy widget was last set for
+	bool m_trophiesStale = true;       // look at the file again even if the game is the same
+	bool m_trophyEvaluated = false;    // the first look has happened (it doesn't animate)
+	bool m_trophyWidgetShown = true;   // the game that was landed on has a trophy list
+	std::string m_trophyLandingId;     // the game the selection is on
+	bool m_trophyWaiting = false;      // the selection moved and hasn't stayed long enough yet
+	Uint64 m_trophyLandAtNs = 0;       // wall clock, so the wait doesn't depend on how many frames were drawn
 
 	float m_rasterScale = 1.0f;
 

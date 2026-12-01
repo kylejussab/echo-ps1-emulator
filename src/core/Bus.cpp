@@ -727,6 +727,26 @@ void Bus::advanceClock(int cycles) {
 };
 
 
+uint32_t Bus::peekAchievementMemory(uint32_t address, uint8_t* destination, uint32_t byteCount) const {
+    constexpr uint32_t SCRATCHPAD_START = 0x200000;
+    const uint64_t endAddress = static_cast<uint64_t>(address) + byteCount;
+
+    if (byteCount == 0) return 0;
+
+    if (endAddress <= Hardware::RAM_SIZE) {
+        std::memcpy(destination, &ram[address], byteCount);
+        return byteCount;
+    }
+
+    if (address >= SCRATCHPAD_START && endAddress <= SCRATCHPAD_START + sizeof(scratchpad)) {
+        std::memcpy(destination, &scratchpad[address - SCRATCHPAD_START], byteCount);
+        return byteCount;
+    }
+
+    return 0;
+}
+
+
 uint32_t Bus::readBusRegisterNarrow(uint32_t address, uint32_t laneMask) {
     uint32_t shift = (address & 3) * 8;
     return (read32(address & ~3u) >> shift) & laneMask;

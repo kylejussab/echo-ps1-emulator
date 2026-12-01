@@ -12,6 +12,9 @@ public:
 	// Text-specific setters (call these first in a chain)
 	TextTile* setText(const std::string& text);
 	TextTile* setFont(const std::string& fontPath, int size);
+
+	// White unless set. It tints the text when it is drawn, so it doesn't need building again.
+	TextTile* setTextColor(SDL_FColor textColor) { m_textColor = textColor; return this; }
     
 
 	void build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) override;
@@ -33,8 +36,13 @@ public:
 	// Longest the text may be, in design units. Anything longer is cut with an ellipsis. 0 means no limit.
 	TextTile* setMaxWidth(float maxWidth);
 
+	// Breaks the text into lines no wider than this, in design units, and the tile grows downward. Left aligned. 0 means one line (the default).
+	// Don't combine it with setMaxWidth(): that cuts a single line short instead.
+	TextTile* setWrapWidth(float wrapWidth) { m_wrapWidth = wrapWidth; return this; }
+
 private:
 	float m_maxWidth = 0.0f;
+	float m_wrapWidth = 0.0f;
 	float m_minWidth = 0.0f;
 
 	std::string m_text;
@@ -51,6 +59,8 @@ private:
 
     void releaseTexture();
 	SDL_GPUDevice* m_device = nullptr;
+
+	SDL_FColor m_textColor{ 1.0f, 1.0f, 1.0f, 1.0f };
 
 	float m_opacity = 1.0f;
 	float m_targetOpacity = 1.0f;

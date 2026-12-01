@@ -11,6 +11,7 @@
 #include "core/PlayStation.h"
 
 class ControllerInput;
+class Achievements;
 
 // The game that is loaded, if there is one: the console, its sound, its memory card, and the time played.
 //
@@ -76,6 +77,9 @@ public:
 	// Once true it stays true until the next start().
 	bool firstFrameReady() const { return m_firstPictureShown; }
 
+
+	void setAchievements(Achievements* achievements) { m_achievements = achievements; }
+
 private:
 	// Adds the time played since the last commit to the saved total, by reporting it through the callback
 	void commitPlaytime();
@@ -101,4 +105,6 @@ private:
 
 	bool m_firstPictureShown = false;
 	bool m_waitForHandOff = false; // fast boot: the BIOS runs first, and what it shows doesn't count
+
+	Achievements* m_achievements = nullptr; // not owned: the app has it
 };

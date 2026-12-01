@@ -18,6 +18,10 @@ public:
 	int64_t timePlayedSeconds(const std::string& gameId) const;
 	int64_t addTimePlayedSeconds(const std::string& gameId, int64_t seconds); // returns the new total
 
+	// The RetroAchievements game a library game is linked to, 0 while that isn't known (the game hasn't been loaded with a RetroAchievements login yet)
+	uint32_t retroAchievementsGameId(const std::string& gameId) const;
+	void setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId);
+
 private:
 	Preferences m_store{ "userdata.cfg" };
 };

@@ -1,6 +1,7 @@
 #include "app/GameSession.h"
 #include <algorithm>
 #include <iostream>
+#include "achievements/Achievements.h"
 #include "core/Constants.h"
 #include "input/ControllerInput.h"
 #include "savedata/MemoryCardFormat.h"
@@ -10,8 +11,7 @@ static constexpr double playtimeAutosaveSeconds = 60.0;
 static constexpr double cardSaveDelaySeconds = 2.0; // how long after a game first writes to its memory card the card is saved to disk
 
 
-bool GameSession::start(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths,
-						const EnhancementSettings& enhancements) {
+bool GameSession::start(const std::string& cuePath, const std::string& gameId, const std::string& gameName, const std::vector<std::string>& discCuePaths, const EnhancementSettings& enhancements) {
 	if (m_console) return false; // one game at a time
 
 	const char* basePath = SDL_GetBasePath();
@@ -43,6 +43,9 @@ bool GameSession::start(const std::string& cuePath, const std::string& gameId, c
 	m_pendingPlaySeconds = 0.0;
 	m_firstPictureShown = false;
 	m_waitForHandOff = enhancements.fastBoot;
+
+	if (m_achievements) m_achievements->loadGame(*m_console, cuePath, gameId);
+
 	return true;
 }
 
@@ -50,6 +53,8 @@ bool GameSession::start(const std::string& cuePath, const std::string& gameId, c
 void GameSession::stop() {
 	commitPlaytime();
 	commitSaves();
+
+	if (m_achievements) m_achievements->unloadGame();
 
 	m_audio.close();
 	m_console.reset();
@@ -82,6 +87,8 @@ void GameSession::runFrame(float deltaSeconds, double elapsedSeconds) {
 	SDL_UpdateGamepads();
 
 	m_console->runFrame(); // may throw EmulatorFatalError
+
+	if (m_achievements) m_achievements->doFrame();
 
 	if (!m_firstPictureShown && (!m_waitForHandOff || m_console->hasReachedShell()) && m_console->displayShowsPicture()) {
 		m_firstPictureShown = true;

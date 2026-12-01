@@ -26,10 +26,14 @@
 #include "app/OptionsMenu.h"
 #include "input/GuideButton.h"
 #include "ui/components/ScreenFade.h"
+#include "achievements/Achievements.h"
 #include "app/BootIntro.h"
 #include "app/FrameScheduler.h"
 #include "app/GameSession.h"
 #include "core/EnhancementSettings.h"
+#include "ui/components/NotificationCenter.h"
+#include "ui/screens/TrophyScreen.h"
+#include "ui/screens/GameTrophyScreen.h"
 
 
 class App {
@@ -47,7 +51,9 @@ class App {
             Dashboard, // the dashboard. A paused game may be loaded behind it: runFrame() isn't called and its audio is paused.
             Game,      // the game owns the screen and the emulator runs every frame (the control center can be open over it, with the console frozen)
             Crash,      // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
-            Boot // A custom screen to show on startup
+            Boot, // A custom screen to show on startup
+            Trophies, // The list of every game's trophies. A game may be loaded behind it, paused, like behind the dashboard.
+            GameTrophies // One game's trophies, opened from that list. The list stays loaded behind it.
         };
 
         // SDL and SDL_ttf. Keep this the first member: members are destroyed in reverse order, so it goes last, after everything that uses SDL.
@@ -119,6 +125,7 @@ class App {
 
         SaveStore m_saveStore; // where each game's memory card lives on disk. The session loads and saves the card; the saves menu edits it.
         GameSession m_session{ m_saveStore }; // the loaded game: the console, its audio, its memory card and its play time. Not loaded until a game is started.
+        Achievements m_achievements;
 
         // The dashboard: the tabs, the games, the widgets and the background, with what the controller does there and the launch animation.
         // It never starts or stops a game; what it needs the app to do (open the options menu, go back to the paused game, start a game)
@@ -131,6 +138,32 @@ class App {
 		void showCrashScreen(const std::string& message);
 		void leaveCrashScreen();
 
+        // The trophy screen. It is reached from the control center's Trophies icon and from the dashboard's trophy icons, and Circle goes back to the dashboard.
+        // (Later it has to remember where it was opened from.)
+        TrophyScreen m_trophyScreen{ m_renderer, m_library };
+        GameTrophyScreen m_gameTrophyScreen{ m_renderer, m_library };
+        bool onTrophyScreen() const { return m_screen == Screen::Trophies || m_screen == Screen::GameTrophies; }
+        void openGameTrophies(uint32_t retroAchievementsId); // from the list, behind a fade. Circle comes back to the list.
+        void downloadMissingBadges();
+        void stepTrophies(float deltaSeconds);
+        void openTrophyScreen();   // behind a fade. A running game is paused first, like with the PS button's hold.
+        void showTrophies();
+        void leaveTrophyScreen();
+
+        bool hasTrophyFile(uint32_t retroAchievementsId);
+        std::optional<TrophySummary> trophySummaryOf(const std::string& gameId); // for the dashboard's trophy widget: nothing when the game has no trophy file
+        void openControlCenterTrophies();           // the control center's Trophies icon: the loaded game's trophies, or the list when there are none
+        void openTrophiesOfGame(uint32_t retroAchievementsId); // behind a fade. From the dashboard, a running game or the list.
+        void showGameTrophies(uint32_t retroAchievementsId);
+
+        // Where one game's trophies were opened from, which is where Circle goes back to
+        enum class GameTrophiesOrigin {
+            List,      // the trophy list, which is still loaded behind it
+            Dashboard, // the options menu. The list was never opened.
+            Game       // the control center over the running game: Circle resumes it
+        };
+        GameTrophiesOrigin m_gameTrophiesOrigin = GameTrophiesOrigin::List;
+
 
         // The options menu a game tile opens, with its Manage Saves sub menu. It owns the menus and what they do; what it needs the app
         // to do (play a disc, close the game) comes back through onOptionsMenuRequest(). Its tiles are made in buildUI().
@@ -140,6 +173,12 @@ class App {
 
 		// A fade to black and back. When the screen is fully black its callback runs; that is where the real switch happens.
 		ScreenFade m_fade;
+
+        // The cards at the top right of the screen. Anything can post to it: m_notifications.post({ iconPath, text }).
+		NotificationCenter m_notifications{ m_renderer };
+        
+        void postTrophyNotification(const Trophy& trophy);
+        void postAchievementsNotice(AchievementsNotice notice);
 
         // The window title shows the game's name only while the game is on screen
         void updateWindowTitle();

@@ -32,7 +32,8 @@ public:
 			GoHome,     // the Home icon was picked. The overlay stays open: the app decides what that means and closes it.
 			SwitchDisc, // start disc `discIndex` of the loaded game
 			SwitchGame, // close the loaded game and start `game`
-			Quit        // quit Echo
+			Quit,       // quit Echo
+			OpenTrophies // the Trophies icon was picked. The overlay stays open: the app decides what that means and closes it.
 		};
 
 		Type type = Type::Closed;

@@ -34,3 +34,6 @@ ps1-unit-tester/generated/
 
 # Boot sequence
 frontend/data/boot/*.mpg
+
+# RA Local Achievement Account
+frontend/src/achievements/*.local.h

@@ -121,9 +121,12 @@ public:
     uint32_t getCDROMDelaySize() const { return memoryControlRegisters[6]; }
 
 
-    //EXPERIMENT
+    /// @brief Copies bytes out of main RAM or the scratchpad with no side effects, for the achievement runtime, which reads memory every frame. Addresses are RetroAchievements' PlayStation map: 0x000000-0x1FFFFF is main RAM, 0x200000-0x2003FF is the scratchpad.
+    /// @return The number of bytes copied, or 0 if the range isn't entirely inside one of those regions.
+    uint32_t peekAchievementMemory(uint32_t address, uint8_t* destination, uint32_t byteCount) const;
+
+    
     auto getTotalFrames() const { return totalFrames; }
-    //EXPERIMENT
 
 private:
     GPU gpu;

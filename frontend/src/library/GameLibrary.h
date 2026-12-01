@@ -35,6 +35,18 @@ public:
 
 	void setTimePlayedSeconds(const std::string& id, int64_t seconds) { m_games.at(id).timePlayedSeconds = seconds; }
 
+	// The library game that RetroAchievements identified as `retroAchievementsId`. nullptr when none is linked to it (the game hasn't been
+	// loaded with a RetroAchievements login yet, or it isn't in the library any more).
+	const GameInfo* findByRetroAchievementsId(uint32_t retroAchievementsId) const {
+		if (retroAchievementsId == 0) return nullptr;
+		for (const auto& entry : m_games) {
+			if (entry.second.retroAchievementsId == retroAchievementsId) return &entry.second;
+		}
+		return nullptr;
+	}
+
+	void setRetroAchievementsId(const std::string& id, uint32_t retroAchievementsId) { m_games.at(id).retroAchievementsId = retroAchievementsId; }
+
 private:
 	GameDatabase m_database;
 	std::string m_folder;

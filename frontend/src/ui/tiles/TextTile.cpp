@@ -63,7 +63,9 @@ void TextTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd){
 	// 2. Fit the text to the maximum width (if one is set), then measure in pixels and convert back to design units
 	std::string displayText = m_text;
 
-	if (m_maxWidth > 0.0f) {
+	const int wrapPixels = m_wrapWidth > 0.0f ? std::max(static_cast<int>(m_wrapWidth * m_rasterScale), 1) : 0;
+
+	if (m_maxWidth > 0.0f && wrapPixels == 0) {
 		const int maximumPixelWidth = static_cast<int>(m_maxWidth * m_rasterScale);
 
 		int fullWidth = 0;
@@ -92,8 +94,11 @@ void TextTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd){
 	}
 
 	int texW = 0, texH = 0;
-	if (!TTF_GetStringSize(font, displayText.c_str(), displayText.length(), &texW, &texH)) {
-		std::cout << "TTF_GetStringSize failed: " << SDL_GetError() << std::endl;
+	const bool measured = wrapPixels > 0
+		? TTF_GetStringSizeWrapped(font, displayText.c_str(), displayText.length(), wrapPixels, &texW, &texH)
+		: TTF_GetStringSize(font, displayText.c_str(), displayText.length(), &texW, &texH);
+	if (!measured) {
+		std::cout << "Measuring the text failed: " << SDL_GetError() << std::endl;
 		TTF_CloseFont(font);
 		return;
 	}
@@ -104,7 +109,9 @@ void TextTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd){
 
 	// 3. Render CPU surface (the font isn't needed after this)
 	SDL_Color textColor = { 255, 255, 255, 255 };
-	SDL_Surface* rawTextSurface = TTF_RenderText_Blended(font, displayText.c_str(), displayText.length(), textColor);
+	SDL_Surface* rawTextSurface = wrapPixels > 0
+		? TTF_RenderText_Blended_Wrapped(font, displayText.c_str(), displayText.length(), textColor, wrapPixels)
+		: TTF_RenderText_Blended(font, displayText.c_str(), displayText.length(), textColor);
 	TTF_CloseFont(font);
 	if (!rawTextSurface) {
 		std::cout << "TTF_RenderText_Blended failed: " << SDL_GetError() << std::endl;
@@ -196,7 +203,7 @@ void TextTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPa
 
 
 	struct TintUniforms { float tint[4]; float opacity; float pad[3]; };
-	TintUniforms fragUniforms{ { 1.0f, 1.0f, 1.0f, 1.0f }, m_opacity, {} };
+	TintUniforms fragUniforms{ { m_textColor.r, m_textColor.g, m_textColor.b, m_textColor.a }, m_opacity, {} };
 	SDL_PushGPUFragmentUniformData(cmdBuffer, 0, &fragUniforms, sizeof(fragUniforms));
 
 

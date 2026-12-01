@@ -14,4 +14,5 @@ struct GameInfo {
 	std::vector<DiscInfo> discs;   // one entry per disc, sorted by disc number. Always at least one.
 	std::optional<int64_t> lastPlayed; // Unix time (seconds) of the last launch, empty if never played
 	int64_t timePlayedSeconds = 0; // total time spent actively in the game
+	uint32_t retroAchievementsId = 0; // the game's id on RetroAchievements, 0 until it has been identified (see PlayHistory::setRetroAchievementsGameId)
 };

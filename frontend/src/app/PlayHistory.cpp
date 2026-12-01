@@ -6,6 +6,7 @@ void PlayHistory::apply() {
 	for (const std::string& id : m_library.allGames()) {
 		if (const std::optional<int64_t> lastPlayed = m_userData.lastPlayed(id)) m_library.setLastPlayed(id, *lastPlayed);
 		m_library.setTimePlayedSeconds(id, m_userData.timePlayedSeconds(id));
+		m_library.setRetroAchievementsId(id, m_userData.retroAchievementsGameId(id));
 	}
 }
 
@@ -29,4 +30,13 @@ void PlayHistory::addPlayTime(const std::string& gameId, int64_t seconds) {
 
 	m_library.setTimePlayedSeconds(gameId, total);
 	if (m_onPlayTime) m_onPlayTime(gameId, total);
+}
+
+void PlayHistory::setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId) {
+	m_library.setRetroAchievementsId(gameId, retroAchievementsId); // the trophy screen finds the game through this, whether or not the saved link changed
+
+	if (m_userData.retroAchievementsGameId(gameId) == retroAchievementsId) return;
+
+	m_userData.setRetroAchievementsGameId(gameId, retroAchievementsId);
+	m_userData.save();
 }

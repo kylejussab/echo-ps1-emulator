@@ -3,6 +3,7 @@
 namespace {
 const std::string lastPlayedKeyPrefix = "lastPlayed.";
 const std::string timePlayedKeyPrefix = "playtime.";
+const std::string retroAchievementsKeyPrefix = "raGameId.";
 }
 
 bool UserData::load() { return m_store.load(); }
@@ -26,4 +27,12 @@ int64_t UserData::addTimePlayedSeconds(const std::string& gameId, int64_t second
 	const int64_t total = timePlayedSeconds(gameId) + seconds;
 	m_store.setInt(timePlayedKeyPrefix + gameId, total);
 	return total;
+}
+
+uint32_t UserData::retroAchievementsGameId(const std::string& gameId) const {
+	return static_cast<uint32_t>(m_store.getInt(retroAchievementsKeyPrefix + gameId, 0));
+}
+
+void UserData::setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId) {
+	m_store.setInt(retroAchievementsKeyPrefix + gameId, retroAchievementsId);
 }
