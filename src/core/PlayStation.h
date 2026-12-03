@@ -60,6 +60,10 @@ public:
     /// @brief Whether the display is on and shows something other than black. Call after runFrame().
     bool displayShowsPicture() { return bus.getGPU().displayShowsPicture(); }
 
+    
+    /// @brief The frame rate of the video mode the game is currently using (about 59.82 NTSC, 49.76 PAL). Call after runFrame(), the host should pace on this instead of a fixed 60.
+    double getFramesPerSecond();
+
 private:
     // Emulated Hardware
     Bus bus;

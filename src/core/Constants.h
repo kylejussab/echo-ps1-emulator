@@ -83,6 +83,13 @@ namespace Hardware {
     constexpr int DISPLAY_OFFSET_NTSC_V1 = 16; // Baseline scanlines for NTSC vertical blanking
     constexpr int OVERSCAN_CROP_240P = 12; // Standard crop for progressive scan games
     constexpr int OVERSCAN_CROP_480I = 24; // Standard crop for interlaced menus/BIOS
+    constexpr int DISPLAY_OFFSET_PAL_V1 = 35;  // 0x23, first visible line of a PAL frame
+	constexpr int OVERSCAN_CROP_256P = 0;      // PAL progressive: a PAL TV shows ~288 lines, so the 256-line picture is not cropped
+	constexpr int OVERSCAN_CROP_512I = 0;      // PAL interlaced: same reasoning
+
+	// Lines a 4:3 screen shows from top to bottom, used to work out how tall a row is on screen
+	constexpr int VISIBLE_LINES_NTSC = 240;
+	constexpr int VISIBLE_LINES_PAL = 288;
 
     // CD-ROM Drive Mechanics & Timing
 

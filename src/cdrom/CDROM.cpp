@@ -961,16 +961,23 @@ void CDROM::runCommand(uint8_t command) {
                 break;
             }
             uint8_t subCommand = parameterQueue.front(); parameterQueue.pop();
-            /// @todo (unimplemented): the report is vC0 (94h,09h,19h,C0h), which has no 22h-25h; those answer INT5(stat|1, 10h) like every unknown sub. Missing: 05h SCEx counters, 21h drive switches (bit0 POS0, bit1 DOOR), 25h decoder chip, the 00h-04h/10h-18h motor/lens tests, 50h/51h, 60h, 71h-76h. A vC2 console (97h,01h,10h,C2h) would add 22h "for U/C" and the chip strings.
+            /// @todo (unimplemented): the report is vC0 (94h,09h,19h,C0h), which has no 22h-25h; those answer INT5(stat|1, 10h) like every unknown sub. Missing: 21h drive switches (bit0 POS0, bit1 DOOR), 25h decoder chip, the 00h-03h/10h-18h motor/lens tests, 50h/51h, 60h, 71h-76h. A vC2 console (97h,01h,10h,C2h) would add 22h "for U/C" and the chip strings.
             if (subCommand == 0x20 && parameterQueue.empty()) {
                 queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x94, 0x09, 0x19, 0xC0});
             }
             else if (subCommand == 0x20) { // 20h takes no further parameters
                 queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x20});
             }
+            else if (subCommand == 0x04) { // Reset SCEx counters, the counters aren't modelled yet
+				queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
+			}
+            else if (subCommand == 0x05) { // Get SCEx counters: the head is never in the Lead-In, so a stock drive has seen no SCEx strings
+				queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {0x00, 0x00});
+			}
             else {
-                queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x10});
-            }
+				std::cout << "CDROM: unimplemented Test subfunction 0x" << std::hex << static_cast<int>(subCommand) << std::dec << "\n";
+				queueInterrupt(0x05, Hardware::DELAY_CDROM_ACK, {static_cast<uint8_t>(defaultHardwareStatus | 0x01), 0x10});
+			}
             break;
         }
         case 0x1A: { // GetID (Get Disc Identification and Authenticate)
@@ -980,8 +987,9 @@ void CDROM::runCommand(uint8_t command) {
 			}
             else {
                 queueInterrupt(0x03, Hardware::DELAY_CDROM_ACK, {defaultHardwareStatus});
-                /// @todo (unimplemented): only "licensed Mode2 disc, SCEA" is produced. Missing: Audio disc INT5(0Ah,90h,...), unlicensed discs INT5(0Ah,80h,...), SCEE/SCEI regions, door-open/spin-up INT5(...,80h), and stat bit 3 (IdError) mirroring the denied flag. Disc::Track::type is available for the audio case.
-                queueInterrupt(0x02, Hardware::DELAY_CDROM_GETID_SECOND_RESPONSE, {0x02, 0x00, 0x20, 0x00, 'S', 'C', 'E', 'A'});
+                /// @todo (unimplemented): only "licensed Mode2 disc" is produced. Missing: Audio disc INT5(0Ah,90h,...), unlicensed discs INT5(0Ah,80h,...), door-open/spin-up INT5(...,80h), and stat bit 3 (IdError) mirroring the denied flag. Disc::Track::type is available for the audio case.
+                // Region free on purpose: the region reported is the console's, not the disc's, so every disc passes the BIOS check.
+                queueInterrupt(0x02, Hardware::DELAY_CDROM_GETID_SECOND_RESPONSE, {0x02, 0x00, 0x20, 0x00, 'S', 'C', 'E', consoleRegionLetter});
             }
             break;
         }

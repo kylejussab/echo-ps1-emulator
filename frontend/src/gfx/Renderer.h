@@ -24,7 +24,7 @@ public:
 			// Draws the tile if it's visible, switching the clip and pipeline as needed
 			void draw(Tile& tile);
 
-			// Draws the emulator's picture. Never clipped to the content area.
+			// Draws the emulator's picture, scaled to fill the whole window instead of the 16:9 area. Never clipped to the content area.
 			void draw(GameView& view);
 
 			

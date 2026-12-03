@@ -9,6 +9,7 @@
 #include "app/GameAudio.h"
 #include "app/SaveStore.h"
 #include "core/PlayStation.h"
+#include "app/FrameRateCounter.h"
 
 class ControllerInput;
 class Achievements;
@@ -78,9 +79,19 @@ public:
 	bool firstFrameReady() const { return m_firstPictureShown; }
 
 
+	// Emulator FPS: how fast the console is really running, over the last second. 0 before the first second has passed.
+	double emulatorFramesPerSecond() const { return m_emulatorFrameRate.ticksPerSecond(); }
+
+	
+	// The rate the emulated console should run at: ~59.82 for NTSC, ~49.76 for PAL. 0 when nothing is loaded.
+	double consoleFramesPerSecond() const { return m_console ? m_console->getFramesPerSecond() : 0.0; }
+
+
 	void setAchievements(Achievements* achievements) { m_achievements = achievements; }
 
 private:
+	FrameRateCounter m_emulatorFrameRate;
+
 	// Adds the time played since the last commit to the saved total, by reporting it through the callback
 	void commitPlaytime();
 

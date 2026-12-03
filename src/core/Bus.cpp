@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <iomanip>
@@ -43,6 +44,25 @@ bool Bus::loadBIOS(const std::string& filepath) {
     }
     file.read(reinterpret_cast<char*>(bios.data()), bios.size());
     file.close();
+
+    // The console's region is the last letter of the BIOS version string ("System ROM Version 2.2 12/04/95 A"): A = America, E = Europe, J = Japan.
+    static constexpr char VERSION_MARKER[] = "System ROM Version";
+    char regionLetter = 'A'; // used when the string isn't found
+    const auto marker = std::find_end(bios.begin(), bios.end(), VERSION_MARKER, VERSION_MARKER + sizeof(VERSION_MARKER) - 1);
+    if (marker != bios.end()) {
+        auto stringEnd = std::find(marker, bios.end(), uint8_t{0});
+        while (stringEnd != marker && (*(stringEnd - 1) == ' ' || *(stringEnd - 1) == '\r' || *(stringEnd - 1) == '\n')) --stringEnd;
+        if (stringEnd != marker) {
+            switch (*(stringEnd - 1)) {
+                case 'E': regionLetter = 'E'; break;
+                case 'J': regionLetter = 'I'; break; // Japan is SCEI
+                default: break;
+            }
+        }
+    }
+    cdrom.setConsoleRegion(regionLetter);
+    std::cout << "BIOS region: SCE" << regionLetter << "\n";
+    
     return true;
 }
 

@@ -10,10 +10,6 @@ namespace {
 	// The texture is sized for the largest internal resolution, so one texture serves both native and upscaled frames
 	constexpr int bufferWidth = Hardware::VRAM_WIDTH * EnhancementSettings::maximumInternalResolutionScale;
 	constexpr int bufferHeight = Hardware::VRAM_HEIGHT * EnhancementSettings::maximumInternalResolutionScale;
-
-	// The emulator describes where the picture goes in a 640x480 (4:3) space. The dashboard's design space is 1920x1080,
-	// so the picture is scaled to fill the design height and centered, which leaves black bars left and right.
-	constexpr float outputWidth = 640.0f;
 }
 
 
@@ -64,7 +60,7 @@ void GameView::upload(const DisplayFrame& frame) {
 	const int width = std::min(frame.sourceWidth, frameWidth - sourceX);
 	const int height = std::min(frame.sourceHeight, frameHeight - sourceY);
 
-	if (width <= 0 || height <= 0) return;
+	if (width <= 0 || height <= 0 || frame.destinationHeight <= 0) return;
 
 	SDL_GPUDevice* device = m_renderer.device();
 	Uint8* mapped = static_cast<Uint8*>(SDL_MapGPUTransferBuffer(device, m_transferBuffer, true));
@@ -130,18 +126,8 @@ void GameView::upload(const DisplayFrame& frame) {
 	SDL_EndGPUCopyPass(copyPass);
 	SDL_SubmitGPUCommandBuffer(cmd);
 
-	// VideoOutput centers the cropped picture inside 640x480 with black bars above and below it.
-	// Here it is scaled until the picture itself fills the full design height, the same scale in both directions so nothing stretches.
-	const float scale = Renderer::designHeight / static_cast<float>(frame.destinationHeight);
-	const float left = (Renderer::designWidth - outputWidth * scale) * 0.5f + frame.destinationX * scale;
-	const float top = 0.0f;
-	const float right = left + frame.destinationWidth * scale;
-	const float bottom = Renderer::designHeight;
-
-	m_rect[0] = left / Renderer::designWidth * 2.0f - 1.0f;
-	m_rect[1] = 1.0f - top / Renderer::designHeight * 2.0f;
-	m_rect[2] = right / Renderer::designWidth * 2.0f - 1.0f;
-	m_rect[3] = 1.0f - bottom / Renderer::designHeight * 2.0f;
+	m_destinationWidth = static_cast<float>(frame.destinationWidth);
+	m_destinationHeight = static_cast<float>(frame.destinationHeight);
 
 	m_pictureIsUpscaled = frame.resolutionScale > 1;
 
@@ -157,8 +143,15 @@ void GameView::upload(const DisplayFrame& frame) {
 }
 
 
-void GameView::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
+void GameView::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, float windowWidth, float windowHeight) {
 	if (!m_hasPicture || !m_texture || !m_renderer.gamePipeline() || !m_renderer.pixelSampler()) return;
+
+	// Same scale in both directions so nothing stretches: the picture fills the window's height, or its width if the window is narrower than the picture
+	const float scale = std::min(windowHeight / m_destinationHeight, windowWidth / m_destinationWidth);
+	const float pictureWidth = m_destinationWidth * scale;
+	const float pictureHeight = m_destinationHeight * scale;
+	const float left = (windowWidth - pictureWidth) * 0.5f;
+	const float top = (windowHeight - pictureHeight) * 0.5f;
 
 	SDL_BindGPUGraphicsPipeline(pass, m_renderer.gamePipeline());
 
@@ -166,7 +159,10 @@ void GameView::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
 		float rect[4];
 		float uvRect[4];
 	} uniforms;
-	std::memcpy(uniforms.rect, m_rect, sizeof(uniforms.rect));
+	uniforms.rect[0] = left / windowWidth * 2.0f - 1.0f;
+	uniforms.rect[1] = 1.0f - top / windowHeight * 2.0f;
+	uniforms.rect[2] = (left + pictureWidth) / windowWidth * 2.0f - 1.0f;
+	uniforms.rect[3] = 1.0f - (top + pictureHeight) / windowHeight * 2.0f;
 	std::memcpy(uniforms.uvRect, m_uvRect, sizeof(uniforms.uvRect));
 	SDL_PushGPUVertexUniformData(cmd, 0, &uniforms, sizeof(uniforms));
 

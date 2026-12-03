@@ -42,6 +42,7 @@ bool GameSession::start(const std::string& cuePath, const std::string& gameId, c
 	m_discCuePaths = discCuePaths;
 	m_pendingPlaySeconds = 0.0;
 	m_firstPictureShown = false;
+	m_emulatorFrameRate.reset();
 	m_waitForHandOff = enhancements.fastBoot;
 
 	if (m_achievements) m_achievements->loadGame(*m_console, cuePath, gameId);
@@ -87,6 +88,7 @@ void GameSession::runFrame(float deltaSeconds, double elapsedSeconds) {
 	SDL_UpdateGamepads();
 
 	m_console->runFrame(); // may throw EmulatorFatalError
+	m_emulatorFrameRate.tick();
 
 	if (m_achievements) m_achievements->doFrame();
 
@@ -106,9 +108,10 @@ void GameSession::runFrame(float deltaSeconds, double elapsedSeconds) {
 
 
 void GameSession::paceFrame(Uint64 frameStartMs) {
-	if (m_audio.isOpen()) return;
+	if (m_audio.isOpen() || !m_console) return;
 
-	const Uint64 frameBudgetMs = Hardware::MILLISECONDS_PER_FRAME;
+	// 1000 / 59.82 for NTSC games, 1000 / 49.76 for PAL games
+	const Uint64 frameBudgetMs = static_cast<Uint64>(1000.0 / m_console->getFramesPerSecond());
 	const Uint64 elapsedMs = SDL_GetTicks() - frameStartMs;
 	if (elapsedMs < frameBudgetMs) {
 		SDL_Delay(static_cast<Uint32>(frameBudgetMs - elapsedMs));

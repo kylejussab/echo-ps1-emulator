@@ -313,7 +313,7 @@ void handleEvent(const rc_client_event_t* event, rc_client_t* client) {
 
     switch (event->type) {
         case RC_CLIENT_EVENT_ACHIEVEMENT_TRIGGERED: {
-			std::cout << "RetroAchievements: *** ACHIEVEMENT TRIGGERED: " << event->achievement->title << " - " << event->achievement->description;
+			std::cout << "RetroAchievements: Achievement Triggered: " << event->achievement->title << " - " << event->achievement->description;
 			if (DRY_RUN) std::cout << "  [dry run: NOT sent to RetroAchievements]";
 			std::cout << std::endl;
 

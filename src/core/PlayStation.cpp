@@ -45,3 +45,9 @@ DisplayFrame PlayStation::getDisplayFrame() {
 MemoryCard& PlayStation::getMemoryCard() {
 	return bus.getSIO0().getMemoryCard();
 }
+
+
+double PlayStation::getFramesPerSecond() {
+    const int cyclesPerFrame = bus.getGPU().isPalMode() ? Hardware::CYCLES_PER_FRAME_PAL : Hardware::CYCLES_PER_FRAME;
+    return Hardware::CPU_CLOCK_SPEED_HERTZ / cyclesPerFrame;
+}

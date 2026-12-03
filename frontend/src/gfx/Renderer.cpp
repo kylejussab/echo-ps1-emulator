@@ -302,7 +302,10 @@ void Renderer::Frame::draw(GameView& view) {
 		SDL_SetGPUScissor(m_pass, &m_fullScissor);
 	}
 
-	view.draw(m_cmd, m_pass);
+	// The picture is placed in the whole window, so it can fill the height and cover the bars of the 16:9 area
+	SDL_SetGPUViewport(m_pass, &m_windowViewport);
+	view.draw(m_cmd, m_pass, m_windowWidth, m_windowHeight);
+	SDL_SetGPUViewport(m_pass, &m_designViewport);
 }
 
 void Renderer::Frame::draw(BootIntro& intro) {

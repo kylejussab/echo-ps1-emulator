@@ -93,6 +93,10 @@ public:
     /// @brief Sets the drive to the state the BIOS shell leaves it in after its boot-time disc check: all interrupts enabled (1Fh) and double speed. Used by fast boot, which skips the shell.
     void applyPostShellState();
 
+
+    /// @brief Sets the region letter GetID reports: 'A' (SCEA), 'E' (SCEE) or 'I' (SCEI). Set from the BIOS so every disc passes its region check.
+    void setConsoleRegion(char regionLetter) { consoleRegionLetter = regionLetter; }
+
 private:
     struct PendingInterrupt {
         uint64_t dueCycle;                       // absolute time (currentCycle) the response is ready; it is delivered once the previous INT is acknowledged
@@ -133,6 +137,7 @@ private:
 
     // Drive & Media State
     Disc compactDisc;
+    uint8_t consoleRegionLetter = 'A';
     bool isReading = false;
     bool hasSectorInBuffer = false;
     bool motorOn = true;        // stat bit 1; Stop clears it, MotorOn / Init / reads and seeks set it

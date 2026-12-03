@@ -17,6 +17,11 @@
 #include "ui/screens/TrophyScreenCommon.h"
 #include "ui/tiles/TextTile.h"
 
+
+//DEBUG
+#include <cstdio>
+//DEBUG
+
 using namespace layout;
 namespace fs = std::filesystem;
 
@@ -316,6 +321,14 @@ const char* App::animatingComponent() const {
 
 
 void App::frameDrawn() {
+	//m_displayFrameRate.tick();
+
+	//DEBUG
+	if (m_displayFrameRate.tick() && m_screen == Screen::Game) {
+		std::printf("Echo: emulator %.2f fps (console %.2f), displayed %.2f fps\n", m_session.emulatorFramesPerSecond(), m_session.consoleFramesPerSecond(), m_displayFrameRate.ticksPerSecond());
+	}
+	//DEBUG
+
 	m_drewFrame = true;
 }
 
@@ -777,6 +790,7 @@ void App::showDashboard(bool landOnGame) {
 
 // The game takes the screen. The console is already running (it was just started, or it was paused behind the dashboard).
 void App::showGame() {
+	m_displayFrameRate.reset();
 	m_screen = Screen::Game;
 	m_renderer.setClearColor(gameClearColor);
 	updateWindowTitle();

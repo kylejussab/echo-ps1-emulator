@@ -34,6 +34,7 @@
 #include "ui/components/NotificationCenter.h"
 #include "ui/screens/TrophyScreen.h"
 #include "ui/screens/GameTrophyScreen.h"
+#include "app/FrameRateCounter.h"
 
 
 class App {
@@ -44,7 +45,12 @@ class App {
         bool initialize();
         void run();
 
+    	// Echo FPS: how many frames Echo drew over the last second. 0 before the first second has passed.
+	    double displayedFramesPerSecond() const { return m_displayFrameRate.ticksPerSecond(); }
+
     private:
+	    FrameRateCounter m_displayFrameRate; // how often Echo really draws a frame
+
         // Which screen owns the display. Whether a game is loaded is a separate question (m_session.isLoaded()), and so is whether a launch is
         // running (m_dashboard.isLaunching()): a game can be loaded behind the dashboard, paused, and the launch animation plays on the dashboard.
         enum class Screen {

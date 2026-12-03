@@ -24,8 +24,9 @@ public:
 	// Copies what it needs out of the frame, so the frame's pixel pointer isn't kept.
 	void upload(const DisplayFrame& frame);
 
-	// Draws the last uploaded picture. Called through Renderer::Frame::draw(GameView&).
-	void draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass);
+	// Draws the last uploaded picture, scaled to fit inside a window of the given size (in design units) and centered in it.
+	// Called through Renderer::Frame::draw(GameView&).
+	void draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, float windowWidth, float windowHeight);
 
 private:
 	Renderer& m_renderer;
@@ -34,6 +35,8 @@ private:
 
 	bool m_hasPicture = false;
 	bool m_pictureIsUpscaled = false;
-	float m_rect[4] = {};    // left, top, right, bottom in clip space
 	float m_uvRect[4] = {};  // u0, v0, u1, v1
+
+	float m_destinationWidth = 0.0f;   // the picture's shape from the emulator, only its proportions matter
+	float m_destinationHeight = 0.0f;
 };
