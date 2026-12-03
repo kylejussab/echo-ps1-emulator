@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include "ui/layouts/Layout.h"
 
@@ -16,6 +17,8 @@ constexpr float launchEndSize = Renderer::designHeight; // the tile ends up a sq
 constexpr float launchFadeStartFraction = 0.4f; // how far through the grow the black fade begins (1.0 = only after it lands)
 
 constexpr float trophyLandSeconds = 0.4f; // how long the selection has to stay on a game before its trophies are looked at
+
+constexpr float ambientFadeSeconds = 0.3f;
 
 float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }
 
@@ -48,6 +51,7 @@ void Dashboard::create(float rasterScale, std::function<std::vector<ControllerSt
 	m_trophySummarySource = std::move(trophySummarySource);
 
 	m_background = std::make_unique<GameBackground>(m_renderer.device(), m_renderer.rectanglePipeline(), m_renderer.imagePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
+	m_ambient = std::make_unique<AmbientBackground>(m_renderer.device(), m_renderer.rectanglePipeline(), m_renderer.imagePipeline(), m_renderer.sampler());
 	m_background->setCreditFont(fontItalic, 20);
 	m_background->setRasterScale(m_rasterScale);
 
@@ -82,6 +86,7 @@ void Dashboard::release() {
 	m_collectionGrid.clear();
 	m_recentlyPlayedRow.clear();
 	m_emptyState.clear();
+	m_ambient.reset();
 	m_background.reset();
 }
 
@@ -320,7 +325,21 @@ void Dashboard::update(float deltaSeconds) {
 
 	const GameInfo* featuredGame = m_recentlyPlayedRow.selectedGame();
 	m_background->setGame(featuredGame ? featuredGame->id : std::string(), gameFolderOf(featuredGame));
+	// The background and the launch dim layer cover the whole window, bars included
+	const SDL_FPoint windowSize = m_renderer.windowSizeInDesignUnits();
+	m_background->setWindowSize(windowSize.x, windowSize.y);
+	m_launchDim.setPosition(0.0f, 0.0f)->setSize(windowSize.x, windowSize.y);
 	m_background->update(deltaSeconds);
+	const float ambientTarget = m_background->wantsAmbient() ? 1.0f : 0.0f;
+	const float ambientStep = deltaSeconds / ambientFadeSeconds;
+	m_ambientAmount = ambientTarget > m_ambientAmount ? std::min(m_ambientAmount + ambientStep, ambientTarget) : std::max(m_ambientAmount - ambientStep, ambientTarget);
+
+	// Always there on the Collection tab; on Recently Played only as far as the game's own background leaves room
+	const float recentOpacity = m_tabs.opacity(Tab::RecentlyPlayed);
+	m_ambient->setVisibility((1.0f - recentOpacity) + recentOpacity * m_ambientAmount);
+	m_ambient->setWindowSize(windowSize.x, windowSize.y);
+	m_ambient->update(deltaSeconds);
+
 
 	// The trophy widget follows the featured game
 	updateTrophyWidget(featuredGame);
@@ -340,7 +359,8 @@ void Dashboard::update(float deltaSeconds) {
 
 
 void Dashboard::draw(Renderer::Frame& frame) {
-	frame.draw(*m_background);
+	frame.drawInWindow(*m_ambient);
+	frame.drawInWindow(*m_background);
 	m_navBar.draw(frame);
 	m_widgetRow.draw(frame);
 	m_collectionGrid.draw(frame);
@@ -352,7 +372,7 @@ void Dashboard::draw(Renderer::Frame& frame) {
 void Dashboard::drawLaunch(Renderer::Frame& frame) {
 	if (!isLaunching()) return;
 
-	frame.draw(m_launchDim);
+	frame.drawInWindow(m_launchDim);
 	frame.draw(*m_launchTile); // on top of the dim layer, so it isn't dimmed itself
 }
 
@@ -421,6 +441,7 @@ void Dashboard::updateTrophyWidget(const GameInfo* featuredGame) {
 // The widgets refresh themselves on a clock, and so does the wait for the selection to land on a game
 float Dashboard::secondsUntilWake() const {
 	float wake = m_widgetRow.secondsUntilWake();
+	wake = std::min(wake, m_ambient->secondsUntilWake());
 
 	if (m_trophyWaiting) {
 		const Uint64 now = SDL_GetTicksNS();
@@ -428,4 +449,20 @@ float Dashboard::secondsUntilWake() const {
 		wake = std::min(wake, remaining);
 	}
 	return wake;
+}
+
+
+void Dashboard::updateAmbient(float deltaSeconds) {
+	const SDL_FPoint windowSize = m_renderer.windowSizeInDesignUnits();
+	m_ambient->setVisibility(1.0f);
+	m_ambient->setWindowSize(windowSize.x, windowSize.y);
+	m_ambient->update(deltaSeconds);
+}
+
+void Dashboard::drawAmbient(Renderer::Frame& frame) {
+	frame.drawInWindow(*m_ambient);
+}
+
+float Dashboard::ambientSecondsUntilWake() const {
+	return m_ambient ? m_ambient->secondsUntilWake() : std::numeric_limits<float>::infinity();
 }

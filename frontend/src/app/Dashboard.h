@@ -10,6 +10,7 @@
 #include "gfx/Renderer.h"
 #include "input/ControllerInput.h"
 #include "library/GameLibrary.h"
+#include "ui/components/AmbientBackground.h"
 #include "ui/components/GameBackground.h"
 #include "ui/components/NavBar.h"
 #include "ui/components/TabFader.h"
@@ -117,6 +118,11 @@ public:
 
 	void snapBackgroundTo(const std::string& gameId, const std::string& cuePath);
 
+	// The orbs behind the dashboard. The trophy screens sit on the same ones, so the orbs carry on from one screen to the next.
+	void updateAmbient(float deltaSeconds); // shown fully
+	void drawAmbient(Renderer::Frame& frame);
+	float ambientSecondsUntilWake() const;
+
 private:
 	void setActiveTab(Tab tab);
 	void applyTabVisibility();
@@ -128,6 +134,9 @@ private:
 	const GameLibrary& m_library;
 	const GameSession& m_session;
 	std::function<void(const Request&)> m_onRequest;
+
+	std::unique_ptr<AmbientBackground> m_ambient;
+float m_ambientAmount = 1.0f; // how much of the orbs the current game's background leaves showing, eased
 
 	std::function<std::optional<TrophySummary>(const std::string&)> m_trophySummarySource;
 	std::string m_trophyWidgetGameId;  // the game the trophy widget was last set for

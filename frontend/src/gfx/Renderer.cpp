@@ -198,6 +198,30 @@ float Renderer::computeRasterScale() const {
 	return std::min(pixelW / designWidth, pixelH / designHeight);
 }
 
+SDL_FPoint Renderer::windowSizeInDesignUnits() const {
+	int pixelW = 0, pixelH = 0;
+	SDL_GetWindowSizeInPixels(m_window, &pixelW, &pixelH);
+
+	const float pixelsPerUnit = std::min(pixelW / designWidth, pixelH / designHeight);
+	if (pixelsPerUnit <= 0.0f) return SDL_FPoint{ designWidth, designHeight };
+	return SDL_FPoint{ pixelW / pixelsPerUnit, pixelH / pixelsPerUnit };
+}
+
+void Renderer::Frame::drawInWindow(Tile& tile) {
+	if (!tile.isVisible()) return;
+
+	// Never clipped to the content area: it covers the bars too
+	if (m_contentScissorActive) {
+		m_contentScissorActive = false;
+		SDL_SetGPUScissor(m_pass, &m_fullScissor);
+	}
+
+	SDL_SetGPUViewport(m_pass, &m_windowViewport);
+	SDL_BindGPUGraphicsPipeline(m_pass, m_rectanglePipeline);
+	tile.Draw(m_cmd, m_pass, m_pixelsPerUnit, m_windowWidth, m_windowHeight);
+	SDL_SetGPUViewport(m_pass, &m_designViewport); // everything after this is in the 16:9 area again
+}
+
 bool Renderer::beginFrame(Frame& frame, float contentClipTop) {
 	SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
 	SDL_GPUTexture* swapchainTexture = nullptr;
@@ -234,6 +258,10 @@ bool Renderer::beginFrame(Frame& frame, float contentClipTop) {
 	frame.m_pass = pass;
 	frame.m_rectanglePipeline = m_rectanglePipeline;
 	frame.m_pixelsPerUnit = pixelsPerUnit;
+	frame.m_designViewport = viewport;
+	frame.m_windowViewport = SDL_GPUViewport{ 0.0f, 0.0f, static_cast<float>(swapchainWidth), static_cast<float>(swapchainHeight), 0.0f, 1.0f };
+	frame.m_windowWidth = static_cast<float>(swapchainWidth) / pixelsPerUnit;
+	frame.m_windowHeight = static_cast<float>(swapchainHeight) / pixelsPerUnit;
 	frame.m_fullScissor = SDL_Rect{ 0, 0, static_cast<int>(swapchainWidth), static_cast<int>(swapchainHeight) };
 	frame.m_contentScissor = SDL_Rect{ 0, contentClipTopPixels, static_cast<int>(swapchainWidth), static_cast<int>(swapchainHeight) - contentClipTopPixels };
 	return true;

@@ -7,13 +7,13 @@ using namespace layout;
 
 namespace {
 
-constexpr size_t maxRecentlyPlayed = 7;
+constexpr size_t maxRecentlyPlayed = 9;
 constexpr float tileSize = 125.0f;
-constexpr float featuredTileSize = 215.0f; // selected tile only
+constexpr float featuredTileSize = 245.0f; // selected tile only
 constexpr float tileGap = 30.0f;
 
-constexpr float featuredTitleX = 370.0f;
-constexpr float featuredTitleY = 350.0f;
+constexpr float featuredTitleX = 337.0f;
+constexpr float featuredTitleY = 330.0f;
 constexpr int featuredTitleFontSize = 32;
 
 constexpr float titleFadeOutSeconds = 0.08f; // quick, so it clears out of the way
@@ -26,6 +26,19 @@ constexpr float playtimeIconSize = 18.0f;
 constexpr int suspendedFontSize = 18;
 constexpr float suspendedGapX = 28.0f; // between the end of the title and the tile
 constexpr const char* suspendedLabel = "Ready to resume";
+
+
+constexpr float playtimeIconY = 47.5f; // below featuredTitleY
+constexpr float playtimeTextX = 30.0f; // from the icon's left edge to the text's
+constexpr float playtimeTextY = 45.0f;
+
+// Region badge: same look as the trophy screen's, scaled down to the play time's font size
+constexpr float regionBadgeGap = playtimeTextX - playtimeIconSize; // badge to icon = icon to text
+constexpr float regionBadgePaddingSide = 12.0f;
+constexpr float regionBadgePaddingVertical = 2.0f;
+constexpr float regionBadgeCornerRadius = 5.0f;
+constexpr SDL_FColor regionBadgeColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+constexpr SDL_FColor regionBadgeTextColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 
 std::string formatTimePlayed(int64_t totalSeconds) {
 	const int64_t totalMinutes = totalSeconds / 60;
@@ -96,6 +109,19 @@ void RecentlyPlayedRow::build(const GameLibrary& library, float rasterScale) {
 	              ->build(device, uploadCmd);
 	m_playtimeText->setOpacity(0.5f);
 
+	m_regionBadge = std::make_unique<TextTile>(featuredTitleX, featuredTitleY, m_renderer.textPipeline(), m_renderer.sampler());
+	m_regionBadge->setRasterScale(m_rasterScale);
+	m_regionBadge->setTextColor(regionBadgeTextColor);
+	m_regionBadge->setText("NTSC-U/C") // placeholder, replaced as soon as there is a region to show
+	             ->setFont(fontSemiBold, playtimeFontSize)
+	             ->setPadding(regionBadgePaddingSide, regionBadgePaddingSide, regionBadgePaddingVertical, regionBadgePaddingVertical)
+	             ->setBackgroundColor(regionBadgeColor)
+	             ->setCornerRadius(regionBadgeCornerRadius)
+	             ->setInteractable(false)
+	             ->build(device, uploadCmd);
+	m_regionBadge->setOpacity(0.0f); // hidden until the featured game has a known region
+
+
 	m_suspendedText = std::make_unique<TextTile>(featuredTitleX, featuredTitleY, m_renderer.textPipeline(), m_renderer.sampler());
 	m_suspendedText->setRasterScale(m_rasterScale);
 	m_suspendedText->setText(suspendedLabel)
@@ -121,6 +147,8 @@ void RecentlyPlayedRow::clear() {
 	m_featuredTitle.reset();
 	m_playtimeText.reset();
 	m_playtimeShownText.clear();
+	m_regionBadge.reset();
+	m_regionShownText.clear();
 	m_playtimeIcon.reset();
 	m_suspendedText.reset();
 	m_tiles.clear();
@@ -135,12 +163,17 @@ void RecentlyPlayedRow::update(float deltaSeconds) {
 	if (m_featuredTitle) m_featuredTitle->update(deltaSeconds);
 	if (m_playtimeIcon && m_playtimeText) m_playtimeIcon->setDrawOpacity(m_playtimeText->getOpacity());
 	if (m_playtimeText) m_playtimeText->update(deltaSeconds);
+	if (m_regionBadge) {
+		m_regionBadge->setDrawOpacity(m_regionBadge->getOpacity()); // the white box fades with its text, like the clock icon does
+		m_regionBadge->update(deltaSeconds);
+	}
 	if (m_suspendedText) m_suspendedText->update(deltaSeconds);
 }
 
 void RecentlyPlayedRow::draw(Renderer::Frame& frame) {
 	for (auto& tile : m_tiles) frame.draw(*tile);
 	if (m_featuredTitle) frame.draw(*m_featuredTitle);
+	if (m_regionBadge) frame.draw(*m_regionBadge);
 	if (m_playtimeIcon) frame.draw(*m_playtimeIcon);
 	if (m_playtimeText) frame.draw(*m_playtimeText);
 	if (m_suspendedText) frame.draw(*m_suspendedText);
@@ -167,6 +200,11 @@ void RecentlyPlayedRow::setRasterScale(float rasterScale) {
 	if (m_suspendedText) {
 		m_suspendedText->setRasterScale(m_rasterScale);
 		m_suspendedText->build(m_renderer.device(), uploadCmd);
+	}
+
+	if (m_regionBadge) {
+		m_regionBadge->setRasterScale(m_rasterScale);
+		m_regionBadge->build(m_renderer.device(), uploadCmd);
 	}
 
 	SDL_SubmitGPUCommandBuffer(uploadCmd);
@@ -267,13 +305,31 @@ void RecentlyPlayedRow::updateFeaturedTitle() {
 		m_playtimeShownText = playtime;
 	}
 
-	m_playtimeIcon->setPosition(featuredTitleX, featuredTitleY + 47.5f)->setDrawOpacity(0.5f);
-	m_playtimeText->setPosition(featuredTitleX + 30.0f, featuredTitleY + 45.0f)->setDrawOpacity(0.5f);
+	// The badge follows the same rule as the play time: its text only changes while it is invisible
+	const std::string regionText = regionLabel(m_tiles[m_titleShownIndex]->getRegion());
+	if (regionText != m_regionShownText && m_regionBadge->getOpacity() <= 0.0f) {
+		if (!regionText.empty()) { // an unknown region has no badge, so there is nothing to rebuild
+			SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
+			m_regionBadge->setText(regionText)->build(m_renderer.device(), uploadCmd);
+			SDL_SubmitGPUCommandBuffer(uploadCmd);
+		}
+		m_regionShownText = regionText;
+	}
+
+	// Left to right: region badge, clock icon, play time. Without a badge the icon is back where it was.
+	const bool hasRegion = !m_regionShownText.empty();
+	const float iconX = hasRegion ? featuredTitleX + m_regionBadge->getWidth() + regionBadgeGap : featuredTitleX;
+	const float iconCenterY = featuredTitleY + playtimeIconY + playtimeIconSize / 2.0f;
+
+	m_regionBadge->setPosition(featuredTitleX, iconCenterY - m_regionBadge->getHeight() / 2.0f);
+	m_playtimeIcon->setPosition(iconX, featuredTitleY + playtimeIconY)->setDrawOpacity(0.5f);
+	m_playtimeText->setPosition(iconX + playtimeTextX, featuredTitleY + playtimeTextY)->setDrawOpacity(0.5f);
 
 	const FeaturedTargets want = featuredTargets();
 	const bool showTitle = want.showTitle;
 	const bool showPlaytime = want.showPlaytime;
 	m_playtimeText->fadeTo(showPlaytime ? 1.0f : 0.0f, showPlaytime ? titleFadeInSeconds : titleFadeOutSeconds);
+	m_regionBadge->fadeTo(want.showRegion ? 1.0f : 0.0f, want.showRegion ? titleFadeInSeconds : titleFadeOutSeconds);
 
 	m_featuredTitle->fadeTo(showTitle ? 1.0f : 0.0f, showTitle ? titleFadeInSeconds : titleFadeOutSeconds);
 
@@ -298,6 +354,8 @@ RecentlyPlayedRow::FeaturedTargets RecentlyPlayedRow::featuredTargets() const {
 	want.playtime = formatTimePlayed(m_tiles[m_titleShownIndex]->getTimePlayedSeconds());
 
 	want.showPlaytime = want.showTitle && !want.playtime.empty() && want.playtime == m_playtimeShownText;
+	want.region = regionLabel(m_tiles[m_titleShownIndex]->getRegion());
+	want.showRegion = want.showTitle && !want.region.empty() && want.region == m_regionShownText;
 	want.showSuspended = want.showTitle && m_isSuspended;
 	return want;
 }
@@ -314,13 +372,15 @@ bool RecentlyPlayedRow::isAnimating() const {
 	if (m_titleShownIndex != m_selectedIndex) return true;
 	const FeaturedTargets want = featuredTargets();
 	if (!want.playtime.empty() && want.playtime != m_playtimeShownText) return true;
+	if (want.region != m_regionShownText) return true;
 
 	// A fade that is running...
-	if (m_featuredTitle->isAnimating() || m_playtimeText->isAnimating() || m_suspendedText->isAnimating()) return true;
+	if (m_featuredTitle->isAnimating() || m_playtimeText->isAnimating() || m_suspendedText->isAnimating() || m_regionBadge->isAnimating()) return true;
 
 	// ...and one that hasn't started yet, because what it should be heading for changed since the last update()
 	if (m_featuredTitle->getOpacity() != (want.showTitle ? 1.0f : 0.0f)) return true;
 	if (m_playtimeText->getOpacity() != (want.showPlaytime ? 1.0f : 0.0f)) return true;
+	if (m_regionBadge->getOpacity() != (want.showRegion ? 1.0f : 0.0f)) return true;
 	if (m_suspendedText->getOpacity() != (want.showSuspended ? 1.0f : 0.0f)) return true;
 
 	return false;

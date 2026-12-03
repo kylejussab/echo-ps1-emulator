@@ -37,5 +37,9 @@ void ScreenFade::update(float deltaSeconds) {
 
 
 void ScreenFade::draw(Renderer::Frame& frame) {
-	if (m_phase != Phase::None) frame.draw(m_overlay);
+	if (m_phase == Phase::None) return;
+
+	// The black covers the whole window, bars included. The frame knows how big that is this frame.
+	m_overlay.setPosition(0.0f, 0.0f)->setSize(frame.windowWidth(), frame.windowHeight());
+	frame.drawInWindow(m_overlay);
 }

@@ -36,9 +36,7 @@ static const ItemInfo itemInfos[] = {
 
 static float smoothstep(float t) { return t * t * (3.0f - 2.0f * t); }
 
-ControlCenter::ControlCenter()
-	: m_dim(0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.0f, 0.0f, 0.0f, dimAlpha })
-{
+ControlCenter::ControlCenter() : m_dim(0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.0f, 0.0f, 0.0f, dimAlpha }), m_barExtension(0.0f, 0.0f, 0.0f, 0.0f, SDL_FColor{ 0.0f, 0.0f, 0.0f, barMaxAlpha }) {
 	applyVisuals();
 }
 
@@ -251,6 +249,7 @@ void ControlCenter::applyVisuals() {
 	const float shown = smoothstep(m_progress);
 
 	m_dim.setDrawOpacity(shown);
+	m_barExtension.setDrawOpacity(shown);
 	if (m_bar) m_bar->setDrawOpacity(shown);
 	if (m_switcherArt) m_switcherArt->setDrawOpacity(shown);
 
@@ -266,8 +265,24 @@ void ControlCenter::applyVisuals() {
 void ControlCenter::draw(Renderer::Frame& frame) {
 	if (m_progress <= 0.0f) return;
 
-	frame.draw(m_dim);
-	if (m_bar) frame.draw(*m_bar);
+	// The dim and the bar cover the whole window, bars included. The icons and labels stay in the 16:9 area, which sits in the middle of it.
+	const float windowWidth = frame.windowWidth();
+	const float windowHeight = frame.windowHeight();
+	const float offsetY = (windowHeight - Renderer::designHeight) / 2.0f; // the size of one bar at the top or bottom, 0 when there are none
+
+	m_dim.setPosition(0.0f, 0.0f)->setSize(windowWidth, windowHeight);
+	frame.drawInWindow(m_dim);
+
+	// The gradient keeps its place and height relative to the icons: it ends where the 16:9 area ends, and a solid strip of the colour it
+	// ends on carries on down to the bottom of the window.
+	if (m_bar) {
+		m_bar->setPosition(0.0f, offsetY + Renderer::designHeight - barHeight)->setSize(windowWidth, barHeight);
+		frame.drawInWindow(*m_bar);
+	}
+	if (offsetY > 0.0f) {
+		m_barExtension.setPosition(0.0f, offsetY + Renderer::designHeight)->setSize(windowWidth, offsetY);
+		frame.drawInWindow(m_barExtension);
+	}
 
 	for (Entry& entry : m_entries) {
 		if (!entry.visible) continue;

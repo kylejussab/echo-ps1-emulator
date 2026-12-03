@@ -10,16 +10,12 @@
 #include "ui/screens/TrophyScreenCommon.h"
 #include "ui/tiles/GameTile.h"
 
+
 using namespace layout;
 using namespace trophyscreen;
 namespace fs = std::filesystem;
 
 namespace {
-
-// Every position and size below is in design units, taken from the 1920x1080 mockup.
-// Row numbers are relative to the row's top left corner, which is also the corner of the selection outline.
-
-constexpr float headerTitleX = 84.0f;
 
 // A row
 constexpr float coverX = 28.0f;
@@ -40,35 +36,33 @@ constexpr float badgeCornerRadius = 6.0f;
 constexpr SDL_FColor badgeColor{ 1.0f, 1.0f, 1.0f, 1.0f };
 constexpr SDL_FColor badgeTextColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 
-// GameInfo has no region yet, so every game is NTSC for now
-constexpr const char* defaultRegion = "NTSC";
-
-constexpr float percentRight = 1158.0f; // the number ends here and the bar is under it
 constexpr float percentCenterY = 81.0f;
 constexpr int percentFontSize = 46;
 
-constexpr float barX = 1034.0f;
 constexpr float barY = 121.0f;
 constexpr float barWidth = 124.0f;
 constexpr float barHeight = 3.0f;
 constexpr SDL_FColor barTrackColor{ 0.33f, 0.33f, 0.35f, 1.0f };
 
-constexpr float platinumX = 920.0f;
 constexpr float platinumY = 60.0f;
 constexpr float platinumWidth = 58.0f;
 constexpr float platinumHeight = 58.0f;
 
-constexpr float countIconX[3] = { 1208.0f, 1357.0f, 1506.0f };  // gold, silver, bronze
-constexpr float countTextX[3] = { 1272.0f, 1421.0f, 1570.0f };
 constexpr float countIconY = 70.0f;
 constexpr float countIconWidth = 48.0f;
 constexpr float countIconHeight = 48.0f;
 constexpr float countTextCenterY = 102.0f;
 constexpr int countFontSize = 26;
 
+constexpr float countIconToTextGap = 16.0f;  // a trophy icon to its number (your old 1272 - 1208 - 48)
+
 constexpr const char* emptyMessageText = "No trophies yet. Play a game and they'll show up here.";
 constexpr int emptyMessageFontSize = 28;
 constexpr float emptyMessageY = 480.0f;
+
+constexpr int initialRows = 7;            // built before the screen shows: the ones on screen, plus a couple
+constexpr int rowsAheadOfSelection = 7;   // always built this far ahead of the selection, so scrolling never outruns the building
+constexpr Uint64 buildBudgetNs = 4000000; // what the rest may use each frame: 4 ms
 
 
 std::string lowercase(std::string text) {
@@ -91,7 +85,7 @@ void TrophyScreen::open(const std::string& username, float rasterScale) {
 	m_rasterScale = rasterScale;
 
 	readRows(username);
-	m_scroller.reset(static_cast<int>(m_rows.size()), rowHeight);
+	m_scroller.reset(static_cast<int>(m_rows.size()), rowHeight, rowHeight, Renderer::designHeight - edgeY - listTop);
 	createTiles();
 	rasterize();
 }
@@ -100,6 +94,7 @@ void TrophyScreen::open(const std::string& username, float rasterScale) {
 void TrophyScreen::clear() {
 	if (m_renderer.device() && (m_headerTitle || !m_rows.empty())) SDL_WaitForGPUIdle(m_renderer.device());
 
+	m_builtRows = 0;m_builtRows = 0;m_builtRows = 0;m_builtRows = 0;m_builtRows = 0;
 	m_rows.clear();
 	m_selector.reset();
 	m_headerTitle.reset();
@@ -131,11 +126,11 @@ void TrophyScreen::readRows(const std::string& username) {
 		Row row;
 		row.retroAchievementsId = static_cast<uint32_t>(std::strtoull(stem.c_str(), nullptr, 10));
 
+		const GameInfo* game = m_library.findByRetroAchievementsId(row.retroAchievementsId);
+		if (game) row.region = game->region;
+
 		row.title = trophies.title();
-		if (row.title.empty()) {
-			const GameInfo* game = m_library.findByRetroAchievementsId(row.retroAchievementsId);
-			row.title = game ? game->name : stem;
-		}
+		if (row.title.empty()) row.title = game ? game->name : stem;
 
 		for (const auto& entry : trophies.trophies()) {
 			const TrophyRecord& trophy = entry.second;
@@ -185,16 +180,10 @@ void TrophyScreen::createTiles() {
 	const int totals[4] = { platinum, gold, silver, bronze };
 	const TrophyTier tiers[4] = { TrophyTier::Platinum, TrophyTier::Gold, TrophyTier::Silver, TrophyTier::Bronze };
 
-	m_headerTitle = makeText(m_renderer, "Trophies", fontSemiBold, headerTitleFontSize, scale, false);
+	m_headerTitle = makeText(m_renderer, "Trophies", fontRegular, headingFontSize, scale, false);
 	for (int index = 0; index < 4; ++index) {
-		if (index == 0){
-			m_headerIcons[index] = makeTrophyIcon(m_renderer, platinumWidth, platinumHeight, trophyTierColor(tiers[index]), scale, false, true);
-		}
-		else {
-			m_headerIcons[index] = makeTrophyIcon(m_renderer, headerIconWidth, headerIconHeight, trophyTierColor(tiers[index]), scale, false);
-		}
-		
-		m_headerTotals[index] = makeText(m_renderer, std::to_string(totals[index]), fontRegular, headerTotalFontSize, scale, false);
+		m_headerIcons[index] = makeTrophyIcon(m_renderer, headerIconWidth, headerIconHeight, trophyTierColor(tiers[index]), scale, false, index == 0);
+		m_headerTotals[index] = makeText(m_renderer, std::to_string(totals[index]), fontRegular, headingFontSize, scale, false);
 	}
 
 	if (m_rows.empty()) {
@@ -226,11 +215,13 @@ void TrophyScreen::createTiles() {
 		row.titleText = makeText(m_renderer, row.title, fontRegular, titleFontSize, scale, true);
 		row.titleText->setMaxWidth(titleMaxWidth);
 
-		row.regionBadge = makeText(m_renderer, defaultRegion, fontSemiBold, badgeFontSize, scale, true);
-		row.regionBadge->setTextColor(badgeTextColor);
-		row.regionBadge->setPadding(badgePaddingSide, badgePaddingSide, badgePaddingVertical, badgePaddingVertical)
-			->setBackgroundColor(badgeColor)
-			->setCornerRadius(badgeCornerRadius);
+		if (row.region != Region::Unknown) {
+			row.regionBadge = makeText(m_renderer, regionLabel(row.region), fontSemiBold, badgeFontSize, scale, true);
+			row.regionBadge->setTextColor(badgeTextColor);
+			row.regionBadge->setPadding(badgePaddingSide, badgePaddingSide, badgePaddingVertical, badgePaddingVertical)
+				->setBackgroundColor(badgeColor)
+				->setCornerRadius(badgeCornerRadius);
+		}
 
 		row.percentText = makeText(m_renderer, std::to_string(row.percent) + "%", fontRegular, percentFontSize, scale, true);
 
@@ -258,35 +249,62 @@ void TrophyScreen::createTiles() {
 }
 
 
-void TrophyScreen::forEachTile(const std::function<void(Tile&)>& visit) {
+void TrophyScreen::forEachHeaderTile(const std::function<void(Tile&)>& visit) {
 	if (m_headerTitle) visit(*m_headerTitle);
 	for (auto& icon : m_headerIcons) if (icon) visit(*icon);
 	for (auto& total : m_headerTotals) if (total) visit(*total);
 	if (m_emptyMessage) visit(*m_emptyMessage);
-
-	for (Row& row : m_rows) {
-		visit(*row.cover);
-		visit(*row.titleText);
-		visit(*row.regionBadge);
-		visit(*row.percentText);
-		if (row.platinumIcon) visit(*row.platinumIcon);
-		for (auto& icon : row.countIcons) visit(*icon);
-		for (auto& text : row.countTexts) visit(*text);
-	}
 }
 
 
-// Text, icons and box art are baked at the window's scale. Their sizes are known afterwards, so the layout follows.
+void TrophyScreen::forEachRowTile(Row& row, const std::function<void(Tile&)>& visit) {
+	visit(*row.cover);
+	visit(*row.titleText);
+	if (row.regionBadge) visit(*row.regionBadge);
+	visit(*row.percentText);
+	if (row.platinumIcon) visit(*row.platinumIcon);
+	for (auto& icon : row.countIcons) visit(*icon);
+	for (auto& text : row.countTexts) visit(*text);
+}
+
+
+void TrophyScreen::forEachTile(const std::function<void(Tile&)>& visit) {
+	forEachHeaderTile(visit);
+	for (Row& row : m_rows) forEachRowTile(row, visit);
+}
+
+
+// Text, icons and box art are baked at the window's scale. The header and the first rows are baked now; the rest are baked as they are needed (see update()).
 void TrophyScreen::rasterize() {
+	m_builtRows = 0;
+
 	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
-		forEachTile([&](Tile& tile) {
+		forEachHeaderTile([&](Tile& tile) {
 			tile.setRasterScale(m_rasterScale);
 			tile.build(device, uploadCmd);
 		});
 	});
 
+	buildRows(initialRows);
 	layoutHeader();
 	layoutRows();
+}
+
+
+void TrophyScreen::buildRows(int upTo) {
+	upTo = std::min(upTo, static_cast<int>(m_rows.size()));
+	if (upTo <= m_builtRows) return;
+
+	m_renderer.uploadNow([&](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		for (int index = m_builtRows; index < upTo; ++index) {
+			forEachRowTile(m_rows[index], [&](Tile& tile) {
+				tile.setRasterScale(m_rasterScale);
+				tile.build(device, uploadCmd);
+			});
+		}
+	});
+
+	m_builtRows = upTo;
 }
 
 
@@ -299,16 +317,27 @@ void TrophyScreen::setRasterScale(float rasterScale) {
 void TrophyScreen::layoutHeader() {
 	if (!m_headerTitle) return;
 
-	m_headerTitle->setPosition(headerTitleX, headerTitleCenterY - m_headerTitle->getHeight() / 2.0f);
+	// One header row. Its top is on the top edge, and it is as tall as the tallest thing in it.
+	const float headerHeight = std::max<float>(m_headerTitle->getHeight(), headerIconHeight);
+	const float rowCenterY = edgeY + headerHeight / 2.0f;
 
-	for (int index = 0; index < 4; ++index) {
-		m_headerIcons[index]->setPosition(headerIconLeft[index], headerIconTop);
-		m_headerTotals[index]->setPosition(headerIconLeft[index] + headerTotalOffsetX, headerTotalCenterY - m_headerTotals[index]->getHeight() / 2.0f);
+	m_headerTitle->setPosition(edgeX, rowCenterY - m_headerTitle->getHeight() / 2.0f);
+
+	// Right to left, starting at the right edge: number, gap, icon, then a gap before the next group. The widths are the real ones, so every gap is exact.
+	float right = Renderer::designWidth - edgeX;
+	const float iconBottom = rowCenterY + headerIconHeight / 2.0f;
+	for (int index = 3; index >= 0; --index) {
+		const float totalLeft = right - m_headerTotals[index]->getWidth();
+		const float iconLeft = totalLeft - headerIconToCountGap - headerIconWidth;
+
+		m_headerTotals[index]->setPosition(totalLeft, iconBottom - m_headerTotals[index]->getHeight());
+		m_headerIcons[index]->setPosition(iconLeft, rowCenterY - headerIconHeight / 2.0f);
+
+		right = iconLeft - elementGap;
 	}
 
 	if (m_emptyMessage) m_emptyMessage->setPosition((Renderer::designWidth - m_emptyMessage->getWidth()) / 2.0f, emptyMessageY);
 }
-
 
 // Where row `index` is on screen right now. The index is a float so the selection outline can be between two rows.
 float TrophyScreen::rowTop(float index) const {
@@ -324,19 +353,32 @@ void TrophyScreen::layoutRows() {
 		row.cover->setPosition(listLeft + coverX, top + coverY);
 
 		row.titleText->setPosition(listLeft + titleX, top + titleCenterY - row.titleText->getHeight() / 2.0f);
-		row.regionBadge->setPosition(listLeft + titleX, top + badgeTop);
+		if (row.regionBadge) row.regionBadge->setPosition(listLeft + titleX, top + badgeTop);
 
-		// Right aligned, so the digits stay put when the number gets longer
-		row.percentText->setPosition(listLeft + percentRight - row.percentText->getWidth(), top + percentCenterY - row.percentText->getHeight() / 2.0f);
-		row.barTrack->setPosition(listLeft + barX, top + barY);
-		row.barFill->setPosition(listLeft + barX, top + barY);
+		// The right side is placed from the right edge inwards, with every item 30 from the next:
+		// platinum, percentage with its bar, gold, silver, bronze (each with its count).
+		// The right padding is the box art's left padding, so the row is even on both sides.
+		float right = listLeft + rowWidth - coverX;
 
-		if (row.platinumIcon) row.platinumIcon->setPosition(listLeft + platinumX, top + platinumY);
+		for (int count = 2; count >= 0; --count) { // bronze first
+			const float textLeft = right - row.countTexts[count]->getWidth();
+			const float iconLeft = textLeft - countIconToTextGap - countIconWidth;
 
-		for (int count = 0; count < 3; ++count) {
-			row.countIcons[count]->setPosition(listLeft + countIconX[count], top + countIconY);
-			row.countTexts[count]->setPosition(listLeft + countTextX[count], top + countTextCenterY - row.countTexts[count]->getHeight() / 2.0f);
+			row.countTexts[count]->setPosition(textLeft, top + countTextCenterY - row.countTexts[count]->getHeight() / 2.0f);
+			row.countIcons[count]->setPosition(iconLeft, top + countIconY);
+
+			right = iconLeft - elementGap;
 		}
+
+		// Percentage: the number is right aligned to the end of the bar, so the digits stay put when the number gets longer
+		const float barLeft = right - barWidth;
+		row.percentText->setPosition(right - row.percentText->getWidth(), top + percentCenterY - row.percentText->getHeight() / 2.0f);
+		row.barTrack->setPosition(barLeft, top + barY);
+		row.barFill->setPosition(barLeft, top + barY);
+		right = barLeft - elementGap;
+
+		// Platinum. A row without one just has this spot empty.
+		if (row.platinumIcon) row.platinumIcon->setPosition(right - platinumWidth, top + platinumY);
 	}
 
 	if (m_selector) m_selector->setPosition(listLeft, rowTop(m_scroller.selectorPosition()));
@@ -353,25 +395,34 @@ void TrophyScreen::handleNav(NavInput nav) {
 
 void TrophyScreen::update(float deltaSeconds) {
 	m_scroller.update(deltaSeconds);
+
+	// What the selection needs comes first, whatever it costs...
+	buildRows(static_cast<int>(m_scroller.selected()) + rowsAheadOfSelection);
+
+	// ...then the rest, as much as fits in a few milliseconds a frame
+	const Uint64 start = SDL_GetTicksNS();
+	while (m_builtRows < static_cast<int>(m_rows.size()) && SDL_GetTicksNS() - start < buildBudgetNs) buildRows(m_builtRows + 1);
+
 	layoutRows();
 }
 
 
 bool TrophyScreen::isAnimating() const {
-	return m_scroller.isAnimating();
+	return m_scroller.isAnimating() || m_builtRows < static_cast<int>(m_rows.size());
 }
 
 
 void TrophyScreen::draw(Renderer::Frame& frame) {
 	// The rows are clipped at the content line, so they slide under the header instead of over it. A row that is nowhere near the screen isn't drawn at all.
 	for (size_t index = 0; index < m_rows.size(); ++index) {
+		if (static_cast<int>(index) >= m_builtRows) break;
 		const float top = rowTop(static_cast<float>(index));
 		if (top + rowHeight <= contentClipTop || top >= Renderer::designHeight) continue;
 
 		Row& row = m_rows[index];
 		frame.draw(*row.cover);
 		frame.draw(*row.titleText);
-		frame.draw(*row.regionBadge);
+		if (row.regionBadge) frame.draw(*row.regionBadge);
 		frame.draw(*row.percentText);
 		frame.draw(*row.barTrack);
 		frame.draw(*row.barFill);
@@ -396,4 +447,13 @@ void TrophyScreen::draw(Renderer::Frame& frame) {
 uint32_t TrophyScreen::selectedRetroAchievementsId() const {
 	if (m_rows.empty()) return 0;
 	return m_rows[m_scroller.selected()].retroAchievementsId;
+}
+
+void TrophyScreen::setOpacity(float opacity) {
+	forEachTile([&](Tile& tile) { trophyscreen::setTileOpacity(tile, opacity); });
+	if (m_selector) trophyscreen::setTileOpacity(*m_selector, opacity);
+	for (Row& row : m_rows) {
+		if (row.barTrack) trophyscreen::setTileOpacity(*row.barTrack, opacity);
+		if (row.barFill) trophyscreen::setTileOpacity(*row.barFill, opacity);
+	}
 }

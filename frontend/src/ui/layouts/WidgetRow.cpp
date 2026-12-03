@@ -6,10 +6,10 @@
 namespace {
 
 constexpr float widgetY = 800.0f;
-constexpr float trophyWidgetX = 120.0f;         // where the trophy widget rests
+constexpr float trophyWidgetX = 60.0f;         // where the trophy widget rests
 constexpr float trophyWidgetWidth = 410.0f;
 constexpr float trophyWidgetGoneX = -trophyWidgetWidth - 40.0f; // all the way off the left edge, with room to spare
-constexpr float controllerWidgetX = 565.0f;     // where the controller widget rests while the trophy widget is shown
+constexpr float controllerWidgetX = 505.0f;     // where the controller widget rests while the trophy widget is shown
 constexpr float slideSeconds = 0.25f;
 
 float interpolate(float from, float to, float progress) { return from + (to - from) * progress; }

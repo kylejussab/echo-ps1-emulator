@@ -51,6 +51,7 @@ add_executable(Echo
     src/library/GameLibrary.cpp
     src/library/GameScanner.cpp
 
+    src/ui/components/AmbientBackground.cpp
     src/ui/components/ControlCenter.cpp
     src/ui/components/GameBackground.cpp
     src/ui/components/NavBar.cpp

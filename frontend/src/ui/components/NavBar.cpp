@@ -7,7 +7,7 @@ using namespace layout;
 
 namespace {
 
-constexpr int tabFontSize = 32;
+constexpr int tabFontSize = 28;
 
 } // namespace
 
@@ -17,10 +17,10 @@ void NavBar::build(float rasterScale) {
 
 	SDL_GPUCommandBuffer* uploadCmd = SDL_AcquireGPUCommandBuffer(m_renderer.device());
 
-	m_recentlyPlayedTab = makeTab(100.0f, 60.0f, "Recently Played", fontSemiBold, uploadCmd);
-	m_collectionTab = makeTab(410.0f, 60.0f, "Your Collection", fontRegular, uploadCmd);
-	m_settingsIcon = makeIcon(1675.0f, 80.0f, "icons/settings.svg", uploadCmd);
-	m_trophiesIcon = makeIcon(1765.0f, 80.0f, "icons/trophy.svg", uploadCmd);
+	m_recentlyPlayedTab = makeTab(40.0f, 60.0f, "Recently Played", fontSemiBold, uploadCmd);
+	m_collectionTab = makeTab(326.0f, 60.0f, "Your Collection", fontRegular, uploadCmd);
+	m_settingsIcon = makeIcon(1728.0f, 62.0f, "icons/settings.svg", uploadCmd);
+	m_trophiesIcon = makeIcon(1824.0f, 62.0f, "icons/trophy.svg", uploadCmd);
 
 	SDL_SubmitGPUCommandBuffer(uploadCmd);
 }
@@ -100,7 +100,7 @@ TextTile* NavBar::makeTab(float x, float y, const char* text, const char* font, 
 
 	tile->setText(text)
 	    ->setFont(font, tabFontSize)
-	    ->setPadding(20.0f, 20.0f, 20.0f, 20.0f)
+	    ->setPadding(20.0f, 20.0f, 10.0f, 10.0f)
 	    ->setBackgroundColor(SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f})
 	    ->setCornerRadius(6.0f)
 	    ->setBorder(2.0f)

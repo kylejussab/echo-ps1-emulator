@@ -3,6 +3,44 @@
 #include <iostream>
 #include <algorithm>
 #include <cstring>
+#include <map>
+#include <utility>
+
+namespace {
+
+// Opening a font reads the file and parses it, which costs far more than rendering a short string, and every tile asks for the same few sizes
+std::map<std::pair<std::string, float>, TTF_Font*>& fontCache() {
+	static std::map<std::pair<std::string, float>, TTF_Font*> cache;
+	return cache;
+}
+
+TTF_Font* cachedFont(const std::string& fontPath, float pixelSize) {
+	auto& cache = fontCache();
+	const auto key = std::make_pair(fontPath, pixelSize);
+
+	const auto found = cache.find(key);
+	if (found != cache.end()) return found->second;
+
+	const char* basePath = SDL_GetBasePath();
+	if (!basePath) return nullptr;
+
+	TTF_Font* font = TTF_OpenFont((std::string(basePath) + fontPath).c_str(), pixelSize);
+	if (!font) {
+		std::cout << "Failed to load font " << fontPath << ": " << SDL_GetError() << std::endl;
+		return nullptr;
+	}
+
+	cache[key] = font;
+	return font;
+}
+
+} // namespace
+
+
+void TextTile::clearFontCache() {
+	for (auto& entry : fontCache()) TTF_CloseFont(entry.second);
+	fontCache().clear();
+}
 
 TextTile::TextTile(float x, float y, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler)
 	: Tile(x, y, 0, 0),
@@ -49,16 +87,9 @@ void TextTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd){
 	// Safe to call build() more than once without leaking the old texture
 	releaseTexture();
 
-	// 1. Open the font at its on-screen pixel size
-	const char* basePath = SDL_GetBasePath();
-	if (!basePath) return;
-
-	std::string fullPath = std::string(basePath) + m_fontPath;
-	TTF_Font* font = TTF_OpenFont(fullPath.c_str(), m_fontSize * m_rasterScale);
-	if (!font) {
-		std::cout << "Failed to load font " << m_fontPath << ": " << SDL_GetError() << std::endl;
-		return;
-	}
+	// 1. The font at its on-screen pixel size (kept for the next tile that wants it)
+	TTF_Font* font = cachedFont(m_fontPath, static_cast<float>(m_fontSize) * m_rasterScale);
+	if (!font) return;
 
 	// 2. Fit the text to the maximum width (if one is set), then measure in pixels and convert back to design units
 	std::string displayText = m_text;
@@ -99,7 +130,6 @@ void TextTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd){
 		: TTF_GetStringSize(font, displayText.c_str(), displayText.length(), &texW, &texH);
 	if (!measured) {
 		std::cout << "Measuring the text failed: " << SDL_GetError() << std::endl;
-		TTF_CloseFont(font);
 		return;
 	}
 	m_textWidth = texW / m_rasterScale;
@@ -112,7 +142,7 @@ void TextTile::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd){
 	SDL_Surface* rawTextSurface = wrapPixels > 0
 		? TTF_RenderText_Blended_Wrapped(font, displayText.c_str(), displayText.length(), textColor, wrapPixels)
 		: TTF_RenderText_Blended(font, displayText.c_str(), displayText.length(), textColor);
-	TTF_CloseFont(font);
+
 	if (!rawTextSurface) {
 		std::cout << "TTF_RenderText_Blended failed: " << SDL_GetError() << std::endl;
 		return;

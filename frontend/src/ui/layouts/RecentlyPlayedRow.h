@@ -69,6 +69,8 @@ private:
 		std::string playtime;     // the play time text that belongs on screen
 		bool showPlaytime = false;
 		bool showSuspended = false;
+		std::string region;       // the region label that belongs on screen
+		bool showRegion = false;
 	};
 	FeaturedTargets featuredTargets() const;
 	void applyOpacity();
@@ -86,6 +88,8 @@ private:
 	std::unique_ptr<TextTile> m_playtimeText;
 	std::string m_playtimeShownText;
 	std::unique_ptr<IconTile> m_playtimeIcon;
+	std::unique_ptr<TextTile> m_regionBadge;
+	std::string m_regionShownText;
 
 	std::unique_ptr<TextTile> m_suspendedText;
 	bool m_isSuspended = false;

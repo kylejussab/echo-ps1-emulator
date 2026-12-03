@@ -40,6 +40,9 @@ public:
 	// Don't combine it with setMaxWidth(): that cuts a single line short instead.
 	TextTile* setWrapWidth(float wrapWidth) { m_wrapWidth = wrapWidth; return this; }
 
+	// Fonts are kept once opened, one per file and size. Call this when the raster scale changes (the sizes are no good any more) and before TTF shuts down.
+	static void clearFontCache();
+
 private:
 	float m_maxWidth = 0.0f;
 	float m_wrapWidth = 0.0f;

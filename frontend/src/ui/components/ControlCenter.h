@@ -104,6 +104,7 @@ private:
 	int m_fontSize = 24;
 
 	Tile m_dim;
+	Tile m_barExtension; // solid black under the bar, for the part of the window below the 16:9 area
 	std::unique_ptr<GradientTile> m_bar;
 
 	std::vector<Entry> m_entries;

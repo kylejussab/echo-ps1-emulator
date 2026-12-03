@@ -21,18 +21,21 @@ inline constexpr SDL_FColor white{ 1.0f, 1.0f, 1.0f, 1.0f };
 inline constexpr float headerTitleCenterY = 96.0f;
 inline constexpr int headerTitleFontSize = 40;
 
+inline constexpr float elementGap = 30.0f; // the default gap between elements
+
 inline constexpr float headerIconTop = 66.0f;
-inline constexpr float headerIconWidth = 58.0f;
-inline constexpr float headerIconHeight = 58.0f;
+inline constexpr float headerIconWidth = 48.0f;
+inline constexpr float headerIconHeight = 48.0f;
+inline constexpr float headerIconToCountGap = 12.0f; // a trophy icon's right edge to its number
 inline constexpr float headerIconLeft[4] = { 1241.0f, 1399.0f, 1556.0f, 1713.0f }; // platinum, gold, silver, bronze (the game's header has its own platinum)
 inline constexpr float headerTotalOffsetX = 78.0f; // icon's left edge to its number
 inline constexpr float headerTotalCenterY = 105.0f;
 inline constexpr int headerTotalFontSize = 32;
 
 // The list: rows of the same size, five of which fill the screen, and an outline round the selected one
-inline constexpr float listLeft = 135.0f;
-inline constexpr float listTop = 198.0f;
-inline constexpr float rowWidth = 1650.0f;
+inline constexpr float listTop = 160.0f;
+inline constexpr float listLeft = 120.0f;   // 120 from the left of the screen, and 120 from the right
+inline constexpr float rowWidth = 1680.0f;  // 1920 - 240
 inline constexpr float rowHeight = 175.0f;
 inline constexpr float selectorCornerRadius = 24.0f;
 inline constexpr float selectorBorderWidth = 2.0f;
@@ -102,6 +105,12 @@ inline std::unique_ptr<IconTile> makeTrophyIcon(Renderer& renderer, float width,
 		return makeIcon(renderer, platinumTrophyIcon, width, height, color, rasterScale, clipped);
 	}
 	
+}
+
+// Fades one tile. Text has an opacity of its own as well (GameBackground sets both on its credit), so it gets both.
+inline void setTileOpacity(Tile& tile, float opacity) {
+	tile.setDrawOpacity(opacity);
+	if (auto* text = dynamic_cast<TextTile*>(&tile)) text->setOpacity(opacity);
 }
 
 } // namespace trophyscreen

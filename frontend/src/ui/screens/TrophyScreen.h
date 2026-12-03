@@ -56,11 +56,15 @@ public:
 	// For opening a game's own list later. 0 when the list is empty.
 	uint32_t selectedRetroAchievementsId() const;
 
+	// Fades everything on the screen at once, 0 to 1 (see App's trophy switch)
+	void setOpacity(float opacity);
+
 private:
 	// One game. The numbers are worked out when the file is read; the tiles are made afterwards.
 	struct Row {
 		uint32_t retroAchievementsId = 0;
 		std::string title;
+		Region region = Region::Unknown;
 		int earned = 0;
 		int total = 0;
 		int percent = 0;
@@ -80,6 +84,11 @@ private:
 		std::array<std::unique_ptr<IconTile>, 3> countIcons;  // gold, silver, bronze
 		std::array<std::unique_ptr<TextTile>, 3> countTexts;
 	};
+
+	void forEachHeaderTile(const std::function<void(Tile&)>& visit);
+	void forEachRowTile(Row& row, const std::function<void(Tile&)>& visit);
+	void buildRows(int upTo); // rasterizes rows [m_builtRows, upTo)
+	int m_builtRows = 0;      // rows are built in order, so the first m_builtRows of them have their text and pictures
 
 	void readRows(const std::string& username);
 	void createTiles();

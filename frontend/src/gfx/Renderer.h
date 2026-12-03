@@ -20,26 +20,40 @@ public:
 
 	// Handed out by beginFrame(). Everything that gets drawn goes through it.
 	class Frame {
-	public:
-		// Draws the tile if it's visible, switching the clip and pipeline as needed
-		void draw(Tile& tile);
+		public:
+			// Draws the tile if it's visible, switching the clip and pipeline as needed
+			void draw(Tile& tile);
 
-		// Draws the emulator's picture. Never clipped to the content area.
-		void draw(GameView& view);
+			// Draws the emulator's picture. Never clipped to the content area.
+			void draw(GameView& view);
 
-		
-		void draw(BootIntro& intro);
+			
+			void draw(BootIntro& intro);
 
-	private:
-		friend class Renderer;
+			// Draws the tile across the whole window instead of the 16:9 area, so it can cover the bars. Its position and size are in design units
+			// from the window's top left corner (not the 16:9 area's); the window's size in those units is Renderer::windowSizeInDesignUnits().
+			// Never clipped to the content area.
+			void drawInWindow(Tile& tile);// Draws the tile across the whole window instead of the 16:9 area, so it can cover the bars. Its position and size are in design units
 
-		SDL_GPUCommandBuffer* m_cmd = nullptr;
-		SDL_GPURenderPass* m_pass = nullptr;
-		SDL_GPUGraphicsPipeline* m_rectanglePipeline = nullptr;
-		float m_pixelsPerUnit = 1.0f;
-		SDL_Rect m_fullScissor{};
-		SDL_Rect m_contentScissor{};
-		bool m_contentScissorActive = false;
+			// The whole window in design units, the size drawInWindow() draws in
+			float windowWidth() const { return m_windowWidth; }
+			float windowHeight() const { return m_windowHeight; }
+
+		private:
+			friend class Renderer;
+
+			SDL_GPUCommandBuffer* m_cmd = nullptr;
+			SDL_GPURenderPass* m_pass = nullptr;
+			SDL_GPUGraphicsPipeline* m_rectanglePipeline = nullptr;
+			float m_pixelsPerUnit = 1.0f;
+			SDL_Rect m_fullScissor{};
+			SDL_Rect m_contentScissor{};
+			bool m_contentScissorActive = false;
+
+			SDL_GPUViewport m_designViewport{}; // the 16:9 area
+			SDL_GPUViewport m_windowViewport{}; // the whole window
+			float m_windowWidth = designWidth;  // the window in design units
+			float m_windowHeight = designHeight;
 	};
 
 	Renderer() = default;
@@ -67,6 +81,10 @@ public:
 
 	// Window pixels per design unit. Text and images are rasterized at this scale.
 	float computeRasterScale() const;
+
+	// The whole window in design units. The 16:9 area (designWidth x designHeight) sits in the middle of it, so when the window isn't 16:9 one
+	// of these is larger: that is the space the bars take. Same measure as computeRasterScale().
+	SDL_FPoint windowSizeInDesignUnits() const;
 
 	SDL_Window* window() const { return m_window; }
 	SDL_GPUDevice* device() const { return m_device; }

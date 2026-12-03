@@ -7,9 +7,9 @@ using namespace layout;
 
 namespace {
 
-constexpr float tileSize = 300.0f;
-constexpr float tileGap = 52.0f;
-constexpr size_t columns = 5;
+constexpr float tileSize = 265.0f;
+constexpr float tileGap = 42.0f;
+constexpr size_t columns = 6;
 
 // How many rows fit on screen. Moving past them scrolls the grid by one row.
 constexpr size_t visibleRows = 2;

@@ -86,5 +86,11 @@ GameInfo GameDatabase::describe(const ScannedGame& scanned) const {
 		}
 	}
 
+	// Every disc of a game is from the same region, so the first recognisable serial decides
+	for (const DiscInfo& disc : scanned.discs) {
+		info.region = regionFromSerial(disc.serial);
+		if (info.region != Region::Unknown) break;
+	}
+
 	return info;
 }

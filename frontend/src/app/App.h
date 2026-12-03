@@ -222,4 +222,14 @@ class App {
         float m_splashSeconds = 0.0f;
         bool m_splashFadeStarted = false;
         std::string m_splashPlayedGameId; // recordPlayed() waits until the tile is released: it rebuilds the row the tile lives in
+
+        // The trophy list and one game's trophies are two screens on one background: the contents fade out, the switch happens while nothing shows, and the new contents fade in. The orbs behind don't change.
+        enum class TrophySwitch { None, Out, Swap, In };
+        TrophySwitch m_trophySwitchPhase = TrophySwitch::None;
+        std::function<void()> m_trophySwitchAction;
+        float m_trophyOpacity = 1.0f;
+
+        void beginTrophySwitch(std::function<void()> action);
+        void updateTrophySwitch(float deltaSeconds);
+        	bool m_trophySwitchStalled = false; // the switch has just run: the next frame's time includes how long it took
 };

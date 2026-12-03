@@ -15,6 +15,7 @@
 #include "achievements/GameTrophies.h"
 #include <filesystem>
 #include "ui/screens/TrophyScreenCommon.h"
+#include "ui/tiles/TextTile.h"
 
 using namespace layout;
 namespace fs = std::filesystem;
@@ -37,6 +38,9 @@ static constexpr float splashMinSeconds     = 0.4f; // shortest hold, so an inst
 static constexpr float splashTimeoutSeconds = 8.0f; // longest hold, for a game that never draws (black screen, homebrew test)
 static constexpr float splashFadeOutSeconds = 0.3f;
 static constexpr float splashFadeInSeconds  = 0.4f;
+
+static constexpr float trophySwitchSeconds = 0.12f; // each half: out, then in
+static constexpr float trophySwitchMaxStepSeconds = 1.0f / 30.0f; // a hitch must not eat the fade
 
 
 App::App() {
@@ -97,6 +101,7 @@ App::~App() {
 	m_optionsMenu.release();
 	m_controlCenter.release();
 	m_notifications.release();
+	TextTile::clearFontCache();
 
 	m_renderer.shutdown();
 }
@@ -277,6 +282,8 @@ float App::nextWakeSeconds() const {
 	// Drawn over the dashboard, and over a game with the control center open
 	if (m_screen == Screen::Dashboard || m_screen == Screen::Game || onTrophyScreen()) wake = std::min(wake, m_notifications.secondsUntilWake());
 
+	if (onTrophyScreen()) wake = std::min(wake, m_dashboard.ambientSecondsUntilWake());
+
 	return wake;
 }
 
@@ -285,6 +292,7 @@ float App::nextWakeSeconds() const {
 // updated can't finish moving, so asking it would keep the app awake for nothing.
 const char* App::animatingComponent() const {
 	if (m_fade.isActive()) return "screen fade";
+	if (m_trophySwitchPhase != TrophySwitch::None) return "trophy switch";
 	if (m_screen == Screen::Boot) return "boot intro";
 	if (m_gamepad.isHolding()) return "direction held";
 
@@ -510,6 +518,7 @@ void App::rebuildRasterTiles() {
 	const float newScale = m_renderer.computeRasterScale();
 	if (newScale <= 0.0f || std::abs(newScale - m_rasterScale) < 0.001f) return;
 	m_rasterScale = newScale;
+	TextTile::clearFontCache(); // the fonts were opened at the old size
 
 	m_dashboard.setRasterScale(m_rasterScale);
 	m_crashScreen.setRasterScale(m_rasterScale);
@@ -524,7 +533,7 @@ void App::rebuildRasterTiles() {
 void App::navigate(NavInput nav) {
 	if (m_screen == Screen::Boot) return;
 
-	if (m_dashboard.isLaunching() || m_fade.isActive()) return; // no input while a transition runs
+	if (m_dashboard.isLaunching() || m_fade.isActive() || m_trophySwitchPhase != TrophySwitch::None) return;
 
 	// On the crash screen the only thing to do is leave it
 	if (m_screen == Screen::Crash) {
@@ -550,8 +559,10 @@ void App::navigate(NavInput nav) {
 			m_gameTrophyScreen.handleNav(nav);
 		}
 		else if (m_gameTrophiesOrigin == GameTrophiesOrigin::List) {
-			m_gameTrophyScreen.clear();
-			m_screen = Screen::Trophies;
+			beginTrophySwitch([this]() {
+				m_gameTrophyScreen.clear();
+				m_screen = Screen::Trophies;
+			});
 		}
 		else if (m_gameTrophiesOrigin == GameTrophiesOrigin::Game) {
 			m_fade.begin([this]() { leaveTrophyScreen(); resumeGame(); }); // the same as the PS button's hold
@@ -909,17 +920,19 @@ void App::stepCrash(float deltaSeconds) {
 
 void App::stepTrophies(float deltaSeconds) {
 	navigate(m_gamepad.update(deltaSeconds));
+	updateTrophySwitch(deltaSeconds); // before the two screens are told apart: the switch changes which one is up
 
-	// Whichever of the two is on screen (the controller may just have moved between them)
 	const bool gameScreen = m_screen == Screen::GameTrophies;
 	if (gameScreen) m_gameTrophyScreen.update(deltaSeconds);
 	else m_trophyScreen.update(deltaSeconds);
 
+	m_dashboard.updateAmbient(deltaSeconds);
 	updateOverlays(deltaSeconds); // the control center can be opened over it
 	m_notifications.update(deltaSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
+		m_dashboard.drawAmbient(frame); // first: it is the same orbs the dashboard has
 		if (gameScreen) m_gameTrophyScreen.draw(frame);
 		else m_trophyScreen.draw(frame);
 		drawOverlays(frame);
@@ -931,7 +944,6 @@ void App::stepTrophies(float deltaSeconds) {
 
 	m_fade.update(deltaSeconds);
 }
-
 
 // From the control center or the dashboard. The screen fades to black, and the switch happens there.
 void App::openTrophyScreen() {
@@ -946,9 +958,11 @@ void App::openTrophyScreen() {
 	// On one game's trophies, the Trophies icon goes to the list
 	if (m_screen == Screen::GameTrophies) {
 		closeAllOverlays(true);
-		m_gameTrophyScreen.clear();
-		if (m_gameTrophiesOrigin != GameTrophiesOrigin::List) m_trophyScreen.open(m_achievements.username(), m_rasterScale);
-		m_screen = Screen::Trophies;
+		beginTrophySwitch([this]() {
+			m_gameTrophyScreen.clear();
+			if (m_gameTrophiesOrigin != GameTrophiesOrigin::List) m_trophyScreen.open(m_achievements.username(), m_rasterScale);
+			m_screen = Screen::Trophies;
+		});
 		return;
 	}
 
@@ -973,14 +987,16 @@ void App::showTrophies() {
 
 // Select on a game of the trophy list. The list stays loaded behind the game's screen, so Circle finds it as it was left.
 void App::openGameTrophies(uint32_t retroAchievementsId) {
-	if (m_fade.isActive() || m_screen != Screen::Trophies) return;
+	if (m_fade.isActive() || m_screen != Screen::Trophies || m_trophySwitchPhase != TrophySwitch::None) return;
 
-	// No trophy file for it (it was deleted since the list was made): stay on the list
-	if (!m_gameTrophyScreen.open(m_achievements.username(), retroAchievementsId, m_rasterScale)) return;
+	beginTrophySwitch([this, retroAchievementsId]() {
+		// No trophy file for it (it was deleted since the list was made): stay on the list, which fades back in
+		if (!m_gameTrophyScreen.open(m_achievements.username(), retroAchievementsId, m_rasterScale)) return;
 
-	m_screen = Screen::GameTrophies;
-	m_gameTrophiesOrigin = GameTrophiesOrigin::List;
-	downloadMissingBadges();
+		m_screen = Screen::GameTrophies;
+		m_gameTrophiesOrigin = GameTrophiesOrigin::List;
+		downloadMissingBadges();
+	});
 }
 
 
@@ -1062,7 +1078,11 @@ void App::downloadMissingBadges() {
 // Back to the dashboard. Where the dashboard's focus is was left alone, so it is wherever it was.
 void App::leaveTrophyScreen() {
 	m_gameTrophyScreen.clear();
+	m_trophySwitchStalled = false;
 	m_trophyScreen.clear();
+	m_trophySwitchPhase = TrophySwitch::None;
+	m_trophySwitchAction = nullptr;
+	m_trophyOpacity = 1.0f;
 	showDashboard(false);
 }
 
@@ -1195,4 +1215,45 @@ void App::postAchievementsNotice(AchievementsNotice notice) {
 	}
 
 	m_notifications.post(std::move(notification));
+}
+
+
+void App::beginTrophySwitch(std::function<void()> action) {
+	if (m_trophySwitchPhase != TrophySwitch::None) return;
+	m_trophySwitchAction = std::move(action);
+	m_trophySwitchPhase = TrophySwitch::Out;
+}
+
+
+void App::updateTrophySwitch(float deltaSeconds) {
+	if (m_trophySwitchPhase == TrophySwitch::None) return;
+
+	if (m_trophySwitchPhase == TrophySwitch::Out) {
+		m_trophyOpacity = std::max(m_trophyOpacity - deltaSeconds / trophySwitchSeconds, 0.0f);
+
+		// Once it is at 0 that empty frame is drawn first. The switch is heavy (it reads the file and makes the tiles), and the screen
+		// should be showing nothing while it stalls, not stopped part of the way through the fade.
+		if (m_trophyOpacity <= 0.0f) m_trophySwitchPhase = TrophySwitch::Swap;
+	}
+	else if (m_trophySwitchPhase == TrophySwitch::Swap) {
+		if (m_trophySwitchAction) m_trophySwitchAction();
+		m_trophySwitchAction = nullptr;
+		m_trophySwitchStalled = true;
+		m_trophySwitchPhase = TrophySwitch::In;
+	}
+	else {
+		// The time the switch took isn't fade time: the first step is one display frame, and no step is longer than a few
+		float seconds = std::min(deltaSeconds, trophySwitchMaxStepSeconds);
+		if (m_trophySwitchStalled) {
+			seconds = frameIntervalSeconds();
+			m_trophySwitchStalled = false;
+		}
+
+		m_trophyOpacity = std::min(m_trophyOpacity + seconds / trophySwitchSeconds, 1.0f);
+		if (m_trophyOpacity >= 1.0f) m_trophySwitchPhase = TrophySwitch::None;
+	}
+
+	// Whichever screen is up now. The one that was left stays loaded at 0, and fades in from there when it is next shown.
+	if (m_screen == Screen::GameTrophies) m_gameTrophyScreen.setOpacity(m_trophyOpacity);
+	else m_trophyScreen.setOpacity(m_trophyOpacity);
 }

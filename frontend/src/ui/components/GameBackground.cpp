@@ -18,8 +18,8 @@ constexpr float fadeInSeconds = 0.2f;
 constexpr float landDelaySeconds = 0.3f; // how long the selection must stay on a game before its background replaces the current one
 constexpr float prefetchAfterSeconds = 0.1f; // how long it must stay before the image starts being read: scrolling past a game costs nothing
 
-constexpr float creditLeft = 120.0f;
-constexpr float creditBottom = 50.0f;
+constexpr float creditLeft = 60.0f;
+constexpr float creditBottom = 60.0f;
 constexpr float creditMaxWidth = 960.0f;
 
 // The first line of a text file, with spaces and an editor's byte order mark removed. Empty if the file doesn't exist.
@@ -67,6 +67,8 @@ GameBackground::~GameBackground() {
 void GameBackground::releaseTexture() {
 	if (m_texture && m_device) SDL_ReleaseGPUTexture(m_device, m_texture);
 	m_texture = nullptr;
+	m_imageWidth = 0;
+	m_imageHeight = 0;
 }
 
 
@@ -111,7 +113,7 @@ void GameBackground::update(float deltaSeconds) {
 	drawOpacity = m_fade * m_visibility;
     m_creditLabel->setOpacity(drawOpacity);
 	m_creditLabel->setDrawOpacity(drawOpacity);
-	m_overlay.setDrawOpacity(m_visibility); // the dark layer doesn't fade with the images
+	m_overlay.setDrawOpacity(m_visibility * m_fade); // the dark layer comes and goes with the image, so it doesn't dim the orbs
 }
 
 
@@ -146,6 +148,16 @@ void GameBackground::swapTo(const std::string& gameId) {
 		}
 		SDL_DestroySurface(loaded.surface);
 	}
+}
+
+
+bool GameBackground::wantsAmbient() const {
+	if (m_wantedGameId != m_shownGameId) {
+		if (m_wantedGameId.empty()) return true;
+		// Once the worker has decoded the wanted game we know whether it has an image. Until then, keep what the current game needs.
+		if (m_hasReady && m_readyGameId == m_wantedGameId) return m_ready.surface == nullptr;
+	}
+	return m_texture == nullptr;
 }
 
 
@@ -231,6 +243,9 @@ bool GameBackground::uploadTexture(SDL_Surface* surface) {
 	if (!texture) return false;
 
 	m_texture = texture;
+	m_imageWidth = surface->w;
+	m_imageHeight = surface->h;
+	layout();
 	return true;
 }
 
@@ -323,6 +338,37 @@ void GameBackground::buildCredit() {
 	m_creditLabel->build(m_device, uploadCmd);
 	SDL_SubmitGPUCommandBuffer(uploadCmd);
 
-	m_creditLabel->setPosition(creditLeft, Renderer::designHeight - creditBottom - m_creditLabel->getHeight());
+	layout(); // the credit's height is known now
 	m_hasCredit = true;
+}
+
+void GameBackground::setWindowSize(float width, float height) {
+	if (width == m_windowWidth && height == m_windowHeight) return;
+
+	m_windowWidth = width;
+	m_windowHeight = height;
+	layout();
+}
+
+
+void GameBackground::layout() {
+	// The dark layer covers the whole window
+	m_overlay.setPosition(0.0f, 0.0f)->setSize(m_windowWidth, m_windowHeight);
+
+	// The image is scaled until it fills the window, keeping its proportions. What overhangs is cut off by the edge of the screen, so it is
+	// cropped, never stretched. (The quad itself is bigger than the window, and the clip does the cropping.)
+	if (m_imageWidth > 0 && m_imageHeight > 0) {
+		const float scale = std::max(m_windowWidth / static_cast<float>(m_imageWidth), m_windowHeight / static_cast<float>(m_imageHeight));
+		const float imageWidth = static_cast<float>(m_imageWidth) * scale;
+		const float imageHeight = static_cast<float>(m_imageHeight) * scale;
+		setPosition((m_windowWidth - imageWidth) / 2.0f, (m_windowHeight - imageHeight) / 2.0f)->setSize(imageWidth, imageHeight);
+	}
+	else {
+		setPosition(0.0f, 0.0f)->setSize(m_windowWidth, m_windowHeight);
+	}
+
+	// The credit keeps its place in the 16:9 area, which sits in the middle of the window
+	const float offsetX = (m_windowWidth - Renderer::designWidth) / 2.0f;
+	const float offsetY = (m_windowHeight - Renderer::designHeight) / 2.0f;
+	m_creditLabel->setPosition(offsetX + creditLeft, offsetY + Renderer::designHeight - creditBottom - m_creditLabel->getHeight());
 }

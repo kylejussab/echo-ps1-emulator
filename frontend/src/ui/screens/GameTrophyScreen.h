@@ -60,6 +60,9 @@ public:
 	std::vector<std::string> missingBadgeUrls() const;
 	void badgeDownloaded(const std::string& imageUrl, const std::string& path);
 
+	// Fades everything on the screen at once, 0 to 1 (see App's trophy switch)
+	void setOpacity(float opacity);
+
 private:
 	// One trophy, or the platinum. The numbers and text are worked out when the file is read; the tiles are made afterwards.
 	struct Row {
@@ -89,6 +92,11 @@ private:
 		bool earned() const { return earnedTime != 0; }
 	};
 
+	void forEachHeaderTile(const std::function<void(Tile&)>& visit);
+	void forEachRowTile(Row& row, const std::function<void(Tile&)>& visit);
+	void buildRows(int upTo); // rasterizes rows [m_builtRows, upTo)
+	int m_builtRows = 0;      // rows are built in order, so the first m_builtRows of them have their text and pictures
+
 	bool readRows(const std::string& username, uint32_t retroAchievementsId);
 	void createTiles();
 	void rasterize();
@@ -116,6 +124,7 @@ private:
 	std::vector<Row> m_rows; // the platinum first
 	RowScroller m_scroller;
 	std::unique_ptr<Tile> m_selector;
+	std::unique_ptr<IconTile> m_rowBackground; // one picture for every row, moved and tinted for each row as it is drawn
 
 	std::unique_ptr<Tile> m_headerCover;
 	std::unique_ptr<TextTile> m_headerTitle;

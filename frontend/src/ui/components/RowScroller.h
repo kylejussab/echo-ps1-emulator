@@ -14,13 +14,18 @@
 // It knows nothing about tiles. The screen turns scroll() and selectorPosition() into positions.
 class RowScroller {
 public:
-	static constexpr int visibleRows = 5;      // they fill the screen exactly
 	static constexpr int scrollMarginRows = 1; // rows kept in view beyond the selection, in the direction of travel
 
-	// Starts at the top with the first row selected
-	void reset(int rowCount, float rowHeight) {
+	// rowPitch: from one row's top to the next row's top (the row and the gap after it). rowHeight: the row itself, without the gap.
+	// visibleHeight: the room the list has, from the first row's top down to the lowest point a row may reach.
+	void reset(int rowCount, float rowPitch, float rowHeight, float visibleHeight) {
 		m_count = rowCount;
-		m_rowHeight = rowHeight;
+		m_rowPitch = rowPitch;
+
+		const float gap = rowPitch - rowHeight;
+		m_visibleRows = std::max(1, static_cast<int>(std::floor((visibleHeight + gap) / rowPitch))); // n rows take n * pitch - gap
+		m_maxScroll = std::max(0.0f, static_cast<float>(rowCount) * rowPitch - gap - visibleHeight); // the last row's bottom lands on the limit
+
 		m_selected = 0;
 		m_topRow = 0;
 		m_scroll = m_scrollTarget = 0.0f;
@@ -35,12 +40,12 @@ public:
 		if (next == m_selected) return;
 		m_selected = next;
 
-		const int lastVisible = visibleRows - 1;
+		const int lastVisible = m_visibleRows - 1;
 		if (step > 0 && m_selected - m_topRow > lastVisible - scrollMarginRows) m_topRow = m_selected - (lastVisible - scrollMarginRows);
 		else if (step < 0 && m_selected - m_topRow < scrollMarginRows) m_topRow = m_selected - scrollMarginRows;
 
-		m_topRow = std::clamp(m_topRow, 0, std::max(0, m_count - visibleRows));
-		m_scrollTarget = static_cast<float>(m_topRow) * m_rowHeight;
+		m_topRow = std::clamp(m_topRow, 0, std::max(0, m_count - m_visibleRows));
+		m_scrollTarget = std::min(static_cast<float>(m_topRow) * m_rowPitch, m_maxScroll);
 	}
 
 	// The scroll and the selection outline ease with the same curve, so the outline stays on its row while the list moves
@@ -59,6 +64,7 @@ public:
 
 	int selected() const { return m_selected; }
 	int rowCount() const { return m_count; }
+	int visibleRows() const { return m_visibleRows; }
 
 	// How far the list has moved up, in design units
 	float scroll() const { return m_scroll; }
@@ -70,7 +76,9 @@ private:
 	static constexpr float easeSpeed = 20.0f; // 1/seconds, the same snappiness the game tiles have
 
 	int m_count = 0;
-	float m_rowHeight = 1.0f;
+	float m_rowPitch = 1.0f;
+	int m_visibleRows = 1;
+	float m_maxScroll = 0.0f;
 	int m_selected = 0;
 	int m_topRow = 0;
 	float m_scroll = 0.0f;

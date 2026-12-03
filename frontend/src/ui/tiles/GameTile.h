@@ -6,6 +6,7 @@
 #include <memory>
 #include "ui/tiles/TextTile.h"
 #include <string>
+#include "library/Region.h"
 
 class GameTile : public Tile {
 public:
@@ -18,6 +19,7 @@ public:
 
 	const GameInfo& getInfo() const { return info; }
 	const std::string& getGameName() const { return info.name; }
+	Region getRegion() const { return info.region; }
 
 	// True once the box art has been loaded. Only meaningful after build().
 	bool hasBoxArt() const { return boxArtTexture != nullptr; }
