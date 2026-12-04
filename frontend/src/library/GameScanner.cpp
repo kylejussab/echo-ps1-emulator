@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <iterator>
+#include <set>
 #include "library/DiscReader.h"
 
 namespace fs = std::filesystem;
@@ -46,11 +48,34 @@ int extractDiscNumber(std::string& name) {
 	return 1;
 }
 
+struct FoundDisc {
+	fs::path path;
+	std::string name; // file name without the extension and without the "(Disc N)" tag
+	int discNumber;
+};
+
+// The same disc can sit in the folder in more than one format. It is listed once, and the .cue wins because it needs no decompressing.
+void addDisc(ScannedGame& game, const fs::path& path, int discNumber) {
+	auto sameDisc = std::find_if(game.discs.begin(), game.discs.end(), [discNumber](const DiscInfo& disc) { return disc.discNumber == discNumber; });
+	if (sameDisc != game.discs.end()) {
+		const bool keepExistingDisc = hasExtension(sameDisc->discPath, ".cue") || !hasExtension(path, ".cue");
+		if (keepExistingDisc) return;
+
+		game.discs.erase(sameDisc);
+	}
+
+	game.discs.push_back({ path.string(), discNumber, readDiscSerial(path.string()) });
+}
+
 } // namespace
 
 std::vector<ScannedGame> scanForGames(const std::string& rootFolder) {
 	// Keyed by lowercase name so discs of the same game land in the same entry
 	std::map<std::string, ScannedGame> byName;
+
+	// Files straight in the games folder are separate games unless their names say otherwise. Files in a subfolder are decided per folder.
+	std::vector<FoundDisc> looseDiscs;
+	std::map<fs::path, std::vector<FoundDisc>> discsBySubfolder;
 
 	std::error_code ec;
 	if (!fs::is_directory(rootFolder, ec)) {
@@ -74,19 +99,46 @@ std::vector<ScannedGame> scanForGames(const std::string& rootFolder) {
 		std::string name = path.stem().string();
 		const int discNumber = extractDiscNumber(name);
 
-		ScannedGame& game = byName[lowercase(name)];
-		if (game.name.empty()) game.name = name;
+		const FoundDisc found{ path, name, discNumber };
+		if (it.depth() == 0) looseDiscs.push_back(found);
+		else discsBySubfolder[path.parent_path()].push_back(found);
+	}
 
-		// The same disc can sit in the folder in more than one format. It is listed once, and the .cue wins because it needs no decompressing.
-		auto sameDisc = std::find_if(game.discs.begin(), game.discs.end(), [discNumber](const DiscInfo& disc) { return disc.discNumber == discNumber; });
-		if (sameDisc != game.discs.end()) {
-			const bool keepExistingDisc = hasExtension(sameDisc->discPath, ".cue") || !hasExtension(path, ".cue");
-			if (keepExistingDisc) continue;
+	auto addByName = [&byName](const FoundDisc& found) {
+		ScannedGame& game = byName[lowercase(found.name)];
+		if (game.name.empty()) game.name = found.name;
+		addDisc(game, found.path, found.discNumber);
+	};
 
-			game.discs.erase(sameDisc);
+	for (const FoundDisc& found : looseDiscs) addByName(found);
+
+	for (const auto& folderEntry : discsBySubfolder) {
+		const std::vector<FoundDisc>& foundDiscs = folderEntry.second;
+
+		std::set<std::string> distinctChdNames;
+		for (const FoundDisc& found : foundDiscs) {
+			if (hasExtension(found.path, ".chd")) distinctChdNames.insert(lowercase(found.name));
 		}
 
-		game.discs.push_back({ path.string(), discNumber, readDiscSerial(path.string()) });
+		if (distinctChdNames.size() < 2) {
+			for (const FoundDisc& found : foundDiscs) addByName(found);
+			continue;
+		}
+
+		// Different .chd names in one subfolder: the folder is the game and each name is one of its discs
+		const std::string folderName = folderEntry.first.filename().string();
+		ScannedGame& game = byName[lowercase(folderName)];
+		if (game.name.empty()) game.name = folderName;
+
+		for (const FoundDisc& found : foundDiscs) {
+			if (!hasExtension(found.path, ".chd")) {
+				addByName(found);
+				continue;
+			}
+
+			const auto position = distinctChdNames.find(lowercase(found.name));
+			addDisc(game, found.path, 1 + static_cast<int>(std::distance(distinctChdNames.begin(), position)));
+		}
 	}
 
 	std::vector<ScannedGame> games;

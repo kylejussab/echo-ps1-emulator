@@ -83,7 +83,33 @@ void Rasterizer::drawPolygon(const Vertex* vertices, int vertexCount, bool isTex
         if (!vertices[index].hasPrecise || !(vertices[index].preciseW > 0.0f)) everyVertexHasDepth = false;
     }
 
-    const bool perspectiveCorrect = perspectiveTextures && isTextured && everyVertexHasDepth;
+    bool perspectiveCorrect = perspectiveTextures && isTextured && everyVertexHasDepth;
+
+    // Perspective correction only changes the picture when the depth varies enough across the polygon.
+    // Along an edge, the largest gap between affine and perspective-correct texture coordinates is about (maxW / minW - 1) / 4 of the texture distance the polygon covers. When that is a small fraction of a texel, affine looks the same and skips the per-pixel divide. The decision is made once per polygon, so both halves of a quad still agree.
+    if (perspectiveCorrect) {
+        constexpr float perspectiveToleranceTexels = 0.25f;
+
+        float minimumW = vertices[0].preciseW;
+        float maximumW = minimumW;
+        int minimumU = vertices[0].u, maximumU = minimumU;
+        int minimumV = vertices[0].v, maximumV = minimumV;
+
+        for (int index = 1; index < vertexCount; index++) {
+            minimumW = std::min(minimumW, vertices[index].preciseW);
+            maximumW = std::max(maximumW, vertices[index].preciseW);
+            minimumU = std::min<int>(minimumU, vertices[index].u);
+            maximumU = std::max<int>(maximumU, vertices[index].u);
+            minimumV = std::min<int>(minimumV, vertices[index].v);
+            maximumV = std::max<int>(maximumV, vertices[index].v);
+        }
+
+        // Every preciseW is above zero here, because everyVertexHasDepth is true
+        const float textureSpan = static_cast<float>(std::max(maximumU - minimumU, maximumV - minimumV));
+        const float worstCaseErrorTexels = (maximumW / minimumW - 1.0f) * textureSpan * 0.25f;
+
+        if (worstCaseErrorTexels < perspectiveToleranceTexels) perspectiveCorrect = false;
+    }
 
     // Real hardware silently drops any triangle with an edge wider than 1023 or taller than 511. That is judged on the whole-pixel positions, so subpixel drawing can't change which triangles disappear.
     auto tooLarge = [this](const Vertex& a, const Vertex& b) {
@@ -389,6 +415,342 @@ void Rasterizer::loadCLUT(uint16_t clutX, uint16_t clutY) {
 }
 
 
+namespace {
+
+// Everything about one triangle that stays fixed while its rows are drawn. Built once in drawTriangle, read by the row renderer.
+struct TriangleEdge {
+	int32_t valueAtRowStart;  // edge function at (minX, current row)
+	int32_t stepPerPixel;     // change per +1 in x
+	int32_t stepPerRow;       // change per +1 in y
+	int32_t bias;
+};
+
+struct TrianglePlane { int32_t dx = 0; int32_t dy = 0; };
+struct TriangleFloatPlane { double dx = 0.0; double dy = 0.0; };
+
+struct TriangleRowContext {
+	VRAM* vram = nullptr;
+	int scale = 1;
+
+	int minX = 0, maxX = 0, minY = 0;
+	TriangleEdge edges[3] = {};
+
+	int anchorX = 0, anchorY = 0;
+	int anchorU = 0, anchorV = 0;
+	int anchorRed = 0, anchorGreen = 0, anchorBlue = 0;
+
+	TrianglePlane planeRed, planeGreen, planeBlue, planeU, planeV;
+	TriangleFloatPlane planeUOverW, planeVOverW, planeOneOverW;
+	double anchorUOverW = 0.0, anchorVOverW = 0.0, anchorOneOverW = 0.0;
+	double samplingShift = 0.0;
+
+	int minimumU = 0, maximumU = 0, minimumV = 0, maximumV = 0;
+
+	const uint16_t* colorLookupTable = nullptr;
+	int textureBaseX = 0, textureBaseY = 0, textureDepth = 0;
+	int windowKeepX = -1, windowKeepY = -1, windowSetX = 0, windowSetY = 0; // texture window: (coordinate & keep) | set
+
+	const int8_t* ditherTable = nullptr; // 4x4, row-major
+	int semiTransparencyMode = 0;
+	bool semiTransparent = false;
+	bool maskPreserve = false;
+	bool maskForceSet = false;
+
+	double perPixelCost = 0.0;
+	double rowSetupCost = 0.0;
+};
+
+
+/// @brief 5-bit texel channel * 8-bit color channel (the same as Rasterizer::modulate).
+inline int modulateChannel(int texel5, int color8) { return (texel5 * color8) >> 4; }
+
+
+/// @brief Converts 8-bit-per-channel color to the 15-bit value written to VRAM (the same as Rasterizer::packColor).
+template <bool Dither>
+inline uint16_t packShadedColor(int red, int green, int blue, int pixelX, int pixelY, const int8_t* ditherTable) {
+	if constexpr (Dither) {
+		const int offset = ditherTable[((pixelY & 3) << 2) | (pixelX & 3)];
+		red += offset;
+		green += offset;
+		blue += offset;
+	}
+
+	red = std::clamp(red, 0, 255);
+	green = std::clamp(green, 0, 255);
+	blue = std::clamp(blue, 0, 255);
+	return static_cast<uint16_t>((red >> 3) | ((green >> 3) << 5) | ((blue >> 3) << 10));
+}
+
+
+/// @brief Blends a 15-bit foreground color over a 15-bit background (the same as Rasterizer::blendSemiTransparent, with the mode passed in).
+inline uint16_t blendPixel(int mode, uint16_t backgroundColor, uint16_t foregroundColor) {
+	int blendedChannels[3];
+
+	for (int channel = 0; channel < 3; channel++) {
+		const int shift = channel * 5;
+		const int background = (backgroundColor >> shift) & 0x1F;
+		const int foreground = (foregroundColor >> shift) & 0x1F;
+		int result = 0;
+
+		switch (mode) {
+			case 0: result = (background + foreground) >> 1; break; // B/2 + F/2
+			case 1: result = background + foreground; break;        // B + F
+			case 2: result = background - foreground; break;        // B - F
+			case 3: result = background + (foreground >> 2); break; // B + F/4
+		}
+
+		blendedChannels[channel] = std::clamp(result, 0, 31);
+	}
+
+	return static_cast<uint16_t>(blendedChannels[0] | (blendedChannels[1] << 5) | (blendedChannels[2] << 10));
+}
+
+
+/// @brief Draws one row of a triangle. The flags are template parameters, so each combination is compiled with only the work it needs:
+/// the pixel loop has no branches on what kind of polygon this is.
+/// @tparam Textured True if the triangle maps a texture.
+/// @tparam Raw True if texture colors bypass shading (only with Textured). Raw polygons never use Gouraud or Dither.
+/// @tparam Gouraud True if vertex colors are interpolated. Without it the shade is the first vertex's color.
+/// @tparam Perspective True to interpolate U and V with each vertex's depth (only with Textured).
+/// @tparam Dither True if the 4x4 ordered dither is applied when packing the color.
+template <bool Textured, bool Raw, bool Gouraud, bool Perspective, bool Dither>
+void renderTriangleRow(const TriangleRowContext& context, int pixelY, double& costAccumulator, int64_t& blendedAccumulator) {
+	// The invariants are copied into locals. This loop stores 16-bit pixels, and a 16-bit store may alias the 16-bit and 8-bit
+	// fields of the Rasterizer and anything read through a reference, so the compiler would otherwise reload them for every pixel.
+	VRAM& vram = *context.vram;
+	uint16_t* const destinationRow = vram.scaledRow(pixelY);
+	const uint16_t* const nativeVram = vram.nativeData(); // textures are read from the native-resolution copy
+	const int scale = context.scale;
+	const int minX = context.minX;
+	const int maxX = context.maxX;
+	const int minY = context.minY;
+	const bool semiTransparent = context.semiTransparent;
+	const bool maskPreserve = context.maskPreserve;
+	const bool maskForceSet = context.maskForceSet;
+	const int semiTransparencyMode = context.semiTransparencyMode;
+	const int8_t* ditherTable = context.ditherTable;
+
+	TriangleEdge rowEdges[3] = { context.edges[0], context.edges[1], context.edges[2] };
+	for (TriangleEdge& edge : rowEdges) edge.valueAtRowStart += edge.stepPerRow * (pixelY - minY);
+
+	// Solve for the span [spanFirst, spanLast] of x in [minX, maxX] covered on this row
+	int spanFirst = minX;
+	int spanLast = maxX;
+	for (int edgeIndex = 0; edgeIndex < 3 && spanFirst <= spanLast; edgeIndex++) {
+		const TriangleEdge& edge = rowEdges[edgeIndex];
+		const int64_t slack = int64_t(edge.valueAtRowStart) - edge.bias; // need slack + stepPerPixel * k >= 0, k = x - minX
+		if (edge.stepPerPixel == 0) {
+			if (slack < 0) spanFirst = maxX + 1; // whole row outside
+		}
+		else if (edge.stepPerPixel > 0) {
+			if (slack < 0) { // first k that makes it non-negative
+				const int64_t firstK = (-slack + edge.stepPerPixel - 1) / edge.stepPerPixel;
+				spanFirst = std::max<int64_t>(spanFirst, minX + firstK);
+			}
+		}
+		else {
+			if (slack < 0) spanFirst = maxX + 1; // already negative and getting more negative
+			else spanLast = std::min<int64_t>(spanLast, minX + slack / (-int64_t(edge.stepPerPixel)));
+		}
+	}
+
+	if (spanFirst > spanLast) return;
+
+	// Charged for what native hardware would have drawn, so the emulated GPU takes the same time at any scale: only the pixels at native positions, on native rows
+	const bool nativeRow = (pixelY % scale == 0);
+	if (nativeRow) {
+		const int nativePixelCount = spanLast / scale - (spanFirst + scale - 1) / scale + 1;
+		if (nativePixelCount > 0) costAccumulator += double(nativePixelCount) * context.perPixelCost + context.rowSetupCost;
+	}
+
+	// The +0.5 rounding bias belongs to the hardware's corner-sampled lookup. Scaled samples in the right/bottom part of a native pixel would round to the next texel (or color step), so the attributes are evaluated half a native pixel, (N - 1) / 2 scaled pixels, up-left of the sample.
+	auto attributeAtSpanStart = [&](const TrianglePlane& plane, int anchorValue) -> int64_t {
+		return (int64_t(anchorValue) << 12) + 0x800
+			+ int64_t(plane.dx) * (spanFirst - context.anchorX)
+			+ int64_t(plane.dy) * (pixelY - context.anchorY)
+			- int64_t(plane.dx + plane.dy) * (scale - 1) / 2;
+	};
+
+	int64_t valueRed = 0, valueGreen = 0, valueBlue = 0, valueU = 0, valueV = 0;
+	int64_t stepRed = 0, stepGreen = 0, stepBlue = 0, stepU = 0, stepV = 0;
+	if constexpr (Gouraud) {
+		valueRed   = attributeAtSpanStart(context.planeRed,   context.anchorRed);
+		valueGreen = attributeAtSpanStart(context.planeGreen, context.anchorGreen);
+		valueBlue  = attributeAtSpanStart(context.planeBlue,  context.anchorBlue);
+		stepRed = context.planeRed.dx;
+		stepGreen = context.planeGreen.dx;
+		stepBlue = context.planeBlue.dx;
+	}
+	if constexpr (Textured && !Perspective) {
+		valueU = attributeAtSpanStart(context.planeU, context.anchorU);
+		valueV = attributeAtSpanStart(context.planeV, context.anchorV);
+		stepU = context.planeU.dx;
+		stepV = context.planeV.dx;
+	}
+
+	// Perspective: the values of u/w, v/w and 1/w at spanFirst, and how they change per pixel
+	double rowUOverW = 0.0, rowVOverW = 0.0, rowOneOverW = 0.0;
+	double stepUOverW = 0.0, stepVOverW = 0.0, stepOneOverW = 0.0;
+	if constexpr (Perspective) {
+		const double samplingShift = context.samplingShift;
+		auto floatAttributeAtSpanStart = [&](const TriangleFloatPlane& plane, double anchorValue) -> double {
+			return anchorValue + plane.dx * (spanFirst - context.anchorX - samplingShift) + plane.dy * (pixelY - context.anchorY - samplingShift);
+		};
+		rowUOverW = floatAttributeAtSpanStart(context.planeUOverW, context.anchorUOverW);
+		rowVOverW = floatAttributeAtSpanStart(context.planeVOverW, context.anchorVOverW);
+		rowOneOverW = floatAttributeAtSpanStart(context.planeOneOverW, context.anchorOneOverW);
+		stepUOverW = context.planeUOverW.dx;
+		stepVOverW = context.planeVOverW.dx;
+		stepOneOverW = context.planeOneOverW.dx;
+	}
+
+	const int anchorRed = context.anchorRed;
+	const int anchorGreen = context.anchorGreen;
+	const int anchorBlue = context.anchorBlue;
+
+	// A flat, untextured, undithered polygon is one color
+	uint16_t flatColor = 0;
+	if constexpr (!Textured && !Gouraud && !Dither) flatColor = packShadedColor<false>(anchorRed, anchorGreen, anchorBlue, 0, 0, ditherTable);
+
+	// Texture lookup state, hoisted
+	const uint16_t* colorLookupTable = context.colorLookupTable;
+	const int textureBaseX = context.textureBaseX;
+	const int textureBaseY = context.textureBaseY;
+	const int textureDepth = context.textureDepth;
+	const int windowKeepX = context.windowKeepX, windowKeepY = context.windowKeepY;
+	const int windowSetX = context.windowSetX, windowSetY = context.windowSetY;
+	const int minimumU = context.minimumU, maximumU = context.maximumU;
+	const int minimumV = context.minimumV, maximumV = context.maximumV;
+
+	// Consecutive scaled pixels mostly land in the same texel, so the last lookup is reused
+	int lastTextureCoordinateX = -1;
+	int lastTextureCoordinateY = -1;
+	uint16_t lastTexel = 0;
+
+	for (int pixelX = spanFirst; pixelX <= spanLast; pixelX++,
+		valueRed += stepRed, valueGreen += stepGreen, valueBlue += stepBlue, valueU += stepU, valueV += stepV) {
+
+		uint16_t finalColor;
+		bool blendThisPixel = semiTransparent && !Textured;
+
+		if constexpr (Textured) {
+			int textureCoordinateX, textureCoordinateY;
+			if constexpr (Perspective) {
+				const double pixelOffset = pixelX - spanFirst;
+				const double oneOverW = rowOneOverW + stepOneOverW * pixelOffset;
+				const double reciprocal = oneOverW > 1e-9 ? 1.0 / oneOverW : 0.0;
+				// Truncating instead of flooring gives the same result here: both are clamped to a minimum that is never negative
+				textureCoordinateX = std::clamp(static_cast<int>((rowUOverW + stepUOverW * pixelOffset) * reciprocal + 0.5), minimumU, maximumU);
+				textureCoordinateY = std::clamp(static_cast<int>((rowVOverW + stepVOverW * pixelOffset) * reciprocal + 0.5), minimumV, maximumV);
+			}
+			else {
+				textureCoordinateX = std::clamp(static_cast<int>(valueU >> 12), minimumU, maximumU);
+				textureCoordinateY = std::clamp(static_cast<int>(valueV >> 12), minimumV, maximumV);
+			}
+
+			textureCoordinateX = ((textureCoordinateX & windowKeepX) | windowSetX) & 0xFF;
+			textureCoordinateY = ((textureCoordinateY & windowKeepY) | windowSetY) & 0xFF;
+
+			if (textureCoordinateX != lastTextureCoordinateX || textureCoordinateY != lastTextureCoordinateY) {
+				// The texture page sits at an arbitrary VRAM X, so a 8-bit / 15-bit texture can run off the right edge of VRAM: hardware wraps it around to the left side
+				const uint16_t* const textureRow = nativeVram + ((textureBaseY + textureCoordinateY) & 0x1FF) * Hardware::VRAM_WIDTH;
+				if (textureDepth == 0) { // 4-bit CLUT
+					const int videoRamX = (textureBaseX + (textureCoordinateX >> 2)) & 0x3FF;
+					const uint16_t word = textureRow[videoRamX];
+					lastTexel = colorLookupTable[(word >> ((textureCoordinateX & 3) * 4)) & 0xF];
+				}
+				else if (textureDepth == 1) { // 8-bit CLUT
+					const int videoRamX = (textureBaseX + (textureCoordinateX >> 1)) & 0x3FF;
+					const uint16_t word = textureRow[videoRamX];
+					lastTexel = colorLookupTable[(word >> ((textureCoordinateX & 1) * 8)) & 0xFF];
+				}
+				else { // 15-bit direct
+					const int videoRamX = (textureBaseX + textureCoordinateX) & 0x3FF;
+					lastTexel = textureRow[videoRamX];
+				}
+				lastTextureCoordinateX = textureCoordinateX;
+				lastTextureCoordinateY = textureCoordinateY;
+			}
+			const uint16_t texel = lastTexel;
+
+			if (texel == 0) continue; // 0x0000 is fully transparent in PS1 textures
+
+			blendThisPixel = semiTransparent && (texel & 0x8000);
+
+			if constexpr (Raw) {
+				finalColor = texel;
+			}
+			else {
+				int shadeRed = anchorRed, shadeGreen = anchorGreen, shadeBlue = anchorBlue;
+				if constexpr (Gouraud) {
+					shadeRed   = std::clamp(static_cast<int>(valueRed >> 12),   0, 255);
+					shadeGreen = std::clamp(static_cast<int>(valueGreen >> 12), 0, 255);
+					shadeBlue  = std::clamp(static_cast<int>(valueBlue >> 12),  0, 255);
+				}
+				finalColor = packShadedColor<Dither>(modulateChannel(texel & 0x1F, shadeRed),
+				                                     modulateChannel((texel >> 5) & 0x1F, shadeGreen),
+				                                     modulateChannel((texel >> 10) & 0x1F, shadeBlue),
+				                                     pixelX, pixelY, ditherTable) | (texel & 0x8000);
+			}
+		}
+		else {
+			if constexpr (Gouraud) {
+				finalColor = packShadedColor<Dither>(std::clamp(static_cast<int>(valueRed >> 12),   0, 255),
+				                                     std::clamp(static_cast<int>(valueGreen >> 12), 0, 255),
+				                                     std::clamp(static_cast<int>(valueBlue >> 12),  0, 255),
+				                                     pixelX, pixelY, ditherTable);
+			}
+			else if constexpr (Dither) {
+				finalColor = packShadedColor<true>(anchorRed, anchorGreen, anchorBlue, pixelX, pixelY, ditherTable);
+			}
+			else {
+				finalColor = flatColor;
+			}
+		}
+
+		if (maskPreserve && (destinationRow[pixelX] & 0x8000)) {
+			continue;
+		}
+		if (blendThisPixel) {
+			// Native positions only, see the row cost above. Only a native row can contain one, so the divide is skipped on the other rows
+			if (nativeRow && static_cast<uint32_t>(pixelX) % static_cast<uint32_t>(scale) == 0) blendedAccumulator++;
+			finalColor = blendPixel(semiTransparencyMode, destinationRow[pixelX], finalColor) | (finalColor & 0x8000);
+		}
+		if (maskForceSet) {
+			finalColor |= 0x8000;
+		}
+		destinationRow[pixelX] = finalColor;
+	}
+
+	// Only a native row holds native pixels; the native-resolution copy is brought up to date once per row instead of once per pixel
+	if (nativeRow) vram.refreshNativeFromScaledRow(pixelY, spanFirst, spanLast);
+}
+
+
+using TriangleRowRenderer = void (*)(const TriangleRowContext&, int, double&, int64_t&);
+
+
+/// @brief Picks the row renderer compiled for this combination of draw flags. 14 combinations exist: flags that cannot matter are folded away first.
+TriangleRowRenderer chooseTriangleRowRenderer(bool textured, bool raw, bool gouraud, bool perspective, bool dither) {
+	if (!textured) {
+		if (gouraud) return dither ? &renderTriangleRow<false, false, true,  false, true>  : &renderTriangleRow<false, false, true,  false, false>;
+		return              dither ? &renderTriangleRow<false, false, false, false, true>  : &renderTriangleRow<false, false, false, false, false>;
+	}
+
+	// Raw textures take the texel as it is, with no shade and nothing to dither
+	if (raw) return perspective ? &renderTriangleRow<true, true, false, true, false> : &renderTriangleRow<true, true, false, false, false>;
+
+	if (gouraud) {
+		if (perspective) return dither ? &renderTriangleRow<true, false, true, true,  true> : &renderTriangleRow<true, false, true, true,  false>;
+		return                   dither ? &renderTriangleRow<true, false, true, false, true> : &renderTriangleRow<true, false, true, false, false>;
+	}
+	if (perspective) return dither ? &renderTriangleRow<true, false, false, true,  true> : &renderTriangleRow<true, false, false, true,  false>;
+	return                   dither ? &renderTriangleRow<true, false, false, false, true> : &renderTriangleRow<true, false, false, false, false>;
+}
+
+} // namespace
+
+
 void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, const Vertex& vertex2, bool isTextured, bool isSemiTransparent, bool isRawTexture, bool isGouraud, uint16_t colorLookupTableX, uint16_t colorLookupTableY, bool perspectiveCorrect) {
 	// Signed area in the ORIGINAL vertex order. It is the denominator of the attribute gradients below.
 	const int32_t denominator = edgeFunction(vertex0.x, vertex0.y, vertex1.x, vertex1.y, vertex2.x, vertex2.y);
@@ -417,12 +779,10 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	// The GPU does not do per-pixel barycentric weights. It derives a per-attribute gradient (d/dx, d/dy)
 	// in fixed point (12 fractional bits), anchors it at the first vertex with a +0.5 rounding bias,
 	// and steps from there. The truncation in these gradients is what real UV/color interpolation looks like.
-	struct Plane { int32_t dx = 0; int32_t dy = 0; };
-
-	auto makePlane = [&](int c0, int c1, int c2) -> Plane {
+	auto makePlane = [&](int c0, int c1, int c2) -> TrianglePlane {
 		const int64_t numeratorX = int64_t(c1 - c0) * (vertex2.y - vertex0.y) - int64_t(c2 - c0) * (vertex1.y - vertex0.y);
 		const int64_t numeratorY = int64_t(c2 - c0) * (vertex1.x - vertex0.x) - int64_t(c1 - c0) * (vertex2.x - vertex0.x);
-		Plane plane;
+		TrianglePlane plane;
 		plane.dx = static_cast<int32_t>(numeratorX * 4096 / denominator);
 		plane.dy = static_cast<int32_t>(numeratorY * 4096 / denominator);
 		return plane;
@@ -431,39 +791,35 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	// Anchor = the first vertex as given (hardware does not sort by Y for attribute interpolation)
 	const Vertex* anchor = &vertex0;
 
-	Plane planeRed, planeGreen, planeBlue, planeU, planeV;
+	TriangleRowContext context;
 	if (isGouraud) {
-		planeRed   = makePlane(vertex0.color & 0xFF, vertex1.color & 0xFF, vertex2.color & 0xFF);
-		planeGreen = makePlane((vertex0.color >> 8) & 0xFF, (vertex1.color >> 8) & 0xFF, (vertex2.color >> 8) & 0xFF);
-		planeBlue  = makePlane((vertex0.color >> 16) & 0xFF, (vertex1.color >> 16) & 0xFF, (vertex2.color >> 16) & 0xFF);
+		context.planeRed   = makePlane(vertex0.color & 0xFF, vertex1.color & 0xFF, vertex2.color & 0xFF);
+		context.planeGreen = makePlane((vertex0.color >> 8) & 0xFF, (vertex1.color >> 8) & 0xFF, (vertex2.color >> 8) & 0xFF);
+		context.planeBlue  = makePlane((vertex0.color >> 16) & 0xFF, (vertex1.color >> 16) & 0xFF, (vertex2.color >> 16) & 0xFF);
 	}
 	if (isTextured) {
-		planeU = makePlane(vertex0.u, vertex1.u, vertex2.u);
-		planeV = makePlane(vertex0.v, vertex1.v, vertex2.v);
+		context.planeU = makePlane(vertex0.u, vertex1.u, vertex2.u);
+		context.planeV = makePlane(vertex0.v, vertex1.v, vertex2.v);
 	}
 
 	// Perspective-correct texturing: u/w, v/w and 1/w are linear across the screen, so each gets a plane, and U and V come back from a divide per pixel
-	struct FloatPlane { double dx = 0.0; double dy = 0.0; };
-
-	auto makeFloatPlane = [&](double c0, double c1, double c2) -> FloatPlane {
-		FloatPlane plane;
+	auto makeFloatPlane = [&](double c0, double c1, double c2) -> TriangleFloatPlane {
+		TriangleFloatPlane plane;
 		plane.dx = ((c1 - c0) * (vertex2.y - vertex0.y) - (c2 - c0) * (vertex1.y - vertex0.y)) / denominator;
 		plane.dy = ((c2 - c0) * (vertex1.x - vertex0.x) - (c1 - c0) * (vertex2.x - vertex0.x)) / denominator;
 		return plane;
 	};
 
-	FloatPlane planeUOverW, planeVOverW, planeOneOverW;
-	double anchorUOverW = 0.0, anchorVOverW = 0.0, anchorOneOverW = 0.0;
 	if (perspectiveCorrect) {
 		const double reciprocal0 = 1.0 / vertex0.preciseW;
 		const double reciprocal1 = 1.0 / vertex1.preciseW;
 		const double reciprocal2 = 1.0 / vertex2.preciseW;
-		anchorUOverW = vertex0.u * reciprocal0;
-		anchorVOverW = vertex0.v * reciprocal0;
-		anchorOneOverW = reciprocal0;
-		planeUOverW = makeFloatPlane(anchorUOverW, vertex1.u * reciprocal1, vertex2.u * reciprocal2);
-		planeVOverW = makeFloatPlane(anchorVOverW, vertex1.v * reciprocal1, vertex2.v * reciprocal2);
-		planeOneOverW = makeFloatPlane(anchorOneOverW, reciprocal1, reciprocal2);
+		context.anchorUOverW = vertex0.u * reciprocal0;
+		context.anchorVOverW = vertex0.v * reciprocal0;
+		context.anchorOneOverW = reciprocal0;
+		context.planeUOverW = makeFloatPlane(context.anchorUOverW, vertex1.u * reciprocal1, vertex2.u * reciprocal2);
+		context.planeVOverW = makeFloatPlane(context.anchorVOverW, vertex1.v * reciprocal1, vertex2.v * reciprocal2);
+		context.planeOneOverW = makeFloatPlane(context.anchorOneOverW, reciprocal1, reciprocal2);
 	}
 
 	const bool isEdge0TopLeft = isTopLeftEdge(second.x, second.y, third.x, third.y);
@@ -479,199 +835,74 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	// it belongs to the triangle) and 1 otherwise (it must be strictly inside). Each edge function is linear, so along one
 	// scanline the covered pixels form a single span that can be solved for exactly with integer division. This visits
 	// the same pixels as testing every pixel of the bounding box, without testing the ones outside the triangle.
-	struct Edge {
-		int32_t valueAtRowStart;  // edge function at (minX, current row)
-		int32_t stepPerPixel;     // change per +1 in x
-		int32_t stepPerRow;       // change per +1 in y
-		int32_t bias;
-	};
-	auto makeEdge = [&](const Vertex& a, const Vertex& b, bool topLeft) -> Edge {
-		Edge edge;
+	auto makeEdge = [&](const Vertex& a, const Vertex& b, bool topLeft) -> TriangleEdge {
+		TriangleEdge edge;
 		edge.valueAtRowStart = edgeFunction(a.x, a.y, b.x, b.y, minX, minY);
 		edge.stepPerPixel = -(b.y - a.y);
 		edge.stepPerRow = b.x - a.x;
 		edge.bias = topLeft ? 0 : 1;
 		return edge;
 	};
-	Edge edges[3] = {
-		makeEdge(second, third, isEdge0TopLeft),
-		makeEdge(third, first, isEdge1TopLeft),
-		makeEdge(first, second, isEdge2TopLeft),
-	};
+	context.edges[0] = makeEdge(second, third, isEdge0TopLeft);
+	context.edges[1] = makeEdge(third, first, isEdge1TopLeft);
+	context.edges[2] = makeEdge(first, second, isEdge2TopLeft);
 
+	context.vram = &vram;
+	context.scale = internalResolutionScale;
+	context.minX = minX;
+	context.maxX = maxX;
+	context.minY = minY;
 
-	// The +0.5 rounding bias below belongs to the hardware's corner-sampled lookup. Scaled samples in the right/bottom part of a native pixel would round to the next texel (or color step), so the attributes are evaluated half a native pixel, (N - 1) / 2 scaled pixels, up-left of the sample. That is a fraction of a scaled pixel for even N, which is why it is subtracted from the value and not from the coordinates.
-	auto attributeAtRowSpanStart = [&](const Plane& plane, int anchorValue, int startX, int pixelY) -> int64_t {
-		return (int64_t(anchorValue) << 12) + 0x800
-			+ int64_t(plane.dx) * (startX - anchor->x)
-			+ int64_t(plane.dy) * (pixelY - anchor->y)
-			- int64_t(plane.dx + plane.dy) * (internalResolutionScale - 1) / 2;
-	};
+	context.anchorX = anchor->x;
+	context.anchorY = anchor->y;
+	context.anchorU = anchor->u;
+	context.anchorV = anchor->v;
+	context.anchorRed   = vertex0.color & 0xFF;
+	context.anchorGreen = (vertex0.color >> 8) & 0xFF;
+	context.anchorBlue  = (vertex0.color >> 16) & 0xFF;
 
-	// The same half-native-pixel sampling shift as above, for the float planes
-	const double samplingShift = (internalResolutionScale - 1) / 2.0;
-	auto floatAttributeAtRowSpanStart = [&](const FloatPlane& plane, double anchorValue, int startX, int pixelY) -> double {
-		return anchorValue + plane.dx * (startX - anchor->x - samplingShift) + plane.dy * (pixelY - anchor->y - samplingShift);
-	};
-
-	const int anchorRed   = vertex0.color & 0xFF;
-	const int anchorGreen = (vertex0.color >> 8) & 0xFF;
-	const int anchorBlue  = (vertex0.color >> 16) & 0xFF;
+	// The same half-native-pixel sampling shift as in the row renderer, for the float planes
+	context.samplingShift = (internalResolutionScale - 1) / 2.0;
 
 	// Native sampling never leaves the texel range of the triangle's own vertices, finer samples at scale can, which would pull in texels of the neighbouring tile
-	const int minimumU = std::min({vertex0.u, vertex1.u, vertex2.u});
-	const int maximumU = std::max({vertex0.u, vertex1.u, vertex2.u});
-	const int minimumV = std::min({vertex0.v, vertex1.v, vertex2.v});
-	const int maximumV = std::max({vertex0.v, vertex1.v, vertex2.v});
+	context.minimumU = std::min({vertex0.u, vertex1.u, vertex2.u});
+	context.maximumU = std::max({vertex0.u, vertex1.u, vertex2.u});
+	context.minimumV = std::min({vertex0.v, vertex1.v, vertex2.v});
+	context.maximumV = std::max({vertex0.v, vertex1.v, vertex2.v});
+
+	context.colorLookupTable = activeCLUT;
+	context.textureBaseX = texturePageBaseX;
+	context.textureBaseY = texturePageBaseY;
+	context.textureDepth = texturePageColorDepth;
+	context.windowKeepX = ~(textureWindowMaskX * 8);
+	context.windowKeepY = ~(textureWindowMaskY * 8);
+	context.windowSetX = (textureWindowOffsetX & textureWindowMaskX) * 8;
+	context.windowSetY = (textureWindowOffsetY & textureWindowMaskY) * 8;
+
+	context.ditherTable = &kDitherTable[0][0];
+	context.semiTransparencyMode = texturePageSemiTransparency;
+	context.semiTransparent = isSemiTransparent;
+	context.maskPreserve = maskPreserve;
+	context.maskForceSet = maskForceSet;
 
 	drawCost += Hardware::GPU_COST_PRIMITIVE_SETUP;
-	const double perPixelCost = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0);
-	
-	// Renders the rows firstRow, firstRow + rowStride, ... up to maxY. Rows don't depend on each other, so interleaved slices of one triangle can run on different threads: they write different VRAM rows and read only values that are fixed for the whole triangle.
-	auto renderRow = [&](int pixelY, double& costAccumulator, int64_t& blendedAccumulator) {
-		Edge rowEdges[3] = { edges[0], edges[1], edges[2] };
-		for (Edge& edge : rowEdges) edge.valueAtRowStart += edge.stepPerRow * (pixelY - minY);
+	context.perPixelCost = Hardware::GPU_COST_PIXEL_BASE + (isTextured ? Hardware::GPU_COST_PIXEL_TEXTURED : 0.0);
+	context.rowSetupCost = Hardware::GPU_COST_ROW_SETUP;
 
-		// Solve for the span [spanFirst, spanLast] of x in [minX, maxX] covered on this row
-		int spanFirst = minX;
-		int spanLast = maxX;
-		for (int edgeIndex = 0; edgeIndex < 3 && spanFirst <= spanLast; edgeIndex++) {
-			const Edge& edge = rowEdges[edgeIndex];
-			const int64_t slack = int64_t(edge.valueAtRowStart) - edge.bias; // need slack + stepPerPixel * k >= 0, k = x - minX
-			if (edge.stepPerPixel == 0) {
-				if (slack < 0) spanFirst = maxX + 1; // whole row outside
-			}
-			else if (edge.stepPerPixel > 0) {
-				if (slack < 0) { // first k that makes it non-negative
-					const int64_t firstK = (-slack + edge.stepPerPixel - 1) / edge.stepPerPixel;
-					spanFirst = std::max<int64_t>(spanFirst, minX + firstK);
-				}
-			}
-			else {
-				if (slack < 0) spanFirst = maxX + 1; // already negative and getting more negative
-				else spanLast = std::min<int64_t>(spanLast, minX + slack / (-int64_t(edge.stepPerPixel)));
-			}
-		}
-
-		if (spanFirst > spanLast) return;
-
-		// Charged for what native hardware would have drawn, so the emulated GPU takes the same time at any scale: only the pixels at native positions, on native rows
-		if (pixelY % internalResolutionScale == 0) {
-			const int nativePixelCount = spanLast / internalResolutionScale - (spanFirst + internalResolutionScale - 1) / internalResolutionScale + 1;
-			if (nativePixelCount > 0) costAccumulator += double(nativePixelCount) * perPixelCost + Hardware::GPU_COST_ROW_SETUP;
-		}
-
-
-		int64_t valueRed = 0, valueGreen = 0, valueBlue = 0, valueU = 0, valueV = 0;
-		if (isGouraud) {
-			valueRed   = attributeAtRowSpanStart(planeRed,   anchorRed,   spanFirst, pixelY);
-			valueGreen = attributeAtRowSpanStart(planeGreen, anchorGreen, spanFirst, pixelY);
-			valueBlue  = attributeAtRowSpanStart(planeBlue,  anchorBlue,  spanFirst, pixelY);
-		}
-		if (isTextured) {
-			valueU = attributeAtRowSpanStart(planeU, anchor->u, spanFirst, pixelY);
-			valueV = attributeAtRowSpanStart(planeV, anchor->v, spanFirst, pixelY);
-		}
-
-		double rowUOverW = 0.0, rowVOverW = 0.0, rowOneOverW = 0.0; // the values at spanFirst
-		if (perspectiveCorrect) {
-			rowUOverW = floatAttributeAtRowSpanStart(planeUOverW, anchorUOverW, spanFirst, pixelY);
-			rowVOverW = floatAttributeAtRowSpanStart(planeVOverW, anchorVOverW, spanFirst, pixelY);
-			rowOneOverW = floatAttributeAtRowSpanStart(planeOneOverW, anchorOneOverW, spanFirst, pixelY);
-		}
-
-		// Consecutive scaled pixels mostly land in the same texel, so the last lookup is reused
-		int lastTextureCoordinateX = -1;
-		int lastTextureCoordinateY = -1;
-		uint16_t lastTexel = 0;
-
-		for (int pixelX = spanFirst; pixelX <= spanLast; pixelX++,
-			valueRed += planeRed.dx, valueGreen += planeGreen.dx, valueBlue += planeBlue.dx, valueU += planeU.dx, valueV += planeV.dx) {
-
-			int shadeRed = anchorRed;
-			int shadeGreen = anchorGreen;
-			int shadeBlue = anchorBlue;
-
-			if (isGouraud) {
-				shadeRed   = std::clamp(static_cast<int>(valueRed >> 12),   0, 255);
-				shadeGreen = std::clamp(static_cast<int>(valueGreen >> 12), 0, 255);
-				shadeBlue  = std::clamp(static_cast<int>(valueBlue >> 12),  0, 255);
-			}
-
-			uint16_t finalColor;
-
-			bool blendThisPixel = isSemiTransparent && !isTextured;
-
-			if (isTextured) {
-				int textureCoordinateX, textureCoordinateY;
-				if (perspectiveCorrect) {
-					const double pixelOffset = pixelX - spanFirst;
-					const double oneOverW = rowOneOverW + planeOneOverW.dx * pixelOffset;
-					const double reciprocal = oneOverW > 1e-9 ? 1.0 / oneOverW : 0.0;
-					textureCoordinateX = std::clamp(static_cast<int>(std::floor((rowUOverW + planeUOverW.dx * pixelOffset) * reciprocal + 0.5)), minimumU, maximumU);
-					textureCoordinateY = std::clamp(static_cast<int>(std::floor((rowVOverW + planeVOverW.dx * pixelOffset) * reciprocal + 0.5)), minimumV, maximumV);
-				}
-				else {
-					textureCoordinateX = std::clamp(static_cast<int>(valueU >> 12), minimumU, maximumU);
-					textureCoordinateY = std::clamp(static_cast<int>(valueV >> 12), minimumV, maximumV);
-				}
-
-				textureCoordinateX = (textureCoordinateX & ~(textureWindowMaskX * 8)) | ((textureWindowOffsetX & textureWindowMaskX) * 8);
-				textureCoordinateY = (textureCoordinateY & ~(textureWindowMaskY * 8)) | ((textureWindowOffsetY & textureWindowMaskY) * 8);
-
-				textureCoordinateX &= 0xFF;
-				textureCoordinateY &= 0xFF;
-
-				if (textureCoordinateX != lastTextureCoordinateX || textureCoordinateY != lastTextureCoordinateY) {
-					lastTexel = sampleTexture(textureCoordinateX, textureCoordinateY, colorLookupTableX, colorLookupTableY);
-					lastTextureCoordinateX = textureCoordinateX;
-					lastTextureCoordinateY = textureCoordinateY;
-				}
-				const uint16_t texel = lastTexel;
-				
-				if (texel == 0) continue; // 0x0000 is fully transparent in PS1 textures
-
-				blendThisPixel = isSemiTransparent && (texel & 0x8000);
-
-				if (!isRawTexture) {
-					finalColor = packColor(modulate(texel & 0x1F, shadeRed),
-					                       modulate((texel >> 5) & 0x1F, shadeGreen),
-					                       modulate((texel >> 10) & 0x1F, shadeBlue),
-					                       pixelX, pixelY, ditherThisDraw) | (texel & 0x8000);
-				}
-				else {
-					finalColor = texel;
-				}
-			}
-			else {
-				finalColor = packColor(shadeRed, shadeGreen, shadeBlue, pixelX, pixelY, ditherThisDraw);
-			}
-
-			if (maskPreserve && (vram.readScaledPixel(pixelX, pixelY) & 0x8000)) {
-				continue;
-			}
-			if (blendThisPixel) {
-				if (pixelX % internalResolutionScale == 0 && pixelY % internalResolutionScale == 0) blendedAccumulator++; // native positions only, see the row cost above
-				finalColor = blendSemiTransparent(vram.readScaledPixel(pixelX, pixelY), finalColor) | (finalColor & 0x8000);
-			}
-			if (maskForceSet) {
-				finalColor |= 0x8000;
-			}
-			vram.writeScaledPixel(pixelX, pixelY, finalColor);
-		}
-	
-	};
+	// Gouraud and dither only matter to polygons that shade, and perspective only to textured ones
+	const TriangleRowRenderer renderRow = chooseTriangleRowRenderer(isTextured, isRawTexture, isGouraud, perspectiveCorrect && isTextured, ditherThisDraw);
 
 	int64_t blendedPixels = 0;
 	const int rowCount = maxY - minY + 1;
 	const int64_t boundingBoxPixelCount = int64_t(maxX - minX + 1) * rowCount;
 
+	// Rows don't depend on each other, so interleaved rows of one triangle can run on different threads: they write different VRAM rows and read only values that are fixed for the whole triangle.
 	if (workerPool && boundingBoxPixelCount >= parallelMinimumPixelCount) {
 		struct alignas(128) ThreadTotals { double cost = 0.0; int64_t blendedPixels = 0; };
 		ThreadTotals threadTotals[RasterWorkerPool::maximumThreadCount];
 
 		auto renderRowOnThread = [&](int rowIndex, int threadIndex) {
-			renderRow(minY + rowIndex, threadTotals[threadIndex].cost, threadTotals[threadIndex].blendedPixels);
+			renderRow(context, minY + rowIndex, threadTotals[threadIndex].cost, threadTotals[threadIndex].blendedPixels);
 		};
 		workerPool->run(rowCount, renderRowOnThread);
 
@@ -682,7 +913,7 @@ void Rasterizer::drawTriangle(const Vertex& vertex0, const Vertex& vertex1, cons
 	}
 	else {
 		for (int pixelY = minY; pixelY <= maxY; pixelY++) {
-			renderRow(pixelY, drawCost, blendedPixels);
+			renderRow(context, pixelY, drawCost, blendedPixels);
 		}
 	}
 

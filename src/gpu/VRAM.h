@@ -7,17 +7,18 @@
 
 class VRAM {
 public:
-	explicit VRAM(uint32_t scale) : internalResolutionScale(scale), scaledWidth(Hardware::VRAM_WIDTH * scale), data(scaledWidth * Hardware::VRAM_HEIGHT * scale) {}
+	explicit VRAM(uint32_t scale) : internalResolutionScale(scale), scaledWidth(Hardware::VRAM_WIDTH * scale), data(scaledWidth * Hardware::VRAM_HEIGHT * scale), nativeMirror(scale > 1 ? Hardware::VRAM_WIDTH * Hardware::VRAM_HEIGHT : 0) {}
 
 
     /// @brief Reads a 16-bit pixel from VRAM at (x, y) with hardware coordinate wrapping.
+    /// Reads the native-resolution copy, which holds exactly the value of the scaled pixel at the top-left of the native pixel's block. It is a third (at x3) of the memory the scaled image would be sampled from.
     /// @param x Horizontal pixel coordinate (0-1023). Automatically wraps on overflow.
     /// @param y Vertical pixel coordinate (0-511). Automatically wraps on overflow.
     /// @return 16-bit BGR555 color value stored at the coordinates.
     inline uint16_t readPixel(uint32_t x, uint32_t y) const {
-        uint32_t wrappedX = x & (Hardware::VRAM_WIDTH - 1);
-        uint32_t wrappedY = y & (Hardware::VRAM_HEIGHT - 1);
-        return data[wrappedY * internalResolutionScale * scaledWidth + wrappedX * internalResolutionScale];
+        const uint32_t wrappedX = x & (Hardware::VRAM_WIDTH - 1);
+        const uint32_t wrappedY = y & (Hardware::VRAM_HEIGHT - 1);
+        return nativeData()[wrappedY * Hardware::VRAM_WIDTH + wrappedX];
     }
 
 
@@ -33,6 +34,7 @@ public:
 		for (uint32_t blockRow = 0; blockRow < internalResolutionScale; blockRow++) {
 			std::fill_n(&data[(blockY + blockRow) * scaledWidth + blockX], internalResolutionScale, color);
 		}
+		if (internalResolutionScale > 1) nativeMirror[wrappedY * Hardware::VRAM_WIDTH + wrappedX] = color;
     }
 
 
@@ -41,7 +43,42 @@ public:
 
 
 	/// @brief Writes a single pixel of the scaled image. Coordinates are scaled VRAM coordinates and are NOT wrapped, the caller clips them.
-	inline void writeScaledPixel(uint32_t scaledX, uint32_t scaledY, uint16_t color) { data[scaledY * scaledWidth + scaledX] = color; }
+	/// When the pixel is the top-left of a native pixel's block, the native-resolution copy is updated too.
+	inline void writeScaledPixel(uint32_t scaledX, uint32_t scaledY, uint16_t color) {
+		data[scaledY * scaledWidth + scaledX] = color;
+		if (internalResolutionScale > 1) {
+			const uint32_t nativeX = scaledX / internalResolutionScale;
+			const uint32_t nativeY = scaledY / internalResolutionScale;
+			if (nativeX * internalResolutionScale == scaledX && nativeY * internalResolutionScale == scaledY) {
+				nativeMirror[nativeY * Hardware::VRAM_WIDTH + nativeX] = color;
+			}
+		}
+	}
+
+
+	/// @brief The native-resolution image: Hardware::VRAM_WIDTH x Hardware::VRAM_HEIGHT halfwords, row after row. At native scale this is the VRAM image itself.
+	inline const uint16_t* nativeData() const { return internalResolutionScale > 1 ? nativeMirror.data() : data.data(); }
+
+
+	/// @brief A row of the scaled image, for a span loop that writes many pixels of one row.
+	/// Anything written through it must be followed by refreshNativeFromScaledRow, or the native-resolution copy goes stale.
+	inline uint16_t* scaledRow(uint32_t scaledY) { return &data[scaledY * scaledWidth]; }
+
+
+	/// @brief Brings the native-resolution copy up to date after scaled pixels [firstScaledX, lastScaledX] of one row were written through scaledRow.
+	inline void refreshNativeFromScaledRow(uint32_t scaledY, uint32_t firstScaledX, uint32_t lastScaledX) {
+		if (internalResolutionScale == 1 || scaledY % internalResolutionScale != 0) return;
+
+		const uint32_t firstNativeX = (firstScaledX + internalResolutionScale - 1) / internalResolutionScale;
+		const uint32_t lastNativeX = lastScaledX / internalResolutionScale;
+		if (firstNativeX > lastNativeX) return;
+
+		uint16_t* nativeRow = &nativeMirror[(scaledY / internalResolutionScale) * Hardware::VRAM_WIDTH];
+		const uint16_t* scaledSource = &data[scaledY * scaledWidth];
+		for (uint32_t nativeX = firstNativeX; nativeX <= lastNativeX; nativeX++) {
+			nativeRow[nativeX] = scaledSource[nativeX * internalResolutionScale];
+		}
+	}
 
 
     /// @brief Gets a direct read-only pointer to the raw VRAM buffer.
@@ -102,6 +139,10 @@ private:
     uint32_t internalResolutionScale;
 	uint32_t scaledWidth;
     std::vector<uint16_t> data;
+
+	// A native-resolution copy of the image above (empty at native scale, where the image is already native). Entry (x, y) always equals the scaled pixel at (x * scale, y * scale).
+	// All writes to `data` are in this class, and each one keeps this copy in step.
+	std::vector<uint16_t> nativeMirror;
 
     uint16_t displayAreaX = 0;
     uint16_t displayAreaY = 0;
