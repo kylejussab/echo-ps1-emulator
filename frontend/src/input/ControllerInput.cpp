@@ -58,6 +58,23 @@ NavInput ControllerInput::handleEvent(const SDL_Event& event) {
 		removePad(event.gdevice.which);
 		break;
 
+	case SDL_EVENT_JOYSTICK_BATTERY_UPDATED:
+		for (Pad& pad : pads) {
+			if (pad.id == event.jbattery.which) {
+				if (pad.connectPending) {
+					pad.connectPending = false;
+					int percent = -1;
+					bool charging = false;
+					readBattery(pad.handle, percent, charging);
+					notify(ControllerNotice::Type::Connected, pad.slot, percent);
+				}
+				checkBattery(pad);
+				break;
+			}
+		}
+		break;
+		
+
 	case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
 		if (gamepad && event.gbutton.which == gamepadId) {
 			const NavInput input = handleButton(event.gbutton.button);
@@ -124,6 +141,15 @@ void ControllerInput::open(SDL_JoystickID id) {
 
 	const char* name = SDL_GetGamepadName(handle);
 	std::cout << "DUALSHOCK: Controller Connected as Player " << slot << " (" << (name ? name : "unknown") << ")" << std::endl;
+
+	int percent = -1;
+	bool charging = false;
+	readBattery(handle, percent, charging);
+
+	if (percent >= 0) notify(ControllerNotice::Type::Connected, slot, percent);
+	else pads.back().connectPending = true; // the battery isn't known yet: the first battery update sends the notice
+
+	checkBattery(pads.back());
 
 	assignMenuPad();
 }
@@ -224,10 +250,14 @@ void ControllerInput::removePad(SDL_JoystickID id) {
 	const auto it = std::find_if(pads.begin(), pads.end(), [id](const Pad& pad) { return pad.id == id; });
 	if (it == pads.end()) return;
 
-	std::cout << "DUALSHOCK: Controller Disconnected (Player " << it->slot << ")" << std::endl;
+	const int slot = it->slot;
+
+	std::cout << "DUALSHOCK: Controller Disconnected (Player " << slot << ")" << std::endl;
 	SDL_CloseGamepad(it->handle);
 
 	pads.erase(it);
+
+	notify(ControllerNotice::Type::Disconnected, slot);
 
 	// If that was the menu pad, the menus go to the lowest player number left, if there is one
 	assignMenuPad();
@@ -264,5 +294,29 @@ void ControllerInput::compactSlots() {
 	for (Pad& pad : pads) {
 		pad.slot = slot++;
 		SDL_SetGamepadPlayerIndex(pad.handle, pad.slot - 1); // lowest first, so a number is always free by the time a pad moves onto it
+	}
+}
+
+void ControllerInput::notify(ControllerNotice::Type type, int slot, int batteryPercent) {
+	if (!onNotice) return;
+	onNotice({ type, slot, batteryPercent });
+}
+
+
+void ControllerInput::checkBattery(Pad& pad) {
+	int percent = -1;
+	bool charging = false;
+	readBattery(pad.handle, percent, charging);
+
+	if (percent < 0) return; // wired, or unreadable
+
+	if (charging || percent >= lowBatteryRearmPercent) {
+		pad.lowBatteryWarned = false;
+		return;
+	}
+
+	if (percent <= lowBatteryPercent && !pad.lowBatteryWarned) {
+		pad.lowBatteryWarned = true;
+		notify(ControllerNotice::Type::LowBattery, pad.slot, percent);
 	}
 }

@@ -24,9 +24,11 @@ constexpr int ringMidFromPercent  = 34;   // this and above is orange, below it 
 constexpr float normalPollSeconds = 2.0f;
 constexpr float fastPollSeconds   = 0.25f;
 
+// The ring sweeps up from empty when it first appears. While it sweeps, refresh() runs every frame.
+constexpr float ringSweepSeconds = 1.4f;
+constexpr float animFrameSeconds = 1.0f / 60.0f;
+
 constexpr const char* controllerSvg  = "icons/controller.svg";
-constexpr const char* batterySvg     = "icons/battery.svg";
-constexpr const char* batteryBarSvg  = "icons/battery bar.svg";
 constexpr const char* playerFont     = "fonts/GoogleSans-SemiBold.ttf";
 constexpr const char* noneSvg = "icons/none.svg";
 constexpr float noneIconSize  = 54.0f;
@@ -37,23 +39,20 @@ constexpr float noneIconOffsetY = 53.3f;
 constexpr int playerFontSize = 12;
 
 constexpr float controllerIconWidth  = 30.0f;
-constexpr float controllerIconHeight = 22.67f;
+constexpr float controllerIconHeight = 30.0f;
 
-// These match icons/battery.svg (40 x 20) and icons/battery_bar.svg (7 x 10).
-// Bar positions are measured from the battery's top left corner. Change them if you swap the artwork.
-constexpr float batteryWidth  = 16.0f;
-constexpr float batteryHeight = 10.18f;
-constexpr float barWidth      = 2.91f;
-constexpr float barHeight     = 5.82f;
-constexpr float barFirstX     = 3.4f;
-constexpr float barPitch      = 3.8f;
-constexpr float barY          = 2.25f;
+// Each battery state is its own icon, drawn at the same spot. The icons are square, so one size covers both width and height.
+constexpr float batterySize = 16.0f;
 
-constexpr const char* boltSvg = "icons/bolt.svg";
-constexpr float boltWidth   = 5.0f;
-constexpr float boltHeight  = 8.0f;
-constexpr float boltOffsetX = 6.0f;
-constexpr float boltOffsetY = 1.0f;
+// The order here is the index into Slot::batteryIcons
+enum BatteryIcon { BatteryFull, BatteryHalf, BatteryLow, BatteryCharging, BatteryIconCount };
+
+constexpr const char* batterySvgs[BatteryIconCount] = {
+	"icons/batteryfull.svg",
+	"icons/batteryhalf.svg",
+	"icons/batterylow.svg",
+	"icons/batterycharging.svg",
+};
 
 // Top left of each element, measured from the widget's top left corner (design units)
 constexpr float playerNumberOffsetX   = 78.0f;
@@ -61,23 +60,27 @@ constexpr float playerNumberOffsetY   = 48.0f;
 constexpr float batteryOffsetX        = 72.0f;
 constexpr float batteryOffsetY        = 97.0f;
 constexpr float controllerIconOffsetX = 65.0f;
-constexpr float controllerIconOffsetY = 67.0f;
+constexpr float controllerIconOffsetY = 63.0f;
 
 
 constexpr SDL_FColor transparent = { 0.0f, 0.0f, 0.0f, 0.0f };
 constexpr SDL_FColor white       = { 1.0f, 1.0f, 1.0f, 1.0f };
 
-int barsForPercent(int percent) {
-	if (percent >= 67) return 3;
-	if (percent >= 34) return 2;
-	if (percent >= 10) return 1;
-	return 0;
+BatteryIcon batteryIconForPercent(int percent) {
+	if (percent >= 67) return BatteryFull;
+	if (percent >= 34) return BatteryHalf;
+	return BatteryLow;
 }
 
 SDL_FColor ringColorForPercent(int percent) {
 	if (percent >= ringGoodFromPercent) return ringColorGood;
 	if (percent >= ringMidFromPercent)  return ringColorMid;
 	return ringColorLow;
+}
+
+float easeOutCubic(float t) {
+	const float inv = 1.0f - t;
+	return 1.0f - inv * inv * inv;
 }
 
 } // namespace
@@ -110,10 +113,10 @@ void ControllerWidget::addSlot(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* u
 	slot.ring->setInteractable(false);
 
 	slot.controllerIcon = makeIcon(controllerSvg, controllerIconWidth, controllerIconHeight);
-	slot.batteryOutline = makeIcon(batterySvg, batteryWidth, batteryHeight);
-	for (IconTile*& bar : slot.batteryBars) bar = makeIcon(batteryBarSvg, barWidth, barHeight);
 
-	slot.chargingBolt = makeIcon(boltSvg, boltWidth, boltHeight)->setIconColor(ringColorGood);
+	// One icon per battery state, only one is visible at a time. Only the charging one is green.
+	for (int i = 0; i < BatteryIconCount; ++i) slot.batteryIcons[i] = makeIcon(batterySvgs[i], batterySize, batterySize);
+	slot.batteryIcons[BatteryCharging]->setIconColor(ringColorGood);
 
 	slot.playerNumber = addChild<TextTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
 	slot.playerNumber->setFont(playerFont, playerFontSize);
@@ -121,9 +124,7 @@ void ControllerWidget::addSlot(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* u
 
 	// The icons never change, so they are built once here. The ring and number build when they get their values.
 	slot.controllerIcon->build(gpuDevice, uploadCmd);
-	slot.batteryOutline->build(gpuDevice, uploadCmd);
-	for (IconTile* bar : slot.batteryBars) bar->build(gpuDevice, uploadCmd);
-	slot.chargingBolt->build(gpuDevice, uploadCmd);
+	for (IconTile* icon : slot.batteryIcons) icon->build(gpuDevice, uploadCmd);
 
 	m_slots.push_back(slot);
 }
@@ -131,21 +132,30 @@ void ControllerWidget::addSlot(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* u
 
 ControllerWidget* ControllerWidget::setStatusSource(std::function<std::vector<ControllerStatus>()> source) {
 	m_source = std::move(source);
+	m_nextPollTicks = 0; // poll the new source on the next refresh
 	requestUpdate();
 	return this;
 }
 
 
 void ControllerWidget::refresh(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
-	const std::vector<ControllerStatus> statuses = m_source ? m_source() : std::vector<ControllerStatus>{};
+	const Uint64 now = SDL_GetTicks();
+
+	// While a ring is sweeping, refresh runs every frame, so the source is only asked when a poll is due.
+	// m_shown holds the last result in between.
+	const bool polling = now >= m_nextPollTicks;
+	if (polling) m_shown = m_source ? m_source() : std::vector<ControllerStatus>{};
+
+	const std::vector<ControllerStatus>& statuses = m_shown;
 	const int count = static_cast<int>(statuses.size());
 
 	// One slot's width per controller. With none, a single slot's width is kept.
-	setSize(m_slotWidth * static_cast<float>(std::max(count, 1)), height);
+	if (polling) setSize(m_slotWidth * static_cast<float>(std::max(count, 1)), height);
 
 	while (m_slots.size() < statuses.size()) addSlot(gpuDevice, uploadCmd);
 
 	bool waitingForBattery = false;
+	bool sweeping = false;
 
 	for (size_t i = 0; i < m_slots.size(); ++i) {
 		Slot& slot = m_slots[i];
@@ -153,10 +163,10 @@ void ControllerWidget::refresh(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* u
 		// Slots past the connected count are hidden, not destroyed, so they are ready if a controller returns
 		if (i >= statuses.size()) {
 			slot.ring->setVisible(false);
+			slot.ringShown = false;
+			slot.ringSweeping = false;
 			slot.controllerIcon->setVisible(false);
-			slot.batteryOutline->setVisible(false);
-			for (IconTile* bar : slot.batteryBars) bar->setVisible(false);
-			slot.chargingBolt->setVisible(false);
+			for (IconTile* icon : slot.batteryIcons) icon->setVisible(false);
 			slot.playerNumber->setVisible(false);
 			continue;
 		}
@@ -172,30 +182,52 @@ void ControllerWidget::refresh(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* u
 		slot.playerNumber->setVisible(true);
 
 		const bool hasPercent = status.batteryPercent >= 0;
-		const bool hasBattery = hasPercent || status.charging;
 
-		// While charging the bolt replaces the bars
-		const int bars = (hasPercent && !status.charging) ? barsForPercent(status.batteryPercent) : 0;
+		// Charging wins over the level. -1 means no battery icon at all.
+		int shownBattery = -1;
+		if (status.charging)    shownBattery = BatteryCharging;
+		else if (hasPercent)    shownBattery = batteryIconForPercent(status.batteryPercent);
 
-		slot.batteryOutline->setVisible(hasBattery);
-		slot.chargingBolt->setVisible(status.charging);
-		for (int b = 0; b < batteryBars; ++b) slot.batteryBars[b]->setVisible(b >= batteryBars - bars);
+		for (int b = 0; b < BatteryIconCount; ++b) slot.batteryIcons[b]->setVisible(b == shownBattery);
 
 		slot.ring->setVisible(hasPercent);
 		if (hasPercent) {
-			slot.ring->setProgress(status.batteryPercent / 100.0f)
+			// The sweep only plays when the ring first appears (controller connected, or its battery level first known).
+			// After that the ring just jumps to new values.
+			if (!slot.ringShown) {
+				slot.ringShown = true;
+				slot.ringSweeping = true;
+				slot.ringSweepStart = now;
+			}
+
+			float progress = status.batteryPercent / 100.0f;
+			if (slot.ringSweeping) {
+				const float elapsed = static_cast<float>(now - slot.ringSweepStart) / 1000.0f;
+				const float t = std::min(elapsed / ringSweepSeconds, 1.0f);
+				progress *= easeOutCubic(t);
+
+				if (t >= 1.0f) slot.ringSweeping = false;
+				else sweeping = true;
+			}
+
+			// The colour is the final one from the first frame, so it doesn't change on the way up
+			slot.ring->setProgress(progress)
 			         ->setProgressColor(ringColorForPercent(status.batteryPercent))
 			         ->build(gpuDevice, uploadCmd);
 		}
 		else {
 			waitingForBattery = true;
+			slot.ringShown = false; // so the sweep plays when the level arrives
+			slot.ringSweeping = false;
 		}
 	}
 
 	m_noneIcon->setVisible(count == 0);
-	m_shown = statuses;
 
-	setUpdateInterval(waitingForBattery ? fastPollSeconds : normalPollSeconds);
+	const float pollSeconds = waitingForBattery ? fastPollSeconds : normalPollSeconds;
+	if (polling) m_nextPollTicks = now + static_cast<Uint64>(pollSeconds * 1000.0f);
+
+	setUpdateInterval(sweeping ? animFrameSeconds : pollSeconds);
 }
 
 
@@ -210,13 +242,8 @@ void ControllerWidget::layoutChildren() {
 		slot.ring->setPosition(left + ringOffsetX, y + ringOffsetY);
 		slot.playerNumber->setPosition(left + playerNumberOffsetX, y + playerNumberOffsetY);
 
-		const float batteryX = left + batteryOffsetX;
-		const float batteryY = y + batteryOffsetY;
-		slot.batteryOutline->setPosition(batteryX, batteryY);
-		for (int b = 0; b < batteryBars; ++b) {
-			slot.batteryBars[b]->setPosition(batteryX + barFirstX + b * barPitch, batteryY + barY);
-		}
-		slot.chargingBolt->setPosition(batteryX + boltOffsetX, batteryY + boltOffsetY);
+		// All four battery icons share one spot
+		for (IconTile* icon : slot.batteryIcons) icon->setPosition(left + batteryOffsetX, y + batteryOffsetY);
 
 		slot.controllerIcon->setPosition(left + controllerIconOffsetX, y + controllerIconOffsetY);
 	}

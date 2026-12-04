@@ -44,12 +44,13 @@ std::string readFirstLine(const std::string& path) {
 
 
 GameBackground::GameBackground(SDL_GPUDevice* device, SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler)
-	: Tile(0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }),
+	: Tile(0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.3f, 0.3f, 0.3f, 1.0f }),
 	  m_device(device), m_rectanglePipeline(rectanglePipeline), m_imagePipeline(imagePipeline), m_sampler(sampler),
 	  m_overlay(0.0f, 0.0f, Renderer::designWidth, Renderer::designHeight, SDL_FColor{ 0.0f, 0.0f, 0.0f, overlayOpacity })
 {
 	m_creditLabel = std::make_unique<TextTile>(0.0f, 0.0f, textPipeline, sampler);
 	m_creditLabel->setMaxWidth(creditMaxWidth)->setBackgroundColor(SDL_FColor{ 0.0f, 0.0f, 0.0f, 0.0f });
+	setImageDim(overlayOpacity);
 }
 
 
@@ -113,7 +114,6 @@ void GameBackground::update(float deltaSeconds) {
 	drawOpacity = m_fade * m_visibility;
     m_creditLabel->setOpacity(drawOpacity);
 	m_creditLabel->setDrawOpacity(drawOpacity);
-	m_overlay.setDrawOpacity(m_visibility * m_fade); // the dark layer comes and goes with the image, so it doesn't dim the orbs
 }
 
 
@@ -266,9 +266,6 @@ void GameBackground::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* re
 
 		SDL_BindGPUGraphicsPipeline(renderPass, m_rectanglePipeline);
 	}
-
-	// The dark layer is always there, with or without an image, so it never pops in and out
-	m_overlay.Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 
     if (m_hasCredit && drawOpacity > 0.0f) {
 		m_creditLabel->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);

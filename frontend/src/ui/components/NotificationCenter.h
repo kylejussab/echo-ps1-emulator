@@ -17,6 +17,7 @@ struct Notification {
 	std::string headingIconPath;  // optional: a small icon in line with the heading, first on its row
 	std::string heading;
 	std::string subheading;       // optional: the smaller, dimmer line under the heading
+	std::string subheadingIconPath; // optional: a small icon in line with the subheading, first on its row, in the subheading's color
 	float durationSeconds = 4.0f; // how long it stays once it is fully in, before it leaves
     SDL_FColor headingIconColor = { 1.0f, 1.0f, 1.0f, 1.0f }; // tints the small icon in line with the heading
 	std::string imagePath; // optional: a picture file (an absolute path) for the big icon. When set it replaces iconPath.
@@ -54,9 +55,10 @@ private:
 
 	struct Card {
 		std::unique_ptr<Tile> background;
-		std::unique_ptr<Tile> icon; // an IconTile (a shape that takes a tint), or an ImageTile (a picture)
+		std::unique_ptr<Tile> icon; // an IconTile (a shape that takes a tint), or an ImageTile (a picture). Null when the notification has neither.
 		std::unique_ptr<IconTile> headingIcon; // null when the notification has none
 		std::unique_ptr<TextTile> heading;
+		std::unique_ptr<IconTile> subheadingIcon; // null when the notification has none
 		std::unique_ptr<TextTile> subheading;
 		Phase phase = Phase::Entering;
 		float shown = 0.0f; // 0 = gone, 1 = fully in

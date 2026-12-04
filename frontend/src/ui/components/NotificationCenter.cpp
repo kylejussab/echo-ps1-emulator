@@ -21,13 +21,17 @@ static constexpr float badgeCornerRadius = 10.0f;     // the picture's corners, 
 static constexpr float iconTextGap = 20.0f;
 static constexpr float headingIconSize = 22.0f;      // in line with the heading, first on its row
 static constexpr float headingIconGap = 10.0f;
+static constexpr float subheadingIconSize = 18.0f;   // in line with the subheading, first on its row
+static constexpr float subheadingIconGap = 8.0f;
 static constexpr float headingSubheadingGap = 4.0f;
 
 static constexpr int headingFontSize = 24;
 static constexpr int subheadingFontSize = 20;
 static constexpr float subheadingOpacity = 0.65f;    // the subheading is the heading's color, dimmed
+static constexpr SDL_FColor subheadingColor{ 1.0f, 1.0f, 1.0f, 1.0f }; // the subheading's text color. The icon is tinted with it and dimmed by subheadingOpacity like the text.
 
 static constexpr float textColumnWidth = cardWidth - 2.0f * horizontalPadding - iconSize - iconTextGap;
+static constexpr float textColumnWidthNoIcon = cardWidth - 2.0f * horizontalPadding; // when the card has no big icon
 
 static constexpr SDL_FColor cardColor{ 0.09f, 0.10f, 0.13f, 0.98f };
 static constexpr SDL_FColor cardBorderColor{ 1.0f, 1.0f, 1.0f, 1.0f };
@@ -69,20 +73,24 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 	card.background = std::make_unique<Tile>(0.0f, 0.0f, cardWidth, cardHeight, cardColor);
 	card.background->setCornerRadius(layout::tileCornerRadius)->setBorder(cardBorderWidth)->setBorderColor(cardBorderColor);
 
-	if (notification.imagePath.empty()) {
-		auto shapeIcon = std::make_unique<IconTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
-		shapeIcon->setSvg(notification.iconPath)->setIconSize(iconSize, iconSize);
-		shapeIcon->setBackgroundColor(transparentColor);
-		card.icon = std::move(shapeIcon);
-	}
-	else {
+	const bool hasIcon = !notification.imagePath.empty() || !notification.iconPath.empty();
+	const float columnWidth = hasIcon ? textColumnWidth : textColumnWidthNoIcon;
+
+	// No picture and no shape: the card has no big icon, and the text takes its place
+	if (!notification.imagePath.empty()) {
 		auto picture = std::make_unique<ImageTile>(0.0f, 0.0f, imageSize, iconSize, m_renderer.imagePipeline(), m_renderer.sampler());
 		picture->setImage(notification.imagePath);
 		picture->setCornerRadius(badgeCornerRadius);
 		card.icon = std::move(picture);
 	}
+	else if (!notification.iconPath.empty()) {
+		auto shapeIcon = std::make_unique<IconTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
+		shapeIcon->setSvg(notification.iconPath)->setIconSize(iconSize, iconSize);
+		shapeIcon->setBackgroundColor(transparentColor);
+		card.icon = std::move(shapeIcon);
+	}
 
-	float headingMaxWidth = textColumnWidth;
+	float headingMaxWidth = columnWidth;
 	if (!notification.headingIconPath.empty()) {
 		card.headingIcon = std::make_unique<IconTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
 		card.headingIcon->setSvg(notification.headingIconPath)->setIconSize(headingIconSize, headingIconSize);
@@ -96,9 +104,19 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 	card.heading->setText(notification.heading)->setFont(layout::fontRegular, headingFontSize)->setMaxWidth(headingMaxWidth);
 	card.heading->setBackgroundColor(transparentColor);
 
+	float subheadingMaxWidth = columnWidth;
+	if (!notification.subheadingIconPath.empty()) {
+		card.subheadingIcon = std::make_unique<IconTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
+		card.subheadingIcon->setSvg(notification.subheadingIconPath)->setIconSize(subheadingIconSize, subheadingIconSize);
+		card.subheadingIcon->setBackgroundColor(transparentColor);
+		card.subheadingIcon->setIconColor(subheadingColor);
+
+		subheadingMaxWidth -= subheadingIconSize + subheadingIconGap;
+	}
+
 	// An empty subheading builds nothing and has no size, so the layout treats it as absent
 	card.subheading = std::make_unique<TextTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
-	card.subheading->setText(notification.subheading)->setFont(layout::fontRegular, subheadingFontSize)->setMaxWidth(textColumnWidth);
+	card.subheading->setText(notification.subheading)->setFont(layout::fontRegular, subheadingFontSize)->setMaxWidth(subheadingMaxWidth);
 	card.subheading->setBackgroundColor(transparentColor);
 
 	return card;
@@ -108,12 +126,19 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 // Returns false when the GPU copy couldn't be recorded
 bool NotificationCenter::buildCard(Card& card) {
 	return m_renderer.uploadNow([&](SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCommandBuffer) {
-		card.icon->setRasterScale(m_rasterScale);
-		card.icon->build(gpuDevice, uploadCommandBuffer);
+		if (card.icon) {
+			card.icon->setRasterScale(m_rasterScale);
+			card.icon->build(gpuDevice, uploadCommandBuffer);
+		}
 
 		if (card.headingIcon) {
 			card.headingIcon->setRasterScale(m_rasterScale);
 			card.headingIcon->build(gpuDevice, uploadCommandBuffer);
+		}
+
+		if (card.subheadingIcon) {
+			card.subheadingIcon->setRasterScale(m_rasterScale);
+			card.subheadingIcon->build(gpuDevice, uploadCommandBuffer);
 		}
 
 		card.heading->setRasterScale(m_rasterScale);
@@ -196,13 +221,15 @@ void NotificationCenter::applyVisuals(Card& card) const {
 	card.background->setPosition(cardX, card.currentY);
 
 	const float iconX = cardX + horizontalPadding;
-	card.icon->setPosition(iconX, card.currentY + (cardHeight - iconSize) / 2.0f);
+	float columnX = iconX;
+	if (card.icon) {
+		card.icon->setPosition(iconX, card.currentY + (cardHeight - iconSize) / 2.0f);
+		columnX += iconSize + iconTextGap;
+	}
 
-	// The text column is centered as one block: the heading row, and the subheading under it when there is one
-	const float columnX = iconX + iconSize + iconTextGap;
 	const float headingRowHeight = std::max(card.heading->getHeight(), card.headingIcon ? headingIconSize : 0.0f);
-	const float subheadingHeight = card.subheading->getHeight();
-	const float blockHeight = headingRowHeight + (subheadingHeight > 0.0f ? headingSubheadingGap + subheadingHeight : 0.0f);
+	const float subheadingRowHeight = std::max(card.subheading->getHeight(), card.subheadingIcon ? subheadingIconSize : 0.0f);
+	const float blockHeight = headingRowHeight + (subheadingRowHeight > 0.0f ? headingSubheadingGap + subheadingRowHeight : 0.0f);
 	const float blockTop = card.currentY + (cardHeight - blockHeight) / 2.0f;
 
 	float headingTextX = columnX;
@@ -211,11 +238,19 @@ void NotificationCenter::applyVisuals(Card& card) const {
 		headingTextX += headingIconSize + headingIconGap;
 	}
 	card.heading->setPosition(headingTextX, blockTop + (headingRowHeight - card.heading->getHeight()) / 2.0f);
-	card.subheading->setPosition(columnX, blockTop + headingRowHeight + headingSubheadingGap);
+
+	const float subheadingTop = blockTop + headingRowHeight + headingSubheadingGap;
+	float subheadingTextX = columnX;
+	if (card.subheadingIcon) {
+		card.subheadingIcon->setPosition(columnX, subheadingTop + (subheadingRowHeight - subheadingIconSize) / 2.0f);
+		subheadingTextX += subheadingIconSize + subheadingIconGap;
+	}
+	card.subheading->setPosition(subheadingTextX, subheadingTop + (subheadingRowHeight - card.subheading->getHeight()) / 2.0f);
 
 	card.background->setDrawOpacity(visibility);
-	card.icon->setDrawOpacity(visibility);
+	if (card.icon) card.icon->setDrawOpacity(visibility);
 	if (card.headingIcon) card.headingIcon->setDrawOpacity(visibility);
+	if (card.subheadingIcon) card.subheadingIcon->setDrawOpacity(visibility * subheadingOpacity);
 	card.heading->setOpacity(visibility); // the texts keep their own opacity: they ignore the tile draw opacity
 	card.subheading->setOpacity(visibility * subheadingOpacity);
 }
@@ -224,8 +259,9 @@ void NotificationCenter::applyVisuals(Card& card) const {
 void NotificationCenter::draw(Renderer::Frame& frame) {
 	for (Card& card : m_cards) {
 		frame.draw(*card.background);
-		frame.draw(*card.icon);
+		if (card.icon) frame.draw(*card.icon);
 		if (card.headingIcon) frame.draw(*card.headingIcon);
+		if (card.subheadingIcon) frame.draw(*card.subheadingIcon);
 		frame.draw(*card.heading);
 		frame.draw(*card.subheading);
 	}

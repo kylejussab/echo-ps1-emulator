@@ -254,6 +254,7 @@ void ControlCenter::applyVisuals() {
 	if (m_switcherArt) m_switcherArt->setDrawOpacity(shown);
 
 	for (Entry& entry : m_entries) {
+		entry.icon->setRingOnly(m_switcherArt && entry.item == ControlCenterItem::Switcher);
 		entry.icon->setDrawOpacity(shown); // the tile draws its fill and ring too, so this fades all of it
 
 		// A label's opacity is its own (it ignores the tile draw opacity), so the overall fade is folded in here

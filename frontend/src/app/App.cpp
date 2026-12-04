@@ -47,9 +47,14 @@ static constexpr float splashFadeInSeconds  = 0.4f;
 static constexpr float trophySwitchSeconds = 0.12f; // each half: out, then in
 static constexpr float trophySwitchMaxStepSeconds = 1.0f / 30.0f; // a hitch must not eat the fade
 
+static constexpr Uint64 startupQuietMilliseconds = 2000; // pads already plugged in at launch report as connected: no cards for those
+
 
 App::App() {
 	m_gamepad.setRepeat(navRepeatDelaySeconds, navRepeatIntervalSeconds);
+
+	// A controller connects, disconnects or runs low on battery: its notification shows. (Called from inside m_gamepad.handleEvent().)
+	m_gamepad.setOnNotice([this](const ControllerNotice& notice) { postControllerNotice(notice); });
 
 	// A tap on the PS button toggles the control center. Holding it goes to the dashboard (or back to the game).
 	m_guide.setOnTap([this]() { toggleControlCenter(); });
@@ -389,6 +394,7 @@ const char* App::handleEvent(const SDL_Event& event) {
 	}
 
 	const bool isHotplug = (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED);
+	const bool isBattery = (event.type == SDL_EVENT_JOYSTICK_BATTERY_UPDATED);
 
 	if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED){
 		m_rasterRebuildAt = SDL_GetTicks() + 150;
@@ -403,7 +409,7 @@ const char* App::handleEvent(const SDL_Event& event) {
 	// The dashboard's controller input tracks plugging and unplugging all the time, but only reacts to presses while the dashboard is on screen
 	// (The control center counts as "on screen" even over a running game: the console is frozen and Circle has to close it)
 	const bool wantsNavigation = m_screen != Screen::Game || m_controlCenter.isOpen();
-	if (wantsNavigation || isHotplug) {
+	if (wantsNavigation || isHotplug || isBattery) {
 		const NavInput padInput = m_gamepad.handleEvent(event);
 		if (wantsNavigation) {
 			navigate(padInput);
@@ -1270,4 +1276,33 @@ void App::updateTrophySwitch(float deltaSeconds) {
 	// Whichever screen is up now. The one that was left stays loaded at 0, and fades in from there when it is next shown.
 	if (m_screen == Screen::GameTrophies) m_gameTrophyScreen.setOpacity(m_trophyOpacity);
 	else m_trophyScreen.setOpacity(m_trophyOpacity);
+}
+
+// A controller connecting, disconnecting or running low: the controller icon by the subheading, in the subheading's color
+void App::postControllerNotice(const ControllerNotice& notice) {
+	if (notice.type == ControllerNotice::Type::Connected && SDL_GetTicks() < startupQuietMilliseconds) return;
+
+	std::string player = "Player " + std::to_string(notice.playerNumber);
+	if (notice.batteryPercent >= 0) player += ": " + std::to_string(notice.batteryPercent) + "%";
+
+	Notification notification;
+	notification.subheadingIconPath = "icons/controller.svg";
+	notification.subheading = player;
+
+	switch (notice.type) {
+		case ControllerNotice::Type::Connected:
+			notification.heading = "DualShock Controller Connected";
+			break;
+
+		case ControllerNotice::Type::Disconnected:
+			notification.heading = "DualShock Controller Disconnected";
+			break;
+
+		case ControllerNotice::Type::LowBattery:
+			notification.heading = "Low Battery";
+			notification.durationSeconds = 6.0f;
+			break;
+	}
+
+	m_notifications.post(std::move(notification));
 }

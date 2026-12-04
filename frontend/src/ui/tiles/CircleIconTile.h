@@ -26,10 +26,15 @@ public:
 	// 0 when idle, 1 when focused, and in between while it eases. For things that should fade along with it, like a label.
 	float selectedAmount() const { return m_selectedAmount; }
 
+	// Draws only the ring, not the circle or the icon. For when something else is drawn over the circle (the Switcher's box art), so the icon can't show through while that fades.
+	void setRingOnly(bool ringOnly) { m_ringOnly = ringOnly; }
+
+	
 	void Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth = 1920.0f, float designHeight = 1080.0f) const override;
 
 private:
 	float m_selectedAmount = 0.0f; // 0 = idle, 1 = focused
+	bool m_ringOnly = false;
 	float m_ringGap = 4.0f;
 	float m_ringWidth = 2.0f;
 

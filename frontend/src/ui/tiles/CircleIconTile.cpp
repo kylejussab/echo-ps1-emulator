@@ -40,6 +40,8 @@ void CircleIconTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* re
 		ring.Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 	}
 
+	if (m_ringOnly) return;
+
 	// Tile::Draw gives every focused tile a white border on its edge. This tile has its own focus look (the fill and the ring), and that border would pop in at full strength while the fill is still fading in. So the flag is lowered for the draw only.
 	// Draw is const, hence the non-const view of this tile. The flag is put back straight after, so isFocused() stays truthful.
 	CircleIconTile* self = const_cast<CircleIconTile*>(this);

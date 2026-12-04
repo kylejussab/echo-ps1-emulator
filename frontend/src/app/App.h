@@ -186,6 +186,8 @@ class App {
         void postTrophyNotification(const Trophy& trophy);
         void postAchievementsNotice(AchievementsNotice notice);
 
+        void postControllerNotice(const ControllerNotice& notice);
+
         // The window title shows the game's name only while the game is on screen
         void updateWindowTitle();
 

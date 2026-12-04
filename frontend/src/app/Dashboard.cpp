@@ -161,12 +161,12 @@ void Dashboard::applyTabVisibility() {
 
 
 void Dashboard::handleNav(NavInput nav) {
-	// Circle on the settings or trophies icon goes back to the games of the tab that is showing. The row remembers its selection, so that is
-	// the game that was last selected there, or the first one if none was.
+	// Circle on the settings or trophies icon goes back to the games of the tab that is showing. Circle on a game in the collection grid goes up to the Collection tab.
 	if (nav == NavInput::Back) {
 		const Tile* focused = m_focus.focusedTile();
 		const bool onIcon = focused && (focused == m_navBar.settingsIcon() || focused == m_navBar.trophiesIcon() || focused == m_widgetRow.trophiesTile());
 		if (onIcon) m_focus.focusRow(m_tabs.isActive(Tab::RecentlyPlayed) ? FocusManager::RowGames : FocusManager::RowCollection);
+		if (m_focus.currentRow() == FocusManager::RowCollection) m_focus.focusTile(m_navBar.collectionTab());
 		return;
 	}
 
@@ -225,7 +225,7 @@ void Dashboard::handleNav(NavInput nav) {
 			if (!m_session.isLoaded()) {
 				beginLaunch(cuePath, tile);
 			}
-			else if (cuePath == m_session.cuePath()) {
+			else if (game->id == m_session.gameId()) {
 				Request request;
 				request.type = Request::Type::ResumeGame;
 				send(request);

@@ -10,7 +10,7 @@ struct RectangleUniforms
 	float cornerRadius;
 	float borderWidth;
 	float pixelsPerUnit;
-	float alignmentPad;
+	float imageDim;
 	packed_float2 viewportSizeInUnits;
 	float2 padding;
 };
@@ -85,8 +85,8 @@ fragment float4 fragmentImage(VertexOutput input [[stage_in]],
 	float2 textureCoordinate = saturate((input.localPosition + uniforms.halfSize) / (uniforms.halfSize * 2.0));
 	float4 art = boxArt.sample(boxArtSampler, textureCoordinate);
 
-	// uniforms.color.a is the tile's fade opacity
-	float4 fill = float4(art.rgb, art.a * uniforms.color.a);
+	// uniforms.color.a is the tile's fade opacity. imageDim darkens the picture itself (0 = untouched).
+	float4 fill = float4(art.rgb * (1.0 - uniforms.imageDim), art.a * uniforms.color.a);
 
 	float4 blendedColor = fill;
 	if (uniforms.borderWidth > 0.0) {

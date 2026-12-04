@@ -11,7 +11,7 @@ struct TileUniforms {
 	float cornerRadius;
 	float borderWidth;
 	float pixelsPerUnit;
-	float alignmentPad;
+	float imageDim;
 	float viewportWidth;
 	float viewportHeight;
     float padding[2];
@@ -47,7 +47,7 @@ void Tile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, 
 
 	uniforms.cornerRadius = cornerRadius;
 	uniforms.pixelsPerUnit = pixelsPerUnit;
-	uniforms.alignmentPad = 0.0f;
+	uniforms.imageDim = imageDim;
 	
 	uniforms.viewportWidth = designWidth;
 	uniforms.viewportHeight = designHeight;

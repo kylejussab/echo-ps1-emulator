@@ -18,8 +18,6 @@ struct ControllerStatus {
 // When several controllers are supported, this is the part that gets repeated for each one.
 class ControllerWidget : public WidgetTile {
 public:
-	static constexpr int batteryBars = 3;
-
 	ControllerWidget(float x, float y, float width, float height,
 	                 SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler);
 
@@ -34,15 +32,18 @@ protected:
 	void layoutChildren() override;
 
 private:
+	Uint64 m_nextPollTicks = 0;
+
 	// Everything drawn for one controller
 	struct Slot {
 		RingTile* ring = nullptr;
 		IconTile* controllerIcon = nullptr;
-		IconTile* batteryOutline = nullptr;
-		IconTile* batteryBars[batteryBars] = {};
+		IconTile* batteryIcons[4] = {};
 		TextTile* playerNumber = nullptr;
 		int shownNumber = 0;   // what the number's texture currently says
-		IconTile* chargingBolt = nullptr;
+		bool ringShown = false;       // the ring has appeared since this controller connected
+		bool ringSweeping = false;
+		Uint64 ringSweepStart = 0;    // SDL_GetTicks() when the sweep began
 	};
 
 	IconTile* makeIcon(const char* svg, float w, float h);

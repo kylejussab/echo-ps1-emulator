@@ -76,6 +76,8 @@ class Tile {
         Tile* setDrawOpacity(float opacity_) { drawOpacity = opacity_; return this; }
         float getDrawOpacity() const { return drawOpacity; }
 
+        // Darkens a tile's image toward black (0 = untouched, 1 = black). Only image tiles use it.
+        Tile* setImageDim(float dim_) { imageDim = dim_; return this; }
 
 		// Clipped tiles are cut off above the content area, so scrolled content slides under the navigation
 		Tile* setClippedToContent(bool clipped_) { clippedToContent = clipped_; return this; }
@@ -94,6 +96,7 @@ class Tile {
         bool visible = true;
 		bool clippedToContent = false;
         float drawOpacity = 1.0f;
+        float imageDim = 0.0f;
 
         float x;
         float y;

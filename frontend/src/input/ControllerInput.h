@@ -1,9 +1,19 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <functional>
 #include <vector>
 
 enum class NavInput { None, Up, Down, Left, Right, JumpFirst, JumpLast, Search, Select, Back, Options };
+
+/// @brief Something about a controller worth telling the player.
+struct ControllerNotice {
+	enum class Type { Connected, Disconnected, LowBattery };
+
+	Type type;
+	int playerNumber;          // 1 to 8
+	int batteryPercent = -1;   // for Connected and LowBattery. -1 when there is no battery or it can't be read.
+};
 
 class ControllerInput {
 public:
@@ -50,6 +60,11 @@ public:
 	// who launches it becomes player 1.
 	void compactSlots();
 
+
+	/// @brief Sets a function called when a controller connects, disconnects, or its battery runs low. It runs on the main thread, from inside handleEvent(), so it must not call back into this class.
+	/// @note Controllers already plugged in at startup also report as Connected.
+	void setOnNotice(std::function<void(const ControllerNotice&)> callback) { onNotice = std::move(callback); }
+
 private:
 	void open(SDL_JoystickID id);
 	NavInput handleButton(Uint8 button);
@@ -83,6 +98,16 @@ private:
 		SDL_Gamepad* handle;
 		SDL_JoystickID id;
 		int slot;
+		bool lowBatteryWarned = false;   // set once the warning went out, cleared when the battery recovers or charges
+		bool connectPending = false;     // the Connected notice waits for the first battery report
 	};
-	std::vector<Pad> pads;   // in the order they connected. The lowest player number drives the menus.
+	std::vector<Pad> pads;
+
+	static constexpr int lowBatteryPercent = 20;        // at or below this, warn
+	static constexpr int lowBatteryRearmPercent = 30;   // back above this, the pad can warn again (stops flapping around 20%)
+
+	std::function<void(const ControllerNotice&)> onNotice;
+
+	void notify(ControllerNotice::Type type, int slot, int batteryPercent = -1);
+	void checkBattery(Pad& pad);
 };
