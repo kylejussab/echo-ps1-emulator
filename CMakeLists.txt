@@ -30,35 +30,35 @@ add_subdirectory(thirdParty/libchdr EXCLUDE_FROM_ALL)
 # Everything that makes up the emulated console, with no window of its own (PlayStation::runFrame, VideoOutput).
 # The Echo app (frontend/) and the headless test runner both link this.
 add_library(echo_core STATIC
-    src/cdrom/Disc.cpp
-    src/cdrom/CDROM.cpp
+    emulator/cdrom/Disc.cpp
+    emulator/cdrom/CDROM.cpp
 
-    src/core/Bus.cpp
-    src/core/DMA.cpp
-    src/core/PlayStation.cpp
-    src/core/Timers.cpp
-    src/core/VideoOutput.cpp
+    emulator/core/Bus.cpp
+    emulator/core/DMA.cpp
+    emulator/core/PlayStation.cpp
+    emulator/core/Timers.cpp
+    emulator/core/VideoOutput.cpp
 
-    src/cpu/CPU.cpp
-    src/cpu/GTE.cpp
+    emulator/cpu/CPU.cpp
+    emulator/cpu/GTE.cpp
 
-    src/gpu/GPU.cpp
-    src/gpu/Rasterizer.cpp
+    emulator/gpu/GPU.cpp
+    emulator/gpu/Rasterizer.cpp
 
-    src/io/DualShock.cpp
-    src/io/SIO0.cpp
-    src/io/SIO1.cpp
-    src/io/MemoryCard.cpp
+    emulator/io/DualShock.cpp
+    emulator/io/SIO0.cpp
+    emulator/io/SIO1.cpp
+    emulator/io/MemoryCard.cpp
 
-    src/savedata/MemoryCardFormat.cpp
+    emulator/savedata/MemoryCardFormat.cpp
 
-    src/mdec/MDEC.cpp
+    emulator/mdec/MDEC.cpp
 
-    src/spu/SPU.cpp
+    emulator/spu/SPU.cpp
     
-    src/core/EmulatorFatal.cpp)
+    emulator/core/EmulatorFatal.cpp)
 
-target_include_directories(echo_core PUBLIC src)
+target_include_directories(echo_core PUBLIC emulator)
 target_link_libraries(echo_core PUBLIC SDL3::SDL3 chdr-static)
 
 # Windowless runner used by ps1-unit-tester/run_tests.py
