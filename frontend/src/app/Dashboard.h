@@ -36,7 +36,8 @@ public:
 			OpenOptions, // open the options menu on `tile`
 			ResumeGame,  // the game that is paused behind the dashboard was picked: go back to it
 			StartGame,   // the picked game's tile has grown. Fade to black, then call finishLaunch() and start the game described below.
-			OpenTrophies // a trophy icon was picked: show the trophy screen. From the widget, gameId is the game it was showing.
+			OpenTrophies, // a trophy icon was picked: show the trophy screen. From the widget, gameId is the game it was showing.
+			ReplaceGame  // a different game than the loaded one was picked (`gameId`). Nothing has changed: App decides what to do about the loaded game.
 		};
 
 		Type type = Type::OpenOptions;
@@ -90,6 +91,11 @@ public:
 	// Starts the launch animation: the tile grows to the middle of the screen. When it is big enough a StartGame request goes out.
 	// Input should be ignored until it is over (isLaunching()).
 	void beginLaunch(const std::string& cuePath, GameTile* tile);
+
+
+	// The selected tile, if it is this game's. nullptr when the selection moved on or the row was rebuilt since the game was picked.
+	GameTile* selectedTileOf(const std::string& gameId);
+
 
 	// Called once the screen is black after StartGame. Puts the tile back where it belongs, so the game can take its time starting.
 	void finishLaunch();

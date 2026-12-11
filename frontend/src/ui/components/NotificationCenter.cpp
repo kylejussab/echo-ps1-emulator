@@ -30,10 +30,22 @@ static constexpr int subheadingFontSize = 20;
 static constexpr float subheadingOpacity = 0.65f;    // the subheading is the heading's color, dimmed
 static constexpr SDL_FColor subheadingColor{ 1.0f, 1.0f, 1.0f, 1.0f }; // the subheading's text color. The icon is tinted with it and dimmed by subheadingOpacity like the text.
 
-static constexpr float textColumnWidth = cardWidth - 2.0f * horizontalPadding - iconSize - iconTextGap;
-static constexpr float textColumnWidthNoIcon = cardWidth - 2.0f * horizontalPadding; // when the card has no big icon
+// A card that can expand shows the PS button's icon on its right, the size and place of the big icon on the left, and the text gets that much less room
+static constexpr const char* expandIconPath = "icons/playstationButton.svg";
+static constexpr SDL_FColor expandIconColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+static constexpr float expandableExtraWidth = 0.0f;  // added to the width of a card that can expand, to make up for the icon. Raise it if the text gets cut off too soon.
 
-static constexpr SDL_FColor cardColor{ 0.09f, 0.10f, 0.13f, 0.98f };
+// The expanded card: the buttons open below the text. The selected one is a white pill with dark text.
+static constexpr float expandSeconds = 0.20f;
+static constexpr float buttonRowHeight = 60.0f;      // the space each button takes
+static constexpr float buttonPillHeight = 48.0f;     // the pill, centered in its row. Its ends are half circles: the corner radius is half this.
+static constexpr float buttonPillWidth = 380.0f;     // every pill is this wide, centered in the card.
+static constexpr float buttonBottomPadding = 14.0f;  // under the last button's row
+static constexpr int buttonFontSize = 22;
+static constexpr SDL_FColor buttonPillColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+static constexpr SDL_FColor buttonTextColor{ 1.0f, 1.0f, 1.0f, 1.0f };               // a button that isn't selected
+static constexpr SDL_FColor buttonSelectedTextColor = layout::panelColor; // on the white pill: the card's own dark color
+
 static constexpr SDL_FColor cardBorderColor{ 1.0f, 1.0f, 1.0f, 1.0f };
 static constexpr SDL_FColor transparentColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 static constexpr float cardBorderWidth = 0.0f;
@@ -70,13 +82,19 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 	Card card;
 	card.durationSeconds = notification.durationSeconds;
 
-	card.background = std::make_unique<Tile>(0.0f, 0.0f, cardWidth, cardHeight, cardColor);
+	const bool canExpand = !notification.buttons.empty();
+	card.width = cardWidth + (canExpand ? expandableExtraWidth : 0.0f);
+
+	card.background = std::make_unique<Tile>(0.0f, 0.0f, card.width, cardHeight, layout::panelColor);
 	card.background->setCornerRadius(layout::tileCornerRadius)->setBorder(cardBorderWidth)->setBorderColor(cardBorderColor);
 
 	const bool hasIcon = !notification.imagePath.empty() || !notification.iconPath.empty();
-	const float columnWidth = hasIcon ? textColumnWidth : textColumnWidthNoIcon;
 
-	// No picture and no shape: the card has no big icon, and the text takes its place
+	// The text column is what is left between the big icon on the left (if there is one) and the PS button's icon on the right (if there is one)
+	float columnWidth = card.width - 2.0f * horizontalPadding;
+	if (hasIcon) columnWidth -= iconSize + iconTextGap;
+	if (canExpand) columnWidth -= iconSize + iconTextGap;
+
 	if (!notification.imagePath.empty()) {
 		auto picture = std::make_unique<ImageTile>(0.0f, 0.0f, imageSize, iconSize, m_renderer.imagePipeline(), m_renderer.sampler());
 		picture->setImage(notification.imagePath);
@@ -100,6 +118,14 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 		headingMaxWidth -= headingIconSize + headingIconGap;
 	}
 
+	// The PS button: the same size as the big icon, on the other side of the card
+	if (canExpand) {
+		card.expandIcon = std::make_unique<IconTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
+		card.expandIcon->setSvg(expandIconPath)->setIconSize(iconSize, iconSize);
+		card.expandIcon->setBackgroundColor(transparentColor);
+		card.expandIcon->setIconColor(expandIconColor);
+	}
+
 	card.heading = std::make_unique<TextTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
 	card.heading->setText(notification.heading)->setFont(layout::fontRegular, headingFontSize)->setMaxWidth(headingMaxWidth);
 	card.heading->setBackgroundColor(transparentColor);
@@ -119,6 +145,25 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 	card.subheading->setText(notification.subheading)->setFont(layout::fontRegular, subheadingFontSize)->setMaxWidth(subheadingMaxWidth);
 	card.subheading->setBackgroundColor(transparentColor);
 
+	// The buttons are made now and rasterized with the rest, so expanding costs nothing
+	for (NotificationButton& button : notification.buttons) {
+		ButtonView view;
+		view.onPress = std::move(button.onPress);
+
+		view.pill = std::make_unique<Tile>(0.0f, 0.0f, buttonPillWidth, buttonPillHeight, buttonPillColor);
+		view.pill->setCornerRadius(buttonPillHeight / 2.0f);
+
+		const float labelMaxWidth = buttonPillWidth - buttonPillHeight; // a pill's ends are curved: keep the text off them
+		view.label = std::make_unique<TextTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
+		view.label->setText(button.label)->setFont(layout::fontSemiBold, buttonFontSize)->setMaxWidth(labelMaxWidth);
+		view.label->setBackgroundColor(transparentColor);
+
+		card.buttons.push_back(std::move(view));
+	}
+
+	// The first button is already selected when the card opens
+	if (!card.buttons.empty()) applyButtonLook(card);
+
 	return card;
 }
 
@@ -136,6 +181,11 @@ bool NotificationCenter::buildCard(Card& card) {
 			card.headingIcon->build(gpuDevice, uploadCommandBuffer);
 		}
 
+		if (card.expandIcon) {
+			card.expandIcon->setRasterScale(m_rasterScale);
+			card.expandIcon->build(gpuDevice, uploadCommandBuffer);
+		}
+
 		if (card.subheadingIcon) {
 			card.subheadingIcon->setRasterScale(m_rasterScale);
 			card.subheadingIcon->build(gpuDevice, uploadCommandBuffer);
@@ -146,13 +196,19 @@ bool NotificationCenter::buildCard(Card& card) {
 
 		card.subheading->setRasterScale(m_rasterScale);
 		card.subheading->build(gpuDevice, uploadCommandBuffer);
+
+		for (ButtonView& button : card.buttons) {
+			button.label->setRasterScale(m_rasterScale);
+			button.label->build(gpuDevice, uploadCommandBuffer);
+		}
 	});
 }
 
 
-// One card enters at a time, so a burst of notifications comes in one after another instead of all on top of each other
+// One card enters at a time, so a burst of notifications comes in one after another instead of all on top of each other.
+// Nothing enters while a card is expanded.
 bool NotificationCenter::canPromote() const {
-	if (m_pending.empty() || m_cards.size() >= maxVisible) return false;
+	if (m_pending.empty() || m_cards.size() >= maxVisible || isExpanded()) return false;
 
 	for (const Card& card : m_cards) {
 		if (card.phase == Phase::Entering) return false;
@@ -161,8 +217,20 @@ bool NotificationCenter::canPromote() const {
 }
 
 
+float NotificationCenter::extraHeightOf(const Card& card) const {
+	if (card.buttons.empty()) return 0.0f;
+	return static_cast<float>(card.buttons.size()) * buttonRowHeight + buttonBottomPadding;
+}
+
+
+float NotificationCenter::heightOf(const Card& card) const {
+	return cardHeight + smoothstep(card.expansion) * extraHeightOf(card);
+}
+
+
 void NotificationCenter::update(float deltaSeconds) {
 	const Uint64 nowNanoseconds = SDL_GetTicksNS();
+	const bool expandedNow = isExpanded();
 
 	for (Card& card : m_cards) {
 		switch (card.phase) {
@@ -175,13 +243,19 @@ void NotificationCenter::update(float deltaSeconds) {
 				break;
 
 			case Phase::Showing:
-				if (nowNanoseconds >= card.leaveAtNanoseconds) card.phase = Phase::Leaving;
+				// While a card is expanded the clock is stopped: nothing leaves
+				if (!expandedNow && nowNanoseconds >= card.leaveAtNanoseconds) card.phase = Phase::Leaving;
 				break;
 
 			case Phase::Leaving:
 				card.shown = std::max(card.shown - deltaSeconds / leaveSeconds, 0.0f);
 				break;
 		}
+
+		// A card opens up towards its target, and closes again towards 0
+		const float expandStep = deltaSeconds / expandSeconds;
+		if (card.expansion < card.expandTarget) card.expansion = std::min(card.expansion + expandStep, card.expandTarget);
+		else if (card.expansion > card.expandTarget) card.expansion = std::max(card.expansion - expandStep, card.expandTarget);
 	}
 
 	// A card that has faded out is gone, and that frees its slot
@@ -200,11 +274,13 @@ void NotificationCenter::update(float deltaSeconds) {
 		}
 	}
 
+	// Each card sits below the one above it, whatever height that one has right now (an expanded card is taller)
 	const float blend = 1.0f - std::exp(-moveRate * deltaSeconds);
-	for (size_t index = 0; index < m_cards.size(); ++index) {
-		Card& card = m_cards[index];
+	float nextTop = topMargin;
+	for (Card& card : m_cards) {
+		card.targetY = nextTop;
+		nextTop += heightOf(card) + cardGap;
 
-		card.targetY = topMargin + static_cast<float>(index) * (cardHeight + cardGap);
 		card.currentY += (card.targetY - card.currentY) * blend;
 		if (std::abs(card.targetY - card.currentY) < snapDistance) card.currentY = card.targetY;
 
@@ -216,9 +292,10 @@ void NotificationCenter::update(float deltaSeconds) {
 // Position and fade, from how far in the card is and where it is gliding to
 void NotificationCenter::applyVisuals(Card& card) const {
 	const float visibility = smoothstep(card.shown);
-	const float cardX = Renderer::designWidth - rightMargin - cardWidth + (1.0f - visibility) * slideDistance;
+	const float expandVisibility = smoothstep(card.expansion);
+	const float cardX = Renderer::designWidth - rightMargin - card.width + (1.0f - visibility) * slideDistance;
 
-	card.background->setPosition(cardX, card.currentY);
+	card.background->setPosition(cardX, card.currentY)->setSize(card.width, heightOf(card));
 
 	const float iconX = cardX + horizontalPadding;
 	float columnX = iconX;
@@ -227,6 +304,7 @@ void NotificationCenter::applyVisuals(Card& card) const {
 		columnX += iconSize + iconTextGap;
 	}
 
+	// The text keeps its place in the top of the card, which is the height of a plain card, however far the card has opened
 	const float headingRowHeight = std::max(card.heading->getHeight(), card.headingIcon ? headingIconSize : 0.0f);
 	const float subheadingRowHeight = std::max(card.subheading->getHeight(), card.subheadingIcon ? subheadingIconSize : 0.0f);
 	const float blockHeight = headingRowHeight + (subheadingRowHeight > 0.0f ? headingSubheadingGap + subheadingRowHeight : 0.0f);
@@ -239,6 +317,11 @@ void NotificationCenter::applyVisuals(Card& card) const {
 	}
 	card.heading->setPosition(headingTextX, blockTop + (headingRowHeight - card.heading->getHeight()) / 2.0f);
 
+	// The PS button sits at the right edge, centered on the top of the card like the big icon is on the left, and stays there as the card opens
+	if (card.expandIcon) {
+		card.expandIcon->setPosition(cardX + card.width - horizontalPadding - iconSize, card.currentY + (cardHeight - iconSize) / 2.0f);
+	}
+
 	const float subheadingTop = blockTop + headingRowHeight + headingSubheadingGap;
 	float subheadingTextX = columnX;
 	if (card.subheadingIcon) {
@@ -247,12 +330,40 @@ void NotificationCenter::applyVisuals(Card& card) const {
 	}
 	card.subheading->setPosition(subheadingTextX, subheadingTop + (subheadingRowHeight - card.subheading->getHeight()) / 2.0f);
 
+	// The buttons, one under the other, below the top of the card
+	const float buttonsTop = card.currentY + cardHeight;
+	const float buttonOpacity = visibility * expandVisibility;
+	for (size_t index = 0; index < card.buttons.size(); ++index) {
+		ButtonView& button = card.buttons[index];
+
+		const float rowTop = buttonsTop + static_cast<float>(index) * buttonRowHeight;
+		const float pillX = cardX + (card.width - buttonPillWidth) / 2.0f;
+		const float pillTop = rowTop + (buttonRowHeight - buttonPillHeight) / 2.0f;
+		const float pillWidth = buttonPillWidth;
+
+		button.pill->setPosition(pillX, pillTop);
+		button.pill->setDrawOpacity(buttonOpacity);
+
+		// The label is centered on the pill
+		button.label->setPosition(pillX + (pillWidth - button.label->getWidth()) / 2.0f, pillTop + (buttonPillHeight - button.label->getHeight()) / 2.0f);
+		button.label->setOpacity(buttonOpacity);
+	}
+
 	card.background->setDrawOpacity(visibility);
 	if (card.icon) card.icon->setDrawOpacity(visibility);
 	if (card.headingIcon) card.headingIcon->setDrawOpacity(visibility);
+	if (card.expandIcon) card.expandIcon->setDrawOpacity(visibility);
 	if (card.subheadingIcon) card.subheadingIcon->setDrawOpacity(visibility * subheadingOpacity);
 	card.heading->setOpacity(visibility); // the texts keep their own opacity: they ignore the tile draw opacity
 	card.subheading->setOpacity(visibility * subheadingOpacity);
+}
+
+
+void NotificationCenter::applyButtonLook(Card& card) const {
+	for (size_t index = 0; index < card.buttons.size(); ++index) {
+		const bool selected = static_cast<int>(index) == card.selectedButton;
+		card.buttons[index].label->setTextColor(selected ? buttonSelectedTextColor : buttonTextColor);
+	}
 }
 
 
@@ -261,22 +372,32 @@ void NotificationCenter::draw(Renderer::Frame& frame) {
 		frame.draw(*card.background);
 		if (card.icon) frame.draw(*card.icon);
 		if (card.headingIcon) frame.draw(*card.headingIcon);
+		if (card.expandIcon) frame.draw(*card.expandIcon);
 		if (card.subheadingIcon) frame.draw(*card.subheadingIcon);
 		frame.draw(*card.heading);
 		frame.draw(*card.subheading);
+
+		if (card.expansion > 0.0f) {
+			for (size_t index = 0; index < card.buttons.size(); ++index) {
+				ButtonView& button = card.buttons[index];
+				if (static_cast<int>(index) == card.selectedButton) frame.draw(*button.pill);
+				frame.draw(*button.label);
+			}
+		}
 	}
 }
 
 
 bool NotificationCenter::isAnimating() const {
 	for (const Card& card : m_cards) {
-		if (card.phase != Phase::Showing || card.currentY != card.targetY) return true;
+		if (card.phase != Phase::Showing || card.currentY != card.targetY || card.expansion != card.expandTarget) return true;
 	}
 	return false;
 }
 
 
 float NotificationCenter::secondsUntilWake() const {
+	if (isExpanded()) return std::numeric_limits<float>::infinity(); // the clock is stopped
 	if (canPromote()) return 0.0f;
 
 	float wake = std::numeric_limits<float>::infinity();
@@ -289,4 +410,93 @@ float NotificationCenter::secondsUntilWake() const {
 		wake = std::min(wake, secondsLeft);
 	}
 	return wake;
+}
+
+
+bool NotificationCenter::isExpanded() const {
+	for (const Card& card : m_cards) {
+		if (card.expandTarget > 0.5f) return true;
+	}
+	return false;
+}
+
+
+NotificationCenter::Card* NotificationCenter::expandedCard() {
+	for (Card& card : m_cards) {
+		if (card.expandTarget > 0.5f) return &card;
+	}
+	return nullptr;
+}
+
+
+bool NotificationCenter::expand() {
+	if (isExpanded()) return false;
+
+	// The cards are listed newest first, so this is the newest one with buttons. A card still sliding in or leaving can't be expanded.
+	for (Card& card : m_cards) {
+		if (card.buttons.empty() || card.phase != Phase::Showing) continue;
+
+		card.expandTarget = 1.0f;
+
+		m_expandedAtNanoseconds = SDL_GetTicksNS();
+		if (m_onExpandedChanged) m_onExpandedChanged(true);
+		return true;
+	}
+	return false;
+}
+
+
+void NotificationCenter::collapse() {
+	Card* card = expandedCard();
+	if (!card) return;
+
+	card->expandTarget = 0.0f;
+	card->phase = Phase::Leaving; // backing out, or picking a button, dismisses the card
+
+	// The time spent expanded doesn't count against the cards that stayed on screen
+	const Uint64 heldNanoseconds = SDL_GetTicksNS() - m_expandedAtNanoseconds;
+	for (Card& other : m_cards) {
+		if (other.phase == Phase::Showing) other.leaveAtNanoseconds += heldNanoseconds;
+	}
+
+	if (m_onExpandedChanged) m_onExpandedChanged(false);
+}
+
+
+bool NotificationCenter::handleNav(NavInput nav) {
+	Card* card = expandedCard();
+	if (!card) return false;
+
+	const int lastButton = static_cast<int>(card->buttons.size()) - 1;
+
+	switch (nav) {
+		case NavInput::Up:
+		case NavInput::Down: {
+			const int previous = card->selectedButton;
+			card->selectedButton = std::clamp(previous + (nav == NavInput::Down ? 1 : -1), 0, lastButton);
+
+			// The label colors follow the selection, and the colors are part of the rasterized text
+			if (card->selectedButton != previous) {
+				applyButtonLook(*card);
+				buildCard(*card);
+			}
+			break;
+		}
+
+		case NavInput::Select: {
+			// The button runs first, while the game is still stopped, and then the card goes (which lets the game carry on)
+			const std::function<void()> action = card->buttons[card->selectedButton].onPress;
+			if (action) action();
+			collapse();
+			break;
+		}
+
+		case NavInput::Back:
+			collapse();
+			break;
+
+		default:
+			break; // everything else is locked out while a card is expanded
+	}
+	return true;
 }

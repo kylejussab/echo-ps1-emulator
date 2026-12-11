@@ -82,6 +82,11 @@ void ControlCenterOverlay::open() {
 	if (m_view.isOpen()) return;
 
 	m_view.setDiscChangerVisible(m_session.isLoaded() && m_session.discCuePaths().size() > 1);
+
+	// The Memory Card icon is only there while the loaded game has an imported card to swap with
+	m_view.setMemoryCardVisible(m_session.isLoaded() && m_session.hasImportedCard());
+	updateMemoryCardBadge();
+
 	m_view.open();
 
 	send(Request::Type::Opened);
@@ -151,6 +156,10 @@ void ControlCenterOverlay::selectItem() {
 			openMenu(switcherRows());
 			break;
 
+		case ControlCenterItem::MemoryCard:
+			openMenu(memoryCardRows());
+			break;
+
 		case ControlCenterItem::Trophies:
 			send(Request::Type::OpenTrophies);
 			break;
@@ -184,6 +193,18 @@ std::vector<MenuRowInfo> ControlCenterOverlay::switcherRows() const {
 		rows.push_back({ MenuAction::SwitchGame, info.name, "", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, 0, info });
 	}
 	return rows;
+}
+
+
+std::vector<MenuRowInfo> ControlCenterOverlay::memoryCardRows() const {
+	const char* label = m_session.cardsSwapped() ? "Undo Memory Card Swap" : "Swap Memory Cards";
+	return { { MenuAction::SwapMemoryCards, label, "" } };
+}
+
+
+// 1 is Echo's own card, 2 is the imported one
+void ControlCenterOverlay::updateMemoryCardBadge() {
+	m_view.setMemoryCardNumber(m_session.cardsSwapped() ? 2 : 1);
 }
 
 
@@ -267,6 +288,11 @@ void ControlCenterOverlay::runMenuAction(const MenuRowInfo& row) {
 
 	case MenuAction::QuitEcho:
 		send(Request::Type::Quit);
+		break;
+
+	case MenuAction::SwapMemoryCards:
+		send(Request::Type::SwapCards); // the app swaps the cards before this returns, so the number is read after it
+		updateMemoryCardBadge();
 		break;
 
 	default:

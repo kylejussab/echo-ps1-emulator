@@ -231,8 +231,11 @@ void Dashboard::handleNav(NavInput nav) {
 				send(request);
 			}
 			else {
-				// One game at a time. Closing the idle game from the dashboard comes with the notification overlay.
-				std::cout << "Echo: A game is already loaded. Press the PS button (or F1) to go back to it, Escape closes it." << std::endl;
+				// One game at a time, so the loaded one has to close first. App asks the player.
+				Request request;
+				request.type = Request::Type::ReplaceGame;
+				request.gameId = game->id;
+				send(request);
 			}
 			return;
 		}
@@ -257,6 +260,15 @@ void Dashboard::beginLaunch(const std::string& cuePath, GameTile* tile) {
 
 	tile->setDriven(true);
 	tile->setClippedToContent(false); // the grid cuts tiles off above the navigation, and a growing tile must not be cut
+}
+
+
+GameTile* Dashboard::selectedTileOf(const std::string& gameId) {
+	GameTile* tile = nullptr;
+	if (m_focus.currentRow() == FocusManager::RowGames) tile = m_recentlyPlayedRow.selectedTile();
+	else if (m_focus.currentRow() == FocusManager::RowCollection) tile = m_collectionGrid.selectedTile();
+
+	return (tile && tile->getInfo().id == gameId) ? tile : nullptr;
 }
 
 

@@ -12,12 +12,30 @@
 #include <optional>
 #include <sstream>
 
-namespace fs = std::filesystem;
-
 namespace {
-	constexpr const char* cardFileName = "card1.mcr";
-	constexpr const char* backupPrefix = "card1-";
+	// Slot 0 is Echo's own card (memoryCard1), slot 1 is the imported one (memoryCard2)
+	std::string cardStemFor(int slot) { return "memoryCard" + std::to_string(slot + 1); }
+	std::string cardFileNameFor(int slot) { return cardStemFor(slot) + ".mcr"; }
+	std::string backupPrefixFor(int slot) { return cardStemFor(slot) + "-"; }
+	std::string saveTimesFileNameFor(int slot) { return cardStemFor(slot) + ".times"; }
 	constexpr size_t backupsToKeep = 5;
+	constexpr const char* swapMarkerFileName = "cardsSwapped";
+	constexpr const char* noticeMarkerFileName = "cardNoticeMuted";
+	constexpr const char* importedHashFileName = "memoryCard2.imported"; // the hash of the file in the game's folder that Echo's memoryCard2 was last copied from
+
+	// 0 when nothing has been copied yet
+	uint64_t readImportedHash(const std::filesystem::path& gameFolder) {
+		std::ifstream file(gameFolder / importedHashFileName);
+		uint64_t hash = 0;
+		file >> hash;
+		return hash;
+	}
+
+
+	void writeImportedHash(const std::filesystem::path& gameFolder, uint64_t hash) {
+		std::ofstream file(gameFolder / importedHashFileName, std::ios::trunc);
+		file << hash;
+	}
 
 
 	// A game id becomes a folder name, so anything that isn't a letter, digit, '-' or '_' is replaced
@@ -31,15 +49,12 @@ namespace {
 	}
 
 
-	bool readFile(const fs::path& path, std::vector<uint8_t>& bytes) {
+	bool readFile(const std::filesystem::path& path, std::vector<uint8_t>& bytes) {
 		std::ifstream file(path, std::ios::binary);
 		if (!file) return false;
 		bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 		return !file.bad();
 	}
-
-
-	constexpr const char* saveTimesFileName = "card1.times";
 
 	struct SaveTime {
 		uint64_t contentHash = 0;
@@ -55,12 +70,12 @@ namespace {
 
 
 	// The file's modified time in Unix seconds. C++17 can't convert the file clock directly, so this measures its age against now.
-	std::optional<int64_t> modifiedSeconds(const fs::path& path) {
+	std::optional<int64_t> modifiedSeconds(const std::filesystem::path& path) {
 		std::error_code error;
-		const fs::file_time_type fileTime = fs::last_write_time(path, error);
+		const std::filesystem::file_time_type fileTime = std::filesystem::last_write_time(path, error);
 		if (error) return std::nullopt;
 
-		const auto age = fs::file_time_type::clock::now() - fileTime;
+		const auto age = std::filesystem::file_time_type::clock::now() - fileTime;
 		return secondsNow() - std::chrono::duration_cast<std::chrono::seconds>(age).count();
 	}
 
@@ -86,7 +101,7 @@ namespace {
 	}
 
 
-	SaveTimes readSaveTimes(const fs::path& path) {
+	SaveTimes readSaveTimes(const std::filesystem::path& path) {
 		SaveTimes times;
 		std::ifstream file(path);
 		std::string line;
@@ -103,7 +118,7 @@ namespace {
 	}
 
 
-	void writeSaveTimes(const fs::path& path, const SaveTimes& times) {
+	void writeSaveTimes(const std::filesystem::path& path, const SaveTimes& times) {
 		std::ofstream file(path, std::ios::trunc);
 		for (const auto& [filename, saveTime] : times) {
 			file << filename << '\t' << saveTime.contentHash << '\t' << saveTime.seconds << '\n';
@@ -112,7 +127,7 @@ namespace {
 
 
 	// The times the card's saves should have once newImage is written. Call before the card file is overwritten, because the old file is needed.
-	SaveTimes buildSaveTimes(const fs::path& cardPath, const fs::path& timesPath, const std::vector<uint8_t>& newImage) {
+	SaveTimes buildSaveTimes(const std::filesystem::path& cardPath, const std::filesystem::path& timesPath, const std::vector<uint8_t>& newImage) {
 		const SaveTimes recorded = readSaveTimes(timesPath);
 
 		// What the card file holds right now, for saves that have no record yet
@@ -141,8 +156,8 @@ namespace {
 	}
 
 
-	bool writeFileAtomically(const fs::path& path, const uint8_t* bytes, size_t size) {
-		const fs::path temporaryPath = path.string() + ".tmp";
+	bool writeFileAtomically(const std::filesystem::path& path, const uint8_t* bytes, size_t size) {
+		const std::filesystem::path temporaryPath = path.string() + ".tmp";
 		{
 			std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
 			if (!file) return false;
@@ -152,35 +167,44 @@ namespace {
 		}
 
 		std::error_code error;
-		fs::rename(temporaryPath, path, error);
+		std::filesystem::rename(temporaryPath, path, error);
 		if (error) {
-			fs::remove(temporaryPath, error);
+			std::filesystem::remove(temporaryPath, error);
 			return false;
 		}
 		return true;
 	}
 
 
-	void backUpCard(const fs::path& gameFolder, const fs::path& cardPath) {
+	void backUpCard(const std::filesystem::path& gameFolder, const std::filesystem::path& cardPath, const std::string& backupPrefix) {
 		std::error_code error;
-		if (!fs::exists(cardPath, error)) return;
+		if (!std::filesystem::exists(cardPath, error)) return;
 
-		const fs::path backupFolder = gameFolder / "backups";
-		fs::create_directories(backupFolder, error);
+		const std::filesystem::path backupFolder = gameFolder / "backups";
+		std::filesystem::create_directories(backupFolder, error);
 
 		const long long seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-		fs::copy_file(cardPath, backupFolder / (std::string(backupPrefix) + std::to_string(seconds) + ".mcr"), fs::copy_options::overwrite_existing, error);
+		std::filesystem::copy_file(cardPath, backupFolder / (std::string(backupPrefix) + std::to_string(seconds) + ".mcr"), std::filesystem::copy_options::overwrite_existing, error);
 
 		// Keep only the newest few. The names hold the time, so sorting by name sorts by age.
-		std::vector<fs::path> backups;
-		for (const fs::directory_entry& entry : fs::directory_iterator(backupFolder, error)) {
+		std::vector<std::filesystem::path> backups;
+		for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(backupFolder, error)) {
 			if (entry.path().filename().string().rfind(backupPrefix, 0) == 0) backups.push_back(entry.path());
 		}
 		std::sort(backups.begin(), backups.end());
 		while (backups.size() > backupsToKeep) {
-			fs::remove(backups.front(), error);
+			std::filesystem::remove(backups.front(), error);
 			backups.erase(backups.begin());
 		}
+	}
+
+	// The first file in the folder called memoryCard2, whatever its extension (.mcr, .mcd, .srm...). "memoryCard2 (Echo)" doesn't match.
+	std::optional<std::filesystem::path> findImportFile(const std::filesystem::path& gameFolder) {
+		std::error_code error;
+		for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(gameFolder, error)) {
+			if (entry.is_regular_file(error) && entry.path().stem().string() == cardStemFor(SaveStore::importedSlot)) return entry.path();
+		}
+		return std::nullopt;
 	}
 }
 
@@ -191,21 +215,21 @@ void SaveStore::setRootFolder(const std::string& rootFolder) {
 
 
 std::vector<uint8_t> SaveStore::loadCard(const std::string& gameId) {
-	m_backedUpThisSession.erase(gameId); // loading starts a new session for this game
+	m_backedUpThisSession.erase(std::make_pair(gameId, echoSlot)); // loading starts a new session for this game
 
-	const fs::path gameFolder = fs::path(m_rootFolder) / folderNameFor(gameId);
-	const fs::path cardPath = gameFolder / cardFileName;
+	const std::filesystem::path gameFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+	const std::filesystem::path cardPath = gameFolder / cardFileNameFor(echoSlot);
 
 	std::error_code error;
-	fs::create_directories(gameFolder, error);
+	std::filesystem::create_directories(gameFolder, error);
 
 	std::vector<uint8_t> image;
-	if (fs::exists(cardPath, error)) {
+	if (std::filesystem::exists(cardPath, error)) {
 		if (readFile(cardPath, image) && image.size() == MemoryCardFormat::kImageSize) return image;
 
 		// Never overwrite something that couldn't be used: move it aside so nothing is lost
-		const fs::path asidePath = gameFolder / (std::string(cardFileName) + ".unusable");
-		fs::rename(cardPath, asidePath, error);
+		const std::filesystem::path asidePath = gameFolder / (cardFileNameFor(echoSlot) + ".unusable");
+		std::filesystem::rename(cardPath, asidePath, error);
 		std::cout << "Echo: The memory card file for " << gameId << " is not a 128 KB card image. It was moved to " << asidePath.string() << " and a new card was created." << std::endl;
 	}
 
@@ -217,34 +241,171 @@ std::vector<uint8_t> SaveStore::loadCard(const std::string& gameId) {
 }
 
 
-bool SaveStore::saveCard(const std::string& gameId, const uint8_t* image, size_t size) {
+bool SaveStore::saveCard(const std::string& gameId, int slot, const uint8_t* image, size_t size) {
 	if (size != MemoryCardFormat::kImageSize) return false;
 
-	const fs::path gameFolder = fs::path(m_rootFolder) / folderNameFor(gameId);
-	const fs::path cardPath = gameFolder / cardFileName;
+	const std::filesystem::path gameFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+	const std::filesystem::path cardPath = gameFolder / cardFileNameFor(slot);
 
 	std::error_code error;
-	fs::create_directories(gameFolder, error);
+	std::filesystem::create_directories(gameFolder, error);
 
 	const std::vector<uint8_t> newImage(image, image + size);
-	const fs::path timesPath = gameFolder / saveTimesFileName;
+	const std::filesystem::path timesPath = gameFolder / saveTimesFileNameFor(slot);
 	const SaveTimes times = buildSaveTimes(cardPath, timesPath, newImage); // before the card file is overwritten
 
-	if (m_backedUpThisSession.insert(gameId).second) backUpCard(gameFolder, cardPath);
+	if (m_backedUpThisSession.insert(std::make_pair(gameId, slot)).second) backUpCard(gameFolder, cardPath, backupPrefixFor(slot));
 
 	if (!writeFileAtomically(cardPath, image, size)) return false;
 	writeSaveTimes(timesPath, times);
 	return true;
 }
 
-std::optional<int64_t> SaveStore::lastSavedSeconds(const std::string& gameId, const std::string& saveFilename) const {
-	const fs::path gameFolder = fs::path(m_rootFolder) / folderNameFor(gameId);
 
-	const SaveTimes times = readSaveTimes(gameFolder / saveTimesFileName);
+std::optional<int64_t> SaveStore::lastSavedSeconds(const std::string& gameId, int slot, const std::string& saveFilename) const {
+	const std::filesystem::path gameFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+
+	const SaveTimes times = readSaveTimes(gameFolder / saveTimesFileNameFor(slot));
 	const auto found = times.find(saveFilename);
 	if (found != times.end()) return found->second.seconds;
 
 	// A card from before dates were recorded: the card file's modified time is the best there is
-	return modifiedSeconds(gameFolder / cardFileName);
+	return modifiedSeconds(gameFolder / cardFileNameFor(slot));
+}
+
+
+std::vector<uint8_t> SaveStore::loadImportedCard(const std::string& gameId) {
+	m_backedUpThisSession.erase(std::make_pair(gameId, importedSlot)); // loading starts a new session for this game
+
+	const std::filesystem::path cardPath = std::filesystem::path(m_rootFolder) / folderNameFor(gameId) / cardFileNameFor(importedSlot);
+
+	std::vector<uint8_t> image;
+	if (!readFile(cardPath, image)) return {};
+
+	if (image.size() != MemoryCardFormat::kImageSize) {
+		std::cout << "Echo: " << cardPath.string() << " is not a 128 KB card image, so it was not inserted." << std::endl;
+		return {};
+	}
+	return image;
+}
+
+
+bool SaveStore::importCard(const std::string& gameId, const std::string& libraryGameFolder) {
+	const std::optional<std::filesystem::path> sourcePath = findImportFile(libraryGameFolder);
+	if (!sourcePath) return false;
+
+	std::vector<uint8_t> image;
+	if (!readFile(*sourcePath, image)) return false;
+
+	if (image.size() != MemoryCardFormat::kImageSize) {
+		std::cout << "Echo: " << sourcePath->string() << " is not a 128 KB card image, so it was not imported." << std::endl;
+		return false;
+	}
+
+	// The file stays in the game's folder, so every scan and launch finds it again. It only counts as new when it is a different card than the one copied last time.
+	const std::filesystem::path gameFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+	const uint64_t hash = hashBytes(image);
+	if (hash == readImportedHash(gameFolder)) return false;
+
+	// Saving backs up the card it replaces
+	if (!saveCard(gameId, importedSlot, image.data(), image.size())) return false;
+
+	writeImportedHash(gameFolder, hash);
+	return true;
+}
+
+
+bool SaveStore::exportCards(const std::string& gameId, const std::string& libraryGameFolder) {
+	const std::filesystem::path echoFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+	bool allCopied = true;
+
+	for (const int slot : { echoSlot, importedSlot }) {
+		std::vector<uint8_t> image;
+		if (!readFile(echoFolder / cardFileNameFor(slot), image)) continue; // Echo has no card in this slot
+
+		std::string exportedStem = cardStemFor(slot);
+
+		const bool folderHasImportFile = slot == importedSlot && findImportFile(libraryGameFolder);
+		if (folderHasImportFile) exportedStem += " (Echo)";
+
+		if (!writeFileAtomically(std::filesystem::path(libraryGameFolder) / (exportedStem + ".mcr"), image.data(), image.size())) {
+			allCopied = false;
+			continue;
+		}
+
+		// A memoryCard2 exported under its plain name is exactly what Echo has right now. Remembering that stops the next scan from copying it back over the card.
+		if (slot == importedSlot && !folderHasImportFile) writeImportedHash(echoFolder, hashBytes(image));
+	}
+	return allCopied;
+}
+
+
+std::string SaveStore::libraryFolderOf(const std::string& cuePath) {
+	return std::filesystem::path(cuePath).parent_path().string();
+}
+
+
+std::vector<uint8_t> SaveStore::peekCard(const std::string& gameId, int slot) const {
+	std::vector<uint8_t> image;
+	if (!readFile(std::filesystem::path(m_rootFolder) / folderNameFor(gameId) / cardFileNameFor(slot), image) || image.size() != MemoryCardFormat::kImageSize) return {};
+	return image;
+}
+
+
+bool SaveStore::hasSaves(const std::string& gameId) const {
+	for (const int slot : { echoSlot, importedSlot }) {
+		const std::vector<uint8_t> image = peekCard(gameId, slot);
+		if (!image.empty() && !MemoryCardFormat::listSaves(image).empty()) return true;
+	}
+	return false;
+}
+
+
+bool SaveStore::hasImportedCard(const std::string& gameId) const {
+	return !peekCard(gameId, importedSlot).empty();
+}
+
+
+bool SaveStore::cardsSwapped(const std::string& gameId) const {
+	std::error_code error;
+	const std::filesystem::path marker = std::filesystem::path(m_rootFolder) / folderNameFor(gameId) / swapMarkerFileName;
+	return std::filesystem::exists(marker, error) && hasImportedCard(gameId);
+}
+
+
+bool SaveStore::setCardsSwapped(const std::string& gameId, bool swapped) {
+	const std::filesystem::path gameFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+	const std::filesystem::path marker = gameFolder / swapMarkerFileName;
+
+	std::error_code error;
+	if (!swapped) {
+		std::filesystem::remove(marker, error);
+		return !std::filesystem::exists(marker, error);
+	}
+
+	std::filesystem::create_directories(gameFolder, error);
+	std::ofstream file(marker, std::ios::trunc);
+	return static_cast<bool>(file);
+}
+
+bool SaveStore::cardNoticeMuted(const std::string& gameId) const {
+	std::error_code error;
+	return std::filesystem::exists(std::filesystem::path(m_rootFolder) / folderNameFor(gameId) / noticeMarkerFileName, error);
+}
+
+
+bool SaveStore::setCardNoticeMuted(const std::string& gameId, bool muted) {
+	const std::filesystem::path gameFolder = std::filesystem::path(m_rootFolder) / folderNameFor(gameId);
+	const std::filesystem::path marker = gameFolder / noticeMarkerFileName;
+
+	std::error_code error;
+	if (!muted) {
+		std::filesystem::remove(marker, error);
+		return !std::filesystem::exists(marker, error);
+	}
+
+	std::filesystem::create_directories(gameFolder, error);
+	std::ofstream file(marker, std::ios::trunc);
+	return static_cast<bool>(file);
 }
 

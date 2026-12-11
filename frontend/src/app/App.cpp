@@ -58,10 +58,17 @@ App::App() {
 
 	// A tap on the PS button toggles the control center. Holding it goes to the dashboard (or back to the game).
 	m_guide.setOnTap([this]() { toggleControlCenter(); });
-	m_guide.setOnHold([this]() { toggleGame(); });
+	m_guide.setOnHold([this]() { 
+		m_notifications.collapse();
+		toggleGame(); 
+	});
 
 	// The session counts the time played and reports it to the history, which saves it. The history says what changed, and the tiles follow.
 	m_session.setOnPlaytime([this](const std::string& gameId, int64_t seconds) { m_history.addPlayTime(gameId, seconds); });
+
+	// A game that only reads memory card 1 will never see the imported card in slot 2: tell the player. (Called from inside m_session.runFrame().)
+	m_session.setOnImportedCardIgnored([this]() { postImportedCardIgnoredNotice(); });
+
 	m_history.setOnPlayTimeChanged([this](const std::string& gameId, int64_t totalSeconds) { m_dashboard.setTimePlayedSeconds(gameId, totalSeconds); });
 	m_history.setOnLastPlayedChanged([this](const std::string&) { m_dashboard.rebuildRecentlyPlayed(); });
 
@@ -84,6 +91,14 @@ App::App() {
 
 	// What the options menu wants done (play a disc, close the game) comes back here
 	m_optionsMenu.setOnRequest([this](const OptionsMenu::Request& request) { onOptionsMenuRequest(request); });
+
+
+	// An expanded notification takes the controller, so the game stops for as long as it is open, the same as with the control center
+	m_notifications.setOnExpandedChanged([this](bool expanded) {
+		if (m_screen != Screen::Game) return;
+		if (expanded) m_session.pause();
+		else m_session.resume();
+	});
 
 	// "View Echo Trophies" is only offered for a game whose trophy file is on disk
 	m_optionsMenu.setHasTrophies([this](const std::string& gameId) { return hasTrophyFile(m_library.at(gameId).retroAchievementsId); });
@@ -160,6 +175,8 @@ bool App::initialize() {
 	m_library.scan(m_prefs.getString("gamesFolder"));
 	m_history.apply(); // the tiles show what it holds
 
+	importCardsFromGameFolders();
+
 	setEmulatorFatalThrows(true);
 
 	buildUI();
@@ -178,7 +195,7 @@ void App::run() {
 
 	while (m_isRunning) {
 		// The emulator, through the audio queue, paces a running game, so there is nothing to wait for: every pass is a frame
-		const bool gameRunning = m_screen == Screen::Game && !m_controlCenter.isOpen();
+		const bool gameRunning = m_screen == Screen::Game && !gameIsFrozen();
 
 		// With nothing due, wait for something to happen. Otherwise just look at what is already waiting.
 		SDL_Event event;
@@ -244,7 +261,7 @@ void App::run() {
 // the crash screen or the control center is up. Returns whether it rebuilt.
 bool App::applyPendingRasterRebuild() {
 	if (m_rasterRebuildAt == 0 || SDL_GetTicks() < m_rasterRebuildAt) return false;
-	if (m_screen == Screen::Game && !m_controlCenter.isOpen()) return false;
+	if (m_screen == Screen::Game && !gameIsFrozen()) return false;
 
 	m_rasterRebuildAt = 0;
 	rebuildRasterTiles();
@@ -408,7 +425,7 @@ const char* App::handleEvent(const SDL_Event& event) {
 
 	// The dashboard's controller input tracks plugging and unplugging all the time, but only reacts to presses while the dashboard is on screen
 	// (The control center counts as "on screen" even over a running game: the console is frozen and Circle has to close it)
-	const bool wantsNavigation = m_screen != Screen::Game || m_controlCenter.isOpen();
+	const bool wantsNavigation = m_screen != Screen::Game || gameIsFrozen();
 	if (wantsNavigation || isHotplug || isBattery) {
 		const NavInput padInput = m_gamepad.handleEvent(event);
 		if (wantsNavigation) {
@@ -454,7 +471,7 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 	const Uint64 frameStartMs = SDL_GetTicks();
 
 	// The control center freezes the console: no frames run, no play time counts and the audio stays paused
-	if (m_controlCenter.isOpen()) {
+	if (gameIsFrozen()) {
 		stepGameFrozen(deltaSeconds);
 		return;
 	}
@@ -560,6 +577,9 @@ void App::navigate(NavInput nav) {
 		return;
 	}
 
+	// An expanded notification owns the controller before anything else does
+	if (m_notifications.handleNav(nav)) return;
+
 	// An open overlay owns the controller. The list is topmost first, so the control center gets it before any menu does.
 	for (Overlay* overlay : m_overlays) {
 		if (overlay->handleNav(nav)) return;
@@ -608,6 +628,7 @@ void App::handleDroppedPath(const char* dropped) {
 
 	m_library.scan(folder);
 	m_history.apply();
+	importCardsFromGameFolders();
 	m_dashboard.rebuildLibrary();
 }
 
@@ -669,6 +690,15 @@ void App::toggleControlCenter() {
 	if (m_fade.isActive()) return; // a transition is running
 	if (m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return;
 
+	// A tap closes an expanded notification
+	if (m_notifications.isExpanded()) {
+		m_notifications.collapse();
+		return;
+	}
+
+	// With nothing else open, a tap expands a notification that has buttons instead of opening the control center
+	if (!m_controlCenter.isOpen() && !m_optionsMenu.isOpen() && m_notifications.expand()) return;
+
 	if (m_controlCenter.isOpen()) m_controlCenter.close();
 	else m_controlCenter.open();
 }
@@ -712,6 +742,10 @@ void App::onControlCenterRequest(const ControlCenterOverlay::Request& request) {
 
 		case Type::OpenTrophies:
 			openControlCenterTrophies();
+			break;
+			
+		case Type::SwapCards:
+			swapMemoryCards(); // the console is already stopped behind the control center, and the overlay updates its own number afterwards
 			break;
 
 		case Type::Quit:
@@ -824,6 +858,10 @@ void App::onDashboardRequest(const Dashboard::Request& request) {
 			break;
 		}
 
+		case Type::ReplaceGame:
+			postReplaceGameNotice(request.gameId);
+			break;
+
 		case Type::StartGame:
 			if (request.holdSplash) {
 				m_pendingLaunch = request; // started after this frame is drawn, so the tile is on screen at full size first
@@ -884,6 +922,42 @@ void App::onOptionsMenuRequest(const OptionsMenu::Request& request) {
 
 			const uint32_t retroAchievementsId = m_library.at(request.tile->getInfo().id).retroAchievementsId;
 			if (hasTrophyFile(retroAchievementsId)) openTrophiesOfGame(retroAchievementsId);
+			break;
+		}
+
+		case OptionsMenu::Request::Type::SavesExported: {
+			Notification notification;
+			notification.headingIconPath = "icons/memorycard.svg";
+			notification.heading = "Saves exported";
+			notification.subheading = request.tile->getInfo().name;
+			m_notifications.post(std::move(notification));
+			break;
+		}
+
+		case OptionsMenu::Request::Type::SavesExportFailed: {
+			Notification notification;
+			notification.headingIconPath = "icons/memorycard.svg";
+			notification.heading = "Could not export saves";
+			notification.subheading = request.tile->getInfo().name;
+			m_notifications.post(std::move(notification));
+			break;
+		}
+
+		case OptionsMenu::Request::Type::CardsSwapped: {
+			Notification notification;
+			notification.headingIconPath = "icons/memorycard.svg";
+			notification.heading = "Memory cards swapped";
+			notification.subheading = request.tile->getInfo().name;
+			m_notifications.post(std::move(notification));
+			break;
+		}
+
+		case OptionsMenu::Request::Type::CardsUnswapped: {
+			Notification notification;
+			notification.headingIconPath = "icons/memorycard.svg";
+			notification.heading = "Memory cards restored";
+			notification.subheading = request.tile->getInfo().name;
+			m_notifications.post(std::move(notification));
 			break;
 		}
 	}
@@ -1237,6 +1311,88 @@ void App::postAchievementsNotice(AchievementsNotice notice) {
 	m_notifications.post(std::move(notification));
 }
 
+// The imported card is in slot 2 but the game is only using slot 1. The PS button expands it: one button swaps the cards, the other turns this off for the game.
+void App::postImportedCardIgnoredNotice() {
+	Notification notification;
+	notification.headingIconPath = "icons/memorycard.svg";
+	notification.heading = "Imported save not in use";
+	notification.subheading = "Only memory card 1 is being used";
+	notification.durationSeconds = 8.0f; // long enough to notice it and press the PS button
+
+	NotificationButton swap;
+	swap.label = "Swap Memory Cards";
+	swap.onPress = [this]() { swapMemoryCards(); };
+	notification.buttons.push_back(std::move(swap));
+
+	NotificationButton mute;
+	mute.label = "Never Show for This Game";
+	mute.onPress = [this]() { muteCardNotice(); };
+	notification.buttons.push_back(std::move(mute));
+
+	m_notifications.post(std::move(notification));
+}
+
+
+// A game is loaded behind the dashboard and the player picked another one. Nothing starts until they say so: the PS button expands this, and its button closes the loaded game for the picked one.
+void App::postReplaceGameNotice(const std::string& gameId) {
+	Notification notification;
+	notification.headingIconPath = "icons/disc.svg";
+	notification.heading = "Another game is open";
+	// notification.subheading = "Unsaved progress will be lost";
+	notification.subheading = "Closing it will lose unsaved progress";
+	notification.durationSeconds = 6.0f; // long enough to notice it and press the PS button
+
+	NotificationButton openAnyway;
+	openAnyway.label = "Open Anyway";
+	openAnyway.onPress = [this, gameId]() { replaceLoadedGame(gameId); };
+	notification.buttons.push_back(std::move(openAnyway));
+
+	m_notifications.post(std::move(notification));
+}
+
+
+void App::replaceLoadedGame(const std::string& gameId) {
+	const GameInfo& game = m_library.at(gameId);
+	if (game.discs.empty()) return;
+
+	// The picked tile is still selected: close the loaded game and grow it, the same as Play Game in the options menu
+	GameTile* tile = m_dashboard.selectedTileOf(gameId);
+	if (tile) {
+		stopGame();
+		m_dashboard.beginLaunch(game.discs.front().discPath, tile);
+		return;
+	}
+
+	// The player browsed to another game while the notice was up, so that tile isn't the one to grow. Fade instead.
+	switchGame(game);
+}
+
+
+void App::swapMemoryCards() {
+	if (!m_session.isLoaded()) return;
+
+	const bool swapped = m_session.swapCards();
+
+	Notification notification;
+	notification.headingIconPath = "icons/memorycard.svg";
+	notification.heading = swapped ? "Memory cards swapped" : "Could not swap memory cards";
+	if (swapped) notification.subheading = m_session.cardsSwapped() ? "Imported save is now in Slot 1" : "Echo's card is back in Slot 1";
+	m_notifications.post(std::move(notification));
+}
+
+
+void App::muteCardNotice() {
+	if (!m_session.isLoaded()) return;
+
+	const bool muted = m_session.muteCardNotice();
+
+	Notification notification;
+	notification.headingIconPath = "icons/memorycard.svg";
+	notification.heading = muted ? "Notifcation turned off" : "Could not turn the notifcation off";
+	if (muted) notification.subheading = m_session.gameName();
+	m_notifications.post(std::move(notification));
+}
+
 
 void App::beginTrophySwitch(std::function<void()> action) {
 	if (m_trophySwitchPhase != TrophySwitch::None) return;
@@ -1305,4 +1461,11 @@ void App::postControllerNotice(const ControllerNotice& notice) {
 	}
 
 	m_notifications.post(std::move(notification));
+}
+
+
+void App::importCardsFromGameFolders() {
+	for (const std::string& gameId : m_library.allGames()) {
+		m_saveStore.importCard(gameId, SaveStore::libraryFolderOf(m_library.at(gameId).discs.front().discPath));
+	}
 }

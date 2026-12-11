@@ -1,4 +1,5 @@
 #include "ui/tiles/SavesMenuTile.h"
+#include "ui/layouts/Layout.h"
 #include "gfx/Renderer.h"
 #include <algorithm>
 #include <string>
@@ -6,7 +7,6 @@
 
 namespace {
 
-// Placeholder values in design units. Replace them with the Figma numbers.
 constexpr float menuWidth = 380.0f;
 constexpr float panelCornerRadius = 4.0f;
 
@@ -25,15 +25,18 @@ constexpr float deleteCellSize = rowHeight; // a square: as wide as the row is t
 constexpr float deleteIconSize = 24.0f;
 constexpr float cellGap = 0.0f;          // between the save cell and the delete cell
 
-constexpr float importTextLeft = 20.0f;
-constexpr float importTextRight = 20.0f;
+constexpr float exportTextLeft = 20.0f;
+constexpr float exportTextRight = 20.0f;
 
-constexpr float anchorGap = 24.0f;   // space between the options menu and this one
+constexpr float anchorGap = 8.0f;   // space between the options menu and this one
 constexpr float screenMargin = 48.0f;
 
-const SDL_FColor panelColor{ 0.10f, 0.11f, 0.13f, 1.0f };
 const SDL_FColor transparentColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 const SDL_FColor deleteIconColor{ 0.75f, 0.30f, 0.30f, 1.0f };
+
+constexpr float scrollThumbWidth = 4.0f;
+constexpr float scrollGutterWidth = 16.0f; // kept free on the right of the save rows while the list scrolls, so the bar never touches the delete cell
+const SDL_FColor scrollThumbColor{ 1.0f, 1.0f, 1.0f, 0.35f };
 
 // "Nov 9, 2:41 PM", with the year added for a save from an earlier year. Empty if the time can't be converted.
 std::string formatSavedTime(int64_t unixSeconds) {
@@ -57,12 +60,11 @@ std::string formatSavedTime(int64_t unixSeconds) {
 } // namespace
 
 
-SavesMenuTile::SavesMenuTile(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUSampler* sampler, SDL_GPUSampler* pixelSampler)
-	: Tile(0.0f, 0.0f, menuWidth, 0.0f, panelColor),
-	  m_rectanglePipeline(rectanglePipeline), m_textPipeline(textPipeline), m_sampler(sampler),
-	  m_imagePipeline(imagePipeline), m_pixelSampler(pixelSampler)
-{
+SavesMenuTile::SavesMenuTile(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUSampler* sampler, SDL_GPUSampler* pixelSampler) : Tile(0.0f, 0.0f, menuWidth, 0.0f, layout::panelColor), m_rectanglePipeline(rectanglePipeline), m_textPipeline(textPipeline), m_sampler(sampler), m_imagePipeline(imagePipeline), m_pixelSampler(pixelSampler) {
 	setCornerRadius(panelCornerRadius);
+
+	m_scrollThumb = std::make_unique<Tile>(0.0f, 0.0f, scrollThumbWidth, 0.0f, scrollThumbColor);
+	m_scrollThumb->setCornerRadius(scrollThumbWidth / 2.0f);
 }
 
 
@@ -77,6 +79,7 @@ SavesMenuTile::Row SavesMenuTile::makeSaveRow(const SavesMenuEntry& entry, size_
 	const MemoryCardFormat::SaveEntry& save = entry.save;
 	Row row;
 	row.firstBlock = save.firstBlock;
+	row.slot = entry.slot;
 
 	row.contentHighlight = std::make_unique<Tile>(0.0f, 0.0f, 0.0f, 0.0f, transparentColor);
 	row.contentHighlight->setCornerRadius(rowCornerRadius);
@@ -84,9 +87,9 @@ SavesMenuTile::Row SavesMenuTile::makeSaveRow(const SavesMenuEntry& entry, size_
 	row.deleteHighlight->setCornerRadius(rowCornerRadius);
 
     row.saveIcon = std::make_unique<SaveIconTile>(0.0f, 0.0f, m_imagePipeline, m_pixelSampler);
-	row.saveIcon->setIcon(save.iconPalette, save.iconFrames)->setIconSize(saveIconSize, saveIconSize)->setTransparentPixelColor(panelColor);
+	row.saveIcon->setIcon(save.iconPalette, save.iconFrames)->setIconSize(saveIconSize, saveIconSize)->setTransparentPixelColor(layout::panelColor);
 
-	const float contentWidth = width - deleteCellSize - cellGap;
+	const float contentWidth = width - m_scrollGutterWidth - deleteCellSize - cellGap;
 	const float textMaxWidth = contentWidth - saveTextLeft - saveTextRight;
 
 	// Saves from a game that left no title still get a name: the file name on the card
@@ -102,6 +105,8 @@ SavesMenuTile::Row SavesMenuTile::makeSaveRow(const SavesMenuEntry& entry, size_
 		if (!savedText.empty()) detailText = savedText + " \xC2\xB7 " + detailText;
 	}
 
+	if (!entry.cardLabel.empty()) detailText += " \xC2\xB7 " + entry.cardLabel;
+
 	row.detail = std::make_unique<TextTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
 	row.detail->setText(detailText)->setFont(m_fontPath, detailFontSize)->setMaxWidth(textMaxWidth)->setBackgroundColor(transparentColor);
 	row.detail->setRasterScale(m_rasterScale);
@@ -114,39 +119,46 @@ SavesMenuTile::Row SavesMenuTile::makeSaveRow(const SavesMenuEntry& entry, size_
 }
 
 
-SavesMenuTile::Row SavesMenuTile::makeImportRow() const {
+SavesMenuTile::Row SavesMenuTile::makePinnedRow(SavesMenuAction action, const std::string& text) const {
 	Row row;
-	row.isImportRow = true;
+	row.pinnedAction = action;
 
 	row.contentHighlight = std::make_unique<Tile>(0.0f, 0.0f, 0.0f, 0.0f, transparentColor);
 	row.contentHighlight->setCornerRadius(rowCornerRadius);
 
 	row.label = std::make_unique<TextTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
-	row.label->setText("Import / Export Saves")->setFont(m_fontPath, m_fontSize)->setMaxWidth(width - importTextLeft - importTextRight)->setBackgroundColor(transparentColor);
+	row.label->setText(text)->setFont(m_fontPath, m_fontSize)->setMaxWidth(width - exportTextLeft - exportTextRight)->setBackgroundColor(transparentColor);
 	row.label->setRasterScale(m_rasterScale);
 
 	return row;
 }
 
 
-SavesMenuTile* SavesMenuTile::setSaves(const std::vector<SavesMenuEntry>& entries, bool keepSelection) {
+SavesMenuTile* SavesMenuTile::setSaves(const std::vector<SavesMenuEntry>& entries, bool keepSelection, SavesMenuSwapRow swapRow) {
 	const int previousRow = m_selectedRow;
 	const int previousColumn = m_selectedColumn;
+	const int previousFirstVisibleRow = m_firstVisibleRow;
 
 	m_rows.clear();
+	m_pinnedRowCount = (swapRow == SavesMenuSwapRow::None) ? 1 : 2;
 
-	const size_t shownCount = std::min(entries.size(), maxSaveRows);
-	for (size_t index = 0; index < shownCount; ++index) {
+	m_scrollGutterWidth = entries.size() > visibleSaveRows ? scrollGutterWidth : 0.0f;
+
+	for (size_t index = 0; index < entries.size(); ++index) {
 		m_rows.push_back(makeSaveRow(entries[index], index + 1));
 	}
-	m_rows.push_back(makeImportRow());
+	if (swapRow != SavesMenuSwapRow::None) {
+		m_rows.push_back(makePinnedRow(SavesMenuAction::SwapCards, swapRow == SavesMenuSwapRow::Swap ? "Swap Memory Cards" : "Undo Memory Card Swap"));
+	}
+	m_rows.push_back(makePinnedRow(SavesMenuAction::ExportSaves, "Export Saves"));
 
-	// The height only depends on the row count, so the menu is the right size before anything is rasterized
-	height = static_cast<float>(m_rows.size()) * rowHeight;
+	height = static_cast<float>(visibleSaveCount() + m_pinnedRowCount) * rowHeight;
 
 	m_selectedRow = keepSelection ? std::min(previousRow, static_cast<int>(m_rows.size()) - 1) : 0;
 	m_selectedColumn = keepSelection ? previousColumn : 0;
 	m_selectedColumn = std::min(m_selectedColumn, columnCount(m_rows[m_selectedRow]) - 1);
+	m_firstVisibleRow = keepSelection ? previousFirstVisibleRow : 0;
+	scrollToSelection();
 
 	y = clampedTop(); // the menu gets shorter after a delete, so it may have to move
 	applySelection();
@@ -157,6 +169,7 @@ SavesMenuTile* SavesMenuTile::setSaves(const std::vector<SavesMenuEntry>& entrie
 
 void SavesMenuTile::clear() {
 	m_rows.clear();
+	m_firstVisibleRow = 0;
 	height = 0.0f;
 	m_selectedRow = 0;
 	m_selectedColumn = 0;
@@ -174,7 +187,20 @@ void SavesMenuTile::moveRow(int step) {
 
 	m_selectedRow = std::clamp(m_selectedRow + step, 0, static_cast<int>(m_rows.size()) - 1);
 	m_selectedColumn = std::min(m_selectedColumn, columnCount(m_rows[m_selectedRow]) - 1);
+	scrollToSelection();
 	applySelection();
+	layout();
+}
+
+
+// Keeps the selected save in view. The pinned row is stuck below the list, so only a save row can scroll out of sight.
+void SavesMenuTile::scrollToSelection() {
+	m_firstVisibleRow = std::clamp(m_firstVisibleRow, 0, saveCount() - visibleSaveCount());
+
+	if (m_selectedRow >= saveCount()) return;
+
+	if (m_selectedRow < m_firstVisibleRow) m_firstVisibleRow = m_selectedRow;
+	else if (m_selectedRow >= m_firstVisibleRow + visibleSaveCount()) m_firstVisibleRow = m_selectedRow - visibleSaveCount() + 1;
 }
 
 
@@ -216,8 +242,8 @@ SavesMenuChoice SavesMenuTile::activate() const {
 	if (m_rows.empty()) return {};
 
 	const Row& row = m_rows[m_selectedRow];
-	if (row.isImportRow) return { SavesMenuAction::ImportExport, 0 };
-	if (m_selectedColumn == 1) return { SavesMenuAction::DeleteSave, row.firstBlock };
+	if (row.isPinned()) return { row.pinnedAction, 0, 0 };
+	if (m_selectedColumn == 1) return { SavesMenuAction::DeleteSave, row.firstBlock, row.slot };
 	return {};
 }
 
@@ -231,17 +257,20 @@ void SavesMenuTile::applySelection() {
 }
 
 
-// Puts every row's tiles where they belong. The text is centered with its real height, so this runs again after build().
+// Puts every shown row's tiles where they belong. The text is centered with its real height, so this runs again after build().
 void SavesMenuTile::layout() {
 	float rowY = y;
 
-	for (Row& row : m_rows) {
-		if (row.isImportRow) {
+	for (int index = 0; index < static_cast<int>(m_rows.size()); ++index) {
+		if (!isRowShown(index)) continue;
+		Row& row = m_rows[index];
+
+		if (row.isPinned()) {
 			row.contentHighlight->setPosition(x, rowY)->setSize(width, rowHeight);
-			row.label->setPosition(x + importTextLeft, rowY + (rowHeight - row.label->getHeight()) / 2.0f);
+			row.label->setPosition(x + exportTextLeft, rowY + (rowHeight - row.label->getHeight()) / 2.0f);
 		}
 		else {
-			const float deleteCellX = x + width - deleteCellSize;
+			const float deleteCellX = x + width - m_scrollGutterWidth - deleteCellSize;
 
 			row.contentHighlight->setPosition(x, rowY)->setSize(deleteCellX - cellGap - x, rowHeight);
 			row.deleteHighlight->setPosition(deleteCellX, rowY)->setSize(deleteCellSize, rowHeight);
@@ -256,6 +285,15 @@ void SavesMenuTile::layout() {
 		}
 
 		rowY += rowHeight;
+	}
+
+	// The scroll bar spans the saves and not the export row, and only exists while some saves are out of view
+	const int hiddenCount = saveCount() - visibleSaveCount();
+	if (hiddenCount > 0) {
+		const float trackHeight = static_cast<float>(visibleSaveCount()) * rowHeight;
+		const float thumbHeight = trackHeight * static_cast<float>(visibleSaveCount()) / static_cast<float>(saveCount());
+		const float thumbTop = y + (trackHeight - thumbHeight) * static_cast<float>(m_firstVisibleRow) / static_cast<float>(hiddenCount);
+		m_scrollThumb->setPosition(x + width - (m_scrollGutterWidth + scrollThumbWidth) / 2.0f, thumbTop)->setSize(scrollThumbWidth, thumbHeight);
 	}
 }
 
@@ -283,26 +321,30 @@ void SavesMenuTile::setRasterScale(float scale) {
 
 // The menu fades as one piece, so its draw opacity goes down to everything inside it
 void SavesMenuTile::update(float deltaSeconds) {
-	for (Row& row : m_rows) {
+	for (int index = 0; index < static_cast<int>(m_rows.size()); ++index) {
+		Row& row = m_rows[index];
+
 		row.contentHighlight->setDrawOpacity(drawOpacity);
 		if (row.deleteHighlight) row.deleteHighlight->setDrawOpacity(drawOpacity);
 
 		if (row.saveIcon) {
 			row.saveIcon->setDrawOpacity(drawOpacity);
-			row.saveIcon->update(deltaSeconds); // plays the icon's animation
+			if (isRowShown(index)) row.saveIcon->update(deltaSeconds); // plays the icon's animation
 		}
 		if (row.deleteIcon) row.deleteIcon->setDrawOpacity(drawOpacity);
 
 		row.label->setOpacity(drawOpacity);
 		if (row.detail) row.detail->setOpacity(detailOpacity * drawOpacity);
 	}
+
+	m_scrollThumb->setDrawOpacity(drawOpacity);
 }
 
 
 float SavesMenuTile::secondsUntilWake() const {
 	float wake = std::numeric_limits<float>::infinity();
-	for (const Row& row : m_rows) {
-		if (row.saveIcon) wake = std::min(wake, row.saveIcon->secondsUntilWake());
+	for (int index = 0; index < static_cast<int>(m_rows.size()); ++index) {
+		if (isRowShown(index) && m_rows[index].saveIcon) wake = std::min(wake, m_rows[index].saveIcon->secondsUntilWake());
 	}
 	return wake;
 }
@@ -311,7 +353,10 @@ float SavesMenuTile::secondsUntilWake() const {
 void SavesMenuTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth, float designHeight) const {
 	Tile::Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 
-	for (const Row& row : m_rows) {
+	for (int index = 0; index < static_cast<int>(m_rows.size()); ++index) {
+		if (!isRowShown(index)) continue;
+		const Row& row = m_rows[index];
+
 		// The previous row's text left the text pipeline bound, and the highlights are plain rectangles
 		SDL_BindGPUGraphicsPipeline(renderPass, m_rectanglePipeline);
 
@@ -331,5 +376,10 @@ void SavesMenuTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* ren
 			SDL_BindGPUGraphicsPipeline(renderPass, m_rectanglePipeline);
 			row.deleteIcon->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 		}
+	}
+
+	if (saveCount() > visibleSaveCount()) {
+		SDL_BindGPUGraphicsPipeline(renderPass, m_rectanglePipeline);
+		m_scrollThumb->Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
 	}
 }

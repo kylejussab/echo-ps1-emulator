@@ -186,18 +186,21 @@ void SIO0::processTransmit(uint8_t data) {
     // Only a selected device can answer
     if (selected) {
         if (activeDevice == Device::None) {
-			if (data == 0x01 && isPadPresent(port)) {
+            // Recorded before the inserted check: a game that looks at an empty slot 2 has still looked
+            if (data == 0x81) ++memoryCardTransactions[port]; // counted before the inserted check, so an empty slot 2 counts too 
+
+            if (data == 0x01 && isPadPresent(port)) {
 				// CPU is addressing a controller. An empty port stays silent, so no ACK.
 				activeDevice = Device::Pad;
 				activePort = port;
 				controllers[port].resetTransfer();
 				acknowledgeSignalPulled = true;
 			}
-			else if (data == 0x81 && port == 0 && memoryCard.isInserted()) {
-				// CPU is addressing a memory card. With no card inserted nothing answers, so no ACK. Only port 1 has a card slot for now.
+			else if (data == 0x81 && memoryCards[port].isInserted()) {
+				// CPU is addressing a memory card. An empty slot stays silent, so no ACK.
 				activeDevice = Device::MemoryCard;
 				activePort = port;
-				memoryCard.resetTransfer();
+				memoryCards[port].resetTransfer();
 				acknowledgeSignalPulled = true;
 			}
 		}
@@ -205,7 +208,7 @@ void SIO0::processTransmit(uint8_t data) {
 			acknowledgeSignalPulled = controllers[activePort].transfer(data, reply);
 		}
 		else if (activeDevice == Device::MemoryCard) {
-			acknowledgeSignalPulled = memoryCard.transfer(data, reply);
+			acknowledgeSignalPulled = memoryCards[activePort].transfer(data, reply);
 		}
     }
 
@@ -227,7 +230,7 @@ bool SIO0::isPadPresent(int port) const {
 void SIO0::deselect() {
     activeDevice = Device::None;
     for (DualShock& pad : controllers) pad.resetTransfer();
-    memoryCard.resetTransfer();
+	for (MemoryCard& memoryCard : memoryCards) memoryCard.resetTransfer();
     acknowledgePending = false;
     acknowledgeDelayCycles = 0;
     transferCyclesRemaining = 0;

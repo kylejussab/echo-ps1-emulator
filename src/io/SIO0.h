@@ -59,8 +59,14 @@ public:
     DualShock& getController(int port = 0) { return controllers[port]; }
 
 
-    /// @brief Retrieves the memory card slot on port 1. Empty until a card is inserted.
-	MemoryCard& getMemoryCard() { return memoryCard; }
+	/// @brief Retrieves the memory card in a slot. Empty until a card is inserted.
+	/// @param port 0 for slot 1 (the default), 1 for slot 2.
+	MemoryCard& getMemoryCard(int port = 0) { return memoryCards[port]; }
+
+
+    /// @brief How many times the game has addressed the memory card in a slot since power on, even if the slot is empty. The host watches it change.
+    /// @param port 0 for slot 1, 1 for slot 2.
+    uint32_t memoryCardTransactionCount(int port) const { return (port >= 0 && port < portCount) ? memoryCardTransactions[port] : 0; }
 
 private:
     // ~250-300 CPU cycles gives the hardware a realistic timeframe to pull /ACK low
@@ -73,8 +79,10 @@ private:
     /// @todo Multitap: up to 4 controllers per port, 8 in total.
     std::array<DualShock, portCount> controllers;
 
-    MemoryCard memoryCard;
+    std::array<MemoryCard, portCount> memoryCards;
 
+    std::array<uint32_t, portCount> memoryCardTransactions{};
+    
 
     // Hardware Registers (0x1F801040 - 0x1F80104E)
     uint8_t  receiveFIFO = 0xFF;

@@ -5,6 +5,7 @@
 #include "ui/tiles/TextTile.h"
 #include "ui/tiles/SaveIconTile.h"
 #include "savedata/MemoryCardFormat.h"
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,26 +14,37 @@
 enum class SavesMenuAction {
 	None,
 	DeleteSave,
-	ImportExport
+	ExportSaves,
+	SwapCards
 };
 
-// What the player picked. firstBlock is only set for DeleteSave (MemoryCardFormat::SaveEntry::firstBlock).
+// Which swap row the menu shows above Export Saves
+enum class SavesMenuSwapRow {
+	None, // no imported card, so nothing to swap
+	Swap, // "Swap Memory Cards"
+	Undo  // "Undo Memory Card Swap": the cards are swapped right now
+};
+
+// What the player picked. firstBlock and slot are only set for DeleteSave (MemoryCardFormat::SaveEntry::firstBlock, and the card the save is on).
 struct SavesMenuChoice {
 	SavesMenuAction action = SavesMenuAction::None;
 	int firstBlock = 0;
+	int slot = 0;
 };
 
-// One save to show: what is on the card, and when it was last saved (empty if unknown)
+// One save to show: what is on the card, when it was last saved (empty if unknown), and which card it is on
 struct SavesMenuEntry {
 	MemoryCardFormat::SaveEntry save;
 	std::optional<int64_t> lastSavedSeconds;
+	int slot = 0;            // handed back in the choice, so a delete goes to the right card
+	std::string cardLabel;   // added to the end of the detail line. Empty for none.
 };
 
-// The Manage Saves sub menu: up to maxSaveRows saves, then always one "Import / Export Saves" row at the bottom.
+// The Manage Saves sub menu: up to visibleSaveRows saves but scrolls, then always one "Export Saves" row at the bottom.
 // A save row has two focusable cells (the save itself, then its delete icon). The import row has one.
 class SavesMenuTile : public Tile {
 public:
-	static constexpr size_t maxSaveRows = 4;
+	static constexpr size_t visibleSaveRows = 4; // more saves than this scroll
 
 	SavesMenuTile(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUSampler* sampler, SDL_GPUSampler* pixelSampler);
 
@@ -41,7 +53,7 @@ public:
 
 	// Replaces every row (the first maxSaveRows saves, then the import row) and resizes the menu. Call build() afterwards.
 	// keepSelection: stay on the same row and cell when possible (after a delete). Otherwise the selection goes to the first row.
-    SavesMenuTile* setSaves(const std::vector<SavesMenuEntry>& entries, bool keepSelection);
+    SavesMenuTile* setSaves(const std::vector<SavesMenuEntry>& entries, bool keepSelection, SavesMenuSwapRow swapRow);
 
 	// Releases every row (and so every texture)
 	void clear();
@@ -75,8 +87,10 @@ public:
 
 private:
 	struct Row {
-		bool isImportRow = false;
+		SavesMenuAction pinnedAction = SavesMenuAction::None; // for the rows pinned below the list (swap, export). None for a save row.
+		bool isPinned() const { return pinnedAction != SavesMenuAction::None; }
 		int firstBlock = 0;                           // save rows only
+		int slot = 0;                                 // save rows only
 		std::unique_ptr<Tile> contentHighlight;       // the save (or the whole import row)
 		std::unique_ptr<Tile> deleteHighlight;        // save rows only
 		std::unique_ptr<SaveIconTile> saveIcon;       // save rows only
@@ -86,8 +100,8 @@ private:
 	};
 
 	Row makeSaveRow(const SavesMenuEntry& entry, size_t number) const;
-	Row makeImportRow() const;
-	static int columnCount(const Row& row) { return row.isImportRow ? 1 : 2; }
+	Row makePinnedRow(SavesMenuAction action, const std::string& text) const;
+	static int columnCount(const Row& row) { return row.isPinned() ? 1 : 2; }
 	float clampedTop() const;
 	void layout();
 	void applySelection();
@@ -107,4 +121,16 @@ private:
 	int m_selectedRow = 0;
 	int m_selectedColumn = 0;
 	bool m_opensLeftOfAnchor = false;
+
+	int m_pinnedRowCount = 1; // Export Saves, plus the swap row when there is one
+
+	// Every save has a row, but only visibleSaveRows of them show at a time. The export row is last and always shows, pinned below the list.
+	int saveCount() const { return m_rows.empty() ? 0 : static_cast<int>(m_rows.size()) - m_pinnedRowCount; }
+	int visibleSaveCount() const { return std::min(saveCount(), static_cast<int>(visibleSaveRows)); }
+	bool isRowShown(int index) const { return index >= saveCount() || (index >= m_firstVisibleRow && index < m_firstVisibleRow + visibleSaveCount()); }
+	void scrollToSelection();
+
+	int m_firstVisibleRow = 0;               // the first save row in view
+	float m_scrollGutterWidth = 0.0f;        // space kept free on the right of the save rows for the scroll bar. 0 when everything fits.
+	std::unique_ptr<Tile> m_scrollThumb;     // the thin bar on the right edge showing where the visible saves sit in the list
 };

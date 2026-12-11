@@ -25,4 +25,7 @@ inline constexpr const char* fontItalic   = "fonts/GoogleSans-Italic.ttf";
 inline constexpr const char* fontRegular  = "fonts/GoogleSans-Regular.ttf";
 inline constexpr const char* fontSemiBold = "fonts/GoogleSans-SemiBold.ttf";
 
+//inline constexpr SDL_FColor panelColor{ 0.10f, 0.11f, 0.13f, 1.0f }; // the background of the menus and notification cards
+inline constexpr SDL_FColor panelColor{ 0.110f, 0.098f, 0.090f, 0.99f };
+
 } // namespace layout

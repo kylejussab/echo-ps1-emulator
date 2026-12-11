@@ -19,7 +19,8 @@ enum class MenuAction {
 	ToggleFavorite,
 	SwitchDisc,
 	QuitEcho,
-	SwitchGame
+	SwitchGame,
+	SwapMemoryCards
 };
 
 struct MenuRowInfo {

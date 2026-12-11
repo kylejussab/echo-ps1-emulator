@@ -1,6 +1,7 @@
 #include "ui/tiles/MenuTile.h"
 #include "gfx/Renderer.h"
 #include "ui/tiles/GameTile.h"
+#include "ui/layouts/Layout.h"
 #include <algorithm>
 #include <utility>
 
@@ -30,7 +31,6 @@ constexpr float artLabelLeft = 88.0f;  // from the left edge of the row, for a r
 constexpr float anchorGap = 24.0f;   // space between the game tile and the menu
 constexpr float screenMargin = 48.0f; // the menu never gets closer than this to the screen edge
 
-const SDL_FColor panelColor{ 0.10f, 0.11f, 0.13f, 1.0f };
 const SDL_FColor rowFocusedColor{ 0.0f, 0.0f, 0.0f, 0.0f };
 
 float labelLeftOf(const MenuRowInfo& info) {
@@ -44,7 +44,7 @@ float iconSizeOf(const MenuRowInfo& info) { return info.game ? artSize : iconSiz
 
 
 MenuTile::MenuTile(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler)
-	: Tile(0.0f, 0.0f, menuWidth, 0.0f, panelColor),
+	: Tile(0.0f, 0.0f, menuWidth, 0.0f, layout::panelColor),
 	  m_rectanglePipeline(rectanglePipeline), m_textPipeline(textPipeline), m_sampler(sampler)
 {
 	setCornerRadius(panelCornerRadius);

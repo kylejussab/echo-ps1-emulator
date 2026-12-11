@@ -72,6 +72,19 @@ public:
 	const std::string& cuePath() const { return m_cuePath; }                              // the disc that is in the console
 	const std::vector<std::string>& discCuePaths() const { return m_discCuePaths; }       // every disc of the game, in order
 
+	// Whether the cards are swapped in the console that is running: the imported card in slot 1 and Echo's own in slot 2. Decided when the game starts.
+	bool cardsSwapped() const { return m_cardsSwapped; }
+
+
+	// Swaps the two cards in the running console (and flips the saved setting, so the next start matches). Whatever the game wrote is saved first.
+	// The console sees a new card in each slot, which is what a game looks for when a card is changed on a real console. Call it while the console is
+	// stopped, between frames. Returns false if the cards can't be swapped (no imported card, or the setting couldn't be saved): nothing has changed then.
+	bool swapCards();
+
+
+	// Turns the "imported save not in use" notice off for the loaded game, now and on every later start. Returns false if the setting couldn't be saved.
+	bool muteCardNotice();
+
 
 	// True once the game has put a picture on the display: the display is on and something other than black is in it.
 	// With fast boot it only starts counting once the BIOS has handed over to the game. Without it, the BIOS logo counts.
@@ -88,6 +101,15 @@ public:
 
 
 	void setAchievements(Achievements* achievements) { m_achievements = achievements; }
+
+
+	// Called once per game, when the game has been using slot 1 for a few seconds without ever looking at slot 2 while the imported card in slot 2 holds saves.
+	// The imported card is in the console but that game will never read it.
+	void setOnImportedCardIgnored(std::function<void()> callback) { m_onImportedCardIgnored = std::move(callback); }
+
+
+	// Whether the game has an imported card (memoryCard2) next to Echo's own, so there is something to swap. Decided when the game starts.
+	bool hasImportedCard() const { return m_hasImportedCard; }
 
 private:
 	FrameRateCounter m_emulatorFrameRate;
@@ -118,4 +140,20 @@ private:
 	bool m_waitForHandOff = false; // fast boot: the BIOS runs first, and what it shows doesn't count
 
 	Achievements* m_achievements = nullptr; // not owned: the app has it
+
+	// Watches for a slot-1-only game. Called once per frame.
+	void checkImportedCardIsRead();
+
+	std::function<void()> m_onImportedCardIgnored;
+	bool m_importedCardHasSaves = false;     // the imported card is in slot 2 and holds at least one save
+	bool m_importedCardCheckDone = false;    // decided for this game: either the game reads slot 2, or the notice has been sent
+	double m_slotOneOnlySeconds = 0.0;       // emulated time the game has used slot 1 without addressing slot 2
+	uint32_t m_lastSlotOneCount = 0;
+	uint32_t m_lastSlotTwoCount = 0;
+	bool m_slotOneOnlyActive = false; // slot 1 has been used since the last time slot 2 was
+	bool m_cardsSwapped = false;
+	bool m_hasImportedCard = false;
+
+	// The console slot a card file sits in: the same number, unless the cards are swapped
+	int consoleSlotOf(int cardSlot) const { return m_cardsSwapped ? 1 - cardSlot : cardSlot; }
 };

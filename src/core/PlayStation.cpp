@@ -42,8 +42,8 @@ DisplayFrame PlayStation::getDisplayFrame() {
 }
 
 
-MemoryCard& PlayStation::getMemoryCard() {
-	return bus.getSIO0().getMemoryCard();
+MemoryCard& PlayStation::getMemoryCard(int slot) {
+	return bus.getSIO0().getMemoryCard(slot);
 }
 
 

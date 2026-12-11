@@ -33,7 +33,8 @@ public:
 			SwitchDisc, // start disc `discIndex` of the loaded game
 			SwitchGame, // close the loaded game and start `game`
 			Quit,       // quit Echo
-			OpenTrophies // the Trophies icon was picked. The overlay stays open: the app decides what that means and closes it.
+			OpenTrophies, // the Trophies icon was picked. The overlay stays open: the app decides what that means and closes it.
+			SwapCards     // the Memory Card icon's swap row was picked: swap the cards in the console. The overlay stays open, and updates the number on its icon afterwards.
 		};
 
 		Type type = Type::Closed;
@@ -87,6 +88,8 @@ private:
 	void selectItem();
 	std::vector<MenuRowInfo> discChangerRows() const;
 	std::vector<MenuRowInfo> switcherRows() const;
+	std::vector<MenuRowInfo> memoryCardRows() const;
+	void updateMemoryCardBadge(); // the number on the Memory Card icon: which card is in slot 1 right now
 
 	// The menu above the icon row
 	void openMenu(std::vector<MenuRowInfo> rows);

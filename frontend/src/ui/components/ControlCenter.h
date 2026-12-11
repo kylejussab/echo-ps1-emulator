@@ -16,8 +16,9 @@ enum class ControlCenterItem {
 	Switcher,
 	DiscChanger,   // only shown while a multi-disc game is loaded
 	PostProcessing,
+	MemoryCard,    // only shown while the loaded game has an imported memory card to swap with
 	Sound,
-	Accessories,
+	Controller,
 	Media,
 	Trophies,
 	Power,
@@ -45,6 +46,12 @@ public:
 
 	// Whether the Disc Changer icon is in the row. Call before open(), since this moves the other icons.
 	void setDiscChangerVisible(bool visible);
+
+	// Whether the Memory Card icon is in the row (only while the loaded game has a card to swap with). Call before open(), since this moves the other icons.
+	void setMemoryCardVisible(bool visible);
+
+	// Which card is in slot 1, shown as a number on the Memory Card icon: 1 is Echo's own card, 2 is the imported one.
+	void setMemoryCardNumber(int number);
 
 	// Always starts on the left most icon
 	void open();
@@ -92,6 +99,8 @@ private:
 	};
 
 	void createEntries(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler);
+	void createCardBadge(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler);
+	void placeCardBadge(float iconX, float iconTop);
 	void layout();
 	void applyVisuals();
 	int firstVisibleIndex() const;
@@ -115,4 +124,10 @@ private:
 	SDL_GPUGraphicsPipeline* m_imagePipeline = nullptr;
 	SDL_GPUSampler* m_boxArtSampler = nullptr;
 	std::unique_ptr<GameTile> m_switcherArt; // drawn over the Switcher icon. Never update() it: GameTile eases back to where it was constructed.
+
+	// The number on the Memory Card icon: a small dark circle with a white ring at the icon's top right. Both numbers are made up front,
+	// so changing the number is only a matter of which one is drawn.
+	std::unique_ptr<Tile> m_cardBadge;
+	std::unique_ptr<TextTile> m_cardNumbers[2];
+	int m_cardNumber = 1;
 };

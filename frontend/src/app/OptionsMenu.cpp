@@ -7,8 +7,8 @@
 #include "ui/tiles/GameTile.h"
 
 
-OptionsMenu::OptionsMenu(Renderer& renderer, SaveStore& saveStore, const GameSession& session)
-	: m_renderer(renderer), m_saveStore(saveStore), m_session(session) {}
+OptionsMenu::OptionsMenu(Renderer& renderer, SaveStore& saveStore, const GameSession& session) : m_renderer(renderer), m_saveStore(saveStore), m_session(session) {}
+
 
 OptionsMenu::~OptionsMenu() = default;
 
@@ -68,8 +68,8 @@ std::vector<MenuRowInfo> OptionsMenu::rowsFor(const GameInfo& info) const {
 		rows.push_back({ MenuAction::PlayDisc, playLabel, "icons/disc.svg", SDL_FColor{ 1.0f, 1.0f, 1.0f, 1.0f }, index });
 	}
 
-	// The loaded game's card is in the console, so its saves can't be edited from here until it is closed
-	if (!isLoadedGame) rows.push_back({ MenuAction::ManageSaves, "Manage Saves", "icons/memorycard.svg" });
+	// The loaded game's cards are in the console, so its saves can't be edited from here until it is closed. And with no saves there is nothing to manage.
+	if (!isLoadedGame && m_saveStore.hasSaves(info.id)) rows.push_back({ MenuAction::ManageSaves, "Manage Saves", "icons/memorycard.svg" });
 
 	if (m_hasTrophies && m_hasTrophies(info.id)) rows.push_back({ MenuAction::ViewTrophies, "View Echo Trophies", "icons/trophy.svg" });
 
@@ -186,9 +186,7 @@ void OptionsMenu::navigateMenu(NavInput nav) {
 
 
 void OptionsMenu::openSavesMenu() {
-	const std::vector<uint8_t> image = m_saveStore.loadCard(m_gameId);
-
-	m_savesMenu->setSaves(savesMenuEntries(image), false);
+	m_savesMenu->setSaves(savesMenuEntries(), false, swapRowState());
 	m_savesMenu->openBeside(*m_menu, m_menu->selectedRowTop());
 	buildSavesMenu();
 
@@ -242,8 +240,9 @@ void OptionsMenu::navigateSavesMenu(NavInput nav) {
 
 	case NavInput::Select: {
 		const SavesMenuChoice choice = m_savesMenu->activate();
-		if (choice.action == SavesMenuAction::DeleteSave) deleteSaveFromCard(choice.firstBlock);
-		// ImportExport comes with its own screen later
+		if (choice.action == SavesMenuAction::DeleteSave) deleteSaveFromCard(choice.slot, choice.firstBlock);
+		else if (choice.action == SavesMenuAction::SwapCards) toggleCardSwap();
+		else if (choice.action == SavesMenuAction::ExportSaves) exportSaves();
 		break;
 	}
 
@@ -253,24 +252,32 @@ void OptionsMenu::navigateSavesMenu(NavInput nav) {
 }
 
 
-void OptionsMenu::deleteSaveFromCard(int firstBlock) {
-	std::vector<uint8_t> image = m_saveStore.loadCard(m_gameId);
+void OptionsMenu::deleteSaveFromCard(int slot, int firstBlock) {
+	std::vector<uint8_t> image = m_saveStore.peekCard(m_gameId, slot);
 
-	if (MemoryCardFormat::deleteSave(image, firstBlock) && !m_saveStore.saveCard(m_gameId, image.data(), image.size())) {
-		std::cout << "Echo: Could not save the memory card for " << m_gameId << std::endl;
-		image = m_saveStore.loadCard(m_gameId); // show what is really on disk
+	if (!image.empty() && MemoryCardFormat::deleteSave(image, firstBlock) && !m_saveStore.saveCard(m_gameId, slot, image.data(), image.size())) {
+		std::cout << "Echo: Could not save memory card " << slot + 1 << " for " << m_gameId << std::endl;
 	}
 
-	// Stay on the same row, so deleting several saves in a row doesn't send the cursor back to the top
-	m_savesMenu->setSaves(savesMenuEntries(image), true);
+	// The list is read from disk again, so it shows what is really there. Stay on the same row, so deleting several saves in a row doesn't send the cursor back to the top.
+	m_savesMenu->setSaves(savesMenuEntries(), true, swapRowState());
 	buildSavesMenu();
 }
 
 
-std::vector<SavesMenuEntry> OptionsMenu::savesMenuEntries(const std::vector<uint8_t>& image) const {
+std::vector<SavesMenuEntry> OptionsMenu::savesMenuEntries() const {
 	std::vector<SavesMenuEntry> entries;
-	for (const MemoryCardFormat::SaveEntry& save : MemoryCardFormat::listSaves(image)) {
-		entries.push_back({ save, m_saveStore.lastSavedSeconds(m_gameId, save.filename) });
+
+	const bool swapped = m_saveStore.cardsSwapped(m_gameId);
+	for (const int slot : { SaveStore::echoSlot, SaveStore::importedSlot }) {
+		const std::vector<uint8_t> image = m_saveStore.peekCard(m_gameId, slot);
+		if (image.empty()) continue;
+
+		const int consoleSlot = swapped ? 1 - slot : slot;
+		const std::string cardLabel = (consoleSlot == 1) ? "Card 2" : (swapped ? "Card 1" : "");
+		for (const MemoryCardFormat::SaveEntry& save : MemoryCardFormat::listSaves(image)) {
+			entries.push_back({ save, m_saveStore.lastSavedSeconds(m_gameId, slot, save.filename), slot, cardLabel });
+		}
 	}
 	return entries;
 }
@@ -310,3 +317,34 @@ float OptionsMenu::secondsUntilWake() const {
 	if (!m_savesMenuOpen) return std::numeric_limits<float>::infinity();
 	return m_savesMenu->secondsUntilWake();
 }
+
+
+void OptionsMenu::exportSaves() {
+	GameTile* tile = m_tile; // closing clears it
+	const bool exported = m_saveStore.exportCards(m_gameId, SaveStore::libraryFolderOf(tile->getInfo().discs.front().discPath));
+
+	close();
+	send({ exported ? Request::Type::SavesExported : Request::Type::SavesExportFailed, tile, 0 });
+}
+
+
+SavesMenuSwapRow OptionsMenu::swapRowState() const {
+	if (!m_saveStore.hasImportedCard(m_gameId)) return SavesMenuSwapRow::None;
+	return m_saveStore.cardsSwapped(m_gameId) ? SavesMenuSwapRow::Undo : SavesMenuSwapRow::Swap;
+}
+
+
+void OptionsMenu::toggleCardSwap() {
+	const bool nowSwapped = !m_saveStore.cardsSwapped(m_gameId);
+	if (!m_saveStore.setCardsSwapped(m_gameId, nowSwapped)) {
+		std::cout << "Echo: Could not remember the memory card swap for " << m_gameId << std::endl;
+		return;
+	}
+
+	// The menu stays open, on the same row, and the row now says the opposite. The list is rebuilt because the card labels follow the swap.
+	m_savesMenu->setSaves(savesMenuEntries(), true, swapRowState());
+	buildSavesMenu();
+
+	send({ nowSwapped ? Request::Type::CardsSwapped : Request::Type::CardsUnswapped, m_tile, 0 });
+}
+

@@ -28,7 +28,11 @@ public:
 		enum class Type {
 			CloseGame, // power off the loaded game
 			PlayDisc,   // start disc `discIndex` of the game on `tile`
-			ViewTrophies // open the trophies of the game on `tile`
+			ViewTrophies, // open the trophies of the game on `tile`
+			SavesExported, // Echo's memory cards were copied into the game's folder
+			SavesExportFailed, // they could not be copied
+			CardsSwapped,   // the game's cards are now swapped: the imported card is in slot 1
+			CardsUnswapped, // back to Echo's card in slot 1
 		};
 
 		Type type = Type::CloseGame;
@@ -84,8 +88,9 @@ private:
 	void closeSavesMenu();
 	void buildSavesMenu();
 	void navigateSavesMenu(NavInput nav);
-	void deleteSaveFromCard(int firstBlock);
-	std::vector<SavesMenuEntry> savesMenuEntries(const std::vector<uint8_t>& image) const;
+	void deleteSaveFromCard(int slot, int firstBlock);
+	std::vector<SavesMenuEntry> savesMenuEntries() const;
+	void exportSaves();
 
 	Renderer& m_renderer;
 	SaveStore& m_saveStore;
@@ -101,4 +106,7 @@ private:
 	bool m_savesMenuOpen = false;
 	std::string m_gameId;        // the game the menu was opened on
 	GameTile* m_tile = nullptr;  // the tile the menu was opened on
+
+	void toggleCardSwap();
+	SavesMenuSwapRow swapRowState() const;
 };

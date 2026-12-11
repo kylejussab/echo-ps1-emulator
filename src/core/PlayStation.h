@@ -45,9 +45,10 @@ public:
     DisplayFrame getDisplayFrame();
 
 
-    /// @brief The memory card in slot 1. The host loads a card image into it before the first runFrame() and watches it for unsaved changes.
-	/// @return A reference to the card. It stays valid for the life of the console.
-	MemoryCard& getMemoryCard();
+    /// @brief The memory card in a slot. The host loads a card image into it before the first runFrame() and watches it for unsaved changes.
+    /// @param slot 0 for slot 1 (the default), 1 for slot 2.
+    /// @return A reference to the card. It stays valid for the life of the console.
+    MemoryCard& getMemoryCard(int slot = 0);
 
 
     /// @brief Memory for the achievement runtime, with no side effects. See Bus::peekAchievementMemory.
@@ -59,6 +60,10 @@ public:
 
     /// @brief Whether the display is on and shows something other than black. Call after runFrame().
     bool displayShowsPicture() { return bus.getGPU().displayShowsPicture(); }
+
+
+    /// @brief How many times the game has addressed the memory card in a slot (even an empty one). The host watches it change to see which slots the game is using.
+    uint32_t memoryCardTransactionCount(int slot) { return bus.getSIO0().memoryCardTransactionCount(slot); }
 
     
     /// @brief The frame rate of the video mode the game is currently using (about 59.82 NTSC, 49.76 PAL). Call after runFrame(), the host should pace on this instead of a fixed 60.
