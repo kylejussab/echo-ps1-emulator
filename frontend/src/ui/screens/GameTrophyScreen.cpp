@@ -178,11 +178,10 @@ bool GameTrophyScreen::readRows(const std::string& username, uint32_t retroAchie
 	GameTrophies trophies;
 	if (!trophies.load((folder / (std::to_string(retroAchievementsId) + ".txt")).string())) return false;
 
-	m_gameTitle = trophies.title();
-	if (m_gameTitle.empty()) {
-		const GameInfo* game = m_library.findByRetroAchievementsId(retroAchievementsId);
-		m_gameTitle = game ? game->name : "Trophies";
-	}
+	const GameInfo* game = m_library.findByRetroAchievementsId(retroAchievementsId);
+	if (game && !game->name.empty()) m_gameTitle = game->name;
+	else m_gameTitle = trophies.title();
+	if (m_gameTitle.empty()) m_gameTitle = "Trophies";
 
 	std::vector<const TrophyRecord*> records;
 	float lowestRarity = -1.0f;

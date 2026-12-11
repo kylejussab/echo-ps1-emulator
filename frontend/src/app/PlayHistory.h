@@ -31,8 +31,14 @@ public:
 	// Where a game's total time played changed
 	void setOnPlayTimeChanged(std::function<void(const std::string& gameId, int64_t totalSeconds)> callback) { m_onPlayTime = std::move(callback); }
 
-		// Links a library game to its RetroAchievements game. Saved straight away, and only when it changes.
+	// Links a library game to its RetroAchievements game. Saved straight away, and only when it changes.
 	void setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId);
+
+	// Whether the player has this game in their favorites
+	bool isFavorite(const std::string& gameId) const { return m_userData.isFavorite(gameId); }
+
+	// Adds the game to the favorites or takes it out. Saved straight away, and only when it changes.
+	void setFavorite(const std::string& gameId, bool favorite);
 
 private:
 	GameLibrary& m_library;

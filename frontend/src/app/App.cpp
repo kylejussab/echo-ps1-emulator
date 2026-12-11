@@ -103,6 +103,9 @@ App::App() {
 	// "View Echo Trophies" is only offered for a game whose trophy file is on disk
 	m_optionsMenu.setHasTrophies([this](const std::string& gameId) { return hasTrophyFile(m_library.at(gameId).retroAchievementsId); });
 
+	// Which way the Favorites row reads when the options menu opens
+	m_optionsMenu.setIsFavorite([this](const std::string& gameId) { return m_history.isFavorite(gameId); });
+
 	// What the control center wants done (pause or resume the game, go home, switch, quit) comes back here
 	m_controlCenter.setOnRequest([this](const ControlCenterOverlay::Request& request) { onControlCenterRequest(request); });
 }
@@ -924,6 +927,10 @@ void App::onOptionsMenuRequest(const OptionsMenu::Request& request) {
 			if (hasTrophyFile(retroAchievementsId)) openTrophiesOfGame(retroAchievementsId);
 			break;
 		}
+
+		case OptionsMenu::Request::Type::SetFavorite:
+			if (request.tile) m_history.setFavorite(request.tile->getInfo().id, request.favorite);
+			break;
 
 		case OptionsMenu::Request::Type::SavesExported: {
 			Notification notification;

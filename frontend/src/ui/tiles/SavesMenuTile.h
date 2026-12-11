@@ -73,9 +73,6 @@ public:
 	// Whether the menu is on the left of the anchor
 	bool opensLeftOfAnchor() const { return m_opensLeftOfAnchor; }
 
-	// True on the first row's cell that is next to the anchor. Pushing towards the anchor from here closes the menu.
-	bool isAtTopRowEdgeNextToAnchor() const;
-
 	// What picking the selected cell means. Nothing for the save cells themselves, for now.
 	SavesMenuChoice activate() const;
 

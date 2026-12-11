@@ -40,3 +40,10 @@ void PlayHistory::setRetroAchievementsGameId(const std::string& gameId, uint32_t
 	m_userData.setRetroAchievementsGameId(gameId, retroAchievementsId);
 	m_userData.save();
 }
+
+void PlayHistory::setFavorite(const std::string& gameId, bool favorite) {
+	if (m_userData.isFavorite(gameId) == favorite) return;
+
+	m_userData.setFavorite(gameId, favorite);
+	m_userData.save();
+}

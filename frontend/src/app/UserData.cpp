@@ -4,6 +4,7 @@ namespace {
 const std::string lastPlayedKeyPrefix = "lastPlayed.";
 const std::string timePlayedKeyPrefix = "playtime.";
 const std::string retroAchievementsKeyPrefix = "raGameId.";
+const std::string favoriteKeyPrefix = "favorite.";
 }
 
 bool UserData::load() { return m_store.load(); }
@@ -35,4 +36,13 @@ uint32_t UserData::retroAchievementsGameId(const std::string& gameId) const {
 
 void UserData::setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId) {
 	m_store.setInt(retroAchievementsKeyPrefix + gameId, retroAchievementsId);
+}
+
+bool UserData::isFavorite(const std::string& gameId) const {
+	return m_store.has(favoriteKeyPrefix + gameId);
+}
+
+void UserData::setFavorite(const std::string& gameId, bool favorite) {
+	if (favorite) m_store.setInt(favoriteKeyPrefix + gameId, 1);
+	else m_store.remove(favoriteKeyPrefix + gameId);
 }

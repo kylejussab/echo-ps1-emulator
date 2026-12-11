@@ -71,6 +71,7 @@ add_executable(Echo
     src/ui/tiles/BadgeTile.cpp
     src/ui/tiles/CircleIconTile.cpp
     src/ui/tiles/GradientTile.cpp
+    src/ui/tiles/GameInfoMenuTile.cpp
     src/ui/tiles/GameTile.cpp
     src/ui/tiles/IconTile.cpp
     src/ui/tiles/ImageTile.cpp

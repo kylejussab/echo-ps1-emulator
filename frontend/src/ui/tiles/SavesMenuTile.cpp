@@ -232,12 +232,6 @@ void SavesMenuTile::openBeside(const Tile& anchor, float rowTop) {
 }
 
 
-bool SavesMenuTile::isAtTopRowEdgeNextToAnchor() const {
-	const int edgeColumn = m_opensLeftOfAnchor ? columnCount(m_rows[0]) - 1 : 0;
-	return m_selectedRow == 0 && m_selectedColumn == edgeColumn;
-}
-
-
 SavesMenuChoice SavesMenuTile::activate() const {
 	if (m_rows.empty()) return {};
 

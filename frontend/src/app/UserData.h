@@ -22,6 +22,10 @@ public:
 	uint32_t retroAchievementsGameId(const std::string& gameId) const;
 	void setRetroAchievementsGameId(const std::string& gameId, uint32_t retroAchievementsId);
 
+	// Whether the player has put this game in their favorites
+	bool isFavorite(const std::string& gameId) const;
+	void setFavorite(const std::string& gameId, bool favorite);
+
 private:
 	Preferences m_store{ "userdata.cfg" };
 };

@@ -20,7 +20,8 @@ enum class MenuAction {
 	SwitchDisc,
 	QuitEcho,
 	SwitchGame,
-	SwapMemoryCards
+	SwapMemoryCards,
+	ChooseDisc
 };
 
 struct MenuRowInfo {
@@ -45,11 +46,24 @@ public:
 
 	// Replaces every row and resizes the menu to fit them. The selection goes back to the first row.
 	// Call build() afterwards so the icons and text get rasterized.
-	MenuTile* setRows(std::vector<MenuRowInfo> rowInfos);
+	// keepSelection: stay on the same row when possible (after a row changes its label). Otherwise the selection goes back to the first row.
+	MenuTile* setRows(std::vector<MenuRowInfo> rowInfos, bool keepSelection = false);
 
 	// Places the menu to the right of the anchor tile, or to the left if there is no room.
 	// Use this instead of setPosition(), because the rows have to move with the menu.
 	void openBeside(const Tile& anchor);
+
+	// For a sub menu: lined up with rowTop, the row of the anchor that opens it, and a small gap away from it
+	void openBeside(const Tile& anchor, float rowTop);
+
+	// Whether a sub menu would open on the left of the anchor (no room on the right). Lets the controls be mirrored before it is opened.
+	bool wouldOpenLeftOf(const Tile& anchor) const;
+
+	bool hasNoRoomOnRight(const Tile& anchor, float gap) const;
+	void placeBeside(const Tile& anchor, float top, float gap);
+
+	// Whether the menu is on the left of the anchor
+	bool opensLeftOfAnchor() const { return m_opensLeftOfAnchor; }
 
 	// Places the menu centered above the given x, with its bottom edge a gap above bottomY. Used by the control center.
 	void openAbove(float centerX, float bottomY);
@@ -95,4 +109,5 @@ private:
 	int m_selectedIndex = 0;
 
 	bool m_selectionVisible = true;
+	bool m_opensLeftOfAnchor = false;
 };

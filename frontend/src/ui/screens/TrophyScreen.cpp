@@ -129,8 +129,10 @@ void TrophyScreen::readRows(const std::string& username) {
 		const GameInfo* game = m_library.findByRetroAchievementsId(row.retroAchievementsId);
 		if (game) row.region = game->region;
 
-		row.title = trophies.title();
-		if (row.title.empty()) row.title = game ? game->name : stem;
+		// Prefer the library's name, then the RetroAchievements title, then the file name
+		if (game && !game->name.empty()) row.title = game->name;
+		else row.title = trophies.title();
+		if (row.title.empty()) row.title = stem;
 
 		for (const auto& entry : trophies.trophies()) {
 			const TrophyRecord& trophy = entry.second;

@@ -11,6 +11,7 @@
 #include "app/Overlay.h"
 #include "ui/tiles/MenuTile.h"
 #include "ui/tiles/SavesMenuTile.h"
+#include "ui/tiles/GameInfoMenuTile.h" 
 
 class GameTile;
 
@@ -33,11 +34,13 @@ public:
 			SavesExportFailed, // they could not be copied
 			CardsSwapped,   // the game's cards are now swapped: the imported card is in slot 1
 			CardsUnswapped, // back to Echo's card in slot 1
+			SetFavorite, // add the game on `tile` to the favorites, or take it out
 		};
 
 		Type type = Type::CloseGame;
 		GameTile* tile = nullptr; // the tile the menu was opened on
 		int discIndex = 0;        // PlayDisc only
+		bool favorite = false;    // SetFavorite only
 	};
 
 	OptionsMenu(Renderer& renderer, SaveStore& saveStore, const GameSession& session);
@@ -50,6 +53,9 @@ public:
 
 	// Says whether a game has a trophy file on disk. "View Echo Trophies" is only offered for games where this returns true.
 	void setHasTrophies(std::function<bool(const std::string& gameId)> callback) { m_hasTrophies = std::move(callback); }
+
+	// Says whether a game is one of the player's favorites. Decides which way the Favorites row reads when the menu opens.
+	void setIsFavorite(std::function<bool(const std::string& gameId)> callback) { m_isFavorite = std::move(callback); }
 
 	// Makes the menu tiles. Call once the renderer is up.
 	void create(const std::string& fontPath, int fontSize, float rasterScale);
@@ -92,6 +98,14 @@ private:
 	std::vector<SavesMenuEntry> savesMenuEntries() const;
 	void exportSaves();
 
+	// Choose Disc sub menu
+	int loadedDiscIndexOf(const GameInfo& info) const;
+	std::vector<MenuRowInfo> discRowsFor(const GameInfo& info) const;
+	void openDiscsMenu();
+	void closeDiscsMenu();
+	void buildDiscsMenu();
+	void navigateDiscsMenu(NavInput nav);
+
 	Renderer& m_renderer;
 	SaveStore& m_saveStore;
 	const GameSession& m_session;
@@ -107,6 +121,24 @@ private:
 	std::string m_gameId;        // the game the menu was opened on
 	GameTile* m_tile = nullptr;  // the tile the menu was opened on
 
+	std::unique_ptr<MenuTile> m_discsMenu;
+	bool m_discsMenuOpen = false;
+
 	void toggleCardSwap();
 	SavesMenuSwapRow swapRowState() const;
+
+	// Game Information sub menu
+	void openInfoMenu();
+	void closeInfoMenu();
+	void buildInfoMenu();
+	void navigateInfoMenu(NavInput nav);
+
+	std::unique_ptr<GameInfoMenuTile> m_infoMenu;
+	bool m_infoMenuOpen = false;
+
+	MenuRowInfo favoriteRow() const;
+	void toggleFavorite();
+
+	std::function<bool(const std::string&)> m_isFavorite;
+	bool m_gameIsFavorite = false; // whether the game the menu is open on is a favorite right now
 };

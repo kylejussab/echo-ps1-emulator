@@ -29,6 +29,7 @@ constexpr float artCornerRadius = 8.0f;
 constexpr float artLabelLeft = 88.0f;  // from the left edge of the row, for a row whose icon is box art
 
 constexpr float anchorGap = 24.0f;   // space between the game tile and the menu
+constexpr float subMenuGap = 8.0f;   // space between the options menu and a sub menu that opens beside it
 constexpr float screenMargin = 48.0f; // the menu never gets closer than this to the screen edge
 
 const SDL_FColor rowFocusedColor{ 0.0f, 0.0f, 0.0f, 0.0f };
@@ -64,7 +65,8 @@ MenuTile* MenuTile::setImagePipeline(SDL_GPUGraphicsPipeline* imagePipeline) {
 }
 
 
-MenuTile* MenuTile::setRows(std::vector<MenuRowInfo> rowInfos) {
+MenuTile* MenuTile::setRows(std::vector<MenuRowInfo> rowInfos, bool keepSelection) {
+	const int previousIndex = m_selectedIndex;
 	m_rows.clear();
 	m_selectedIndex = 0;
 
@@ -103,6 +105,8 @@ MenuTile* MenuTile::setRows(std::vector<MenuRowInfo> rowInfos) {
 	const float rowCount = static_cast<float>(m_rows.size());
 	height = m_rows.empty() ? 0.0f : panelPaddingTop + panelPaddingBottom + rowCount * rowHeight + (rowCount - 1.0f) * rowGap;
 
+	if (keepSelection && !m_rows.empty()) m_selectedIndex = std::min(previousIndex, static_cast<int>(m_rows.size()) - 1);
+
 	applySelection();
 	layout();
 	return this;
@@ -110,14 +114,32 @@ MenuTile* MenuTile::setRows(std::vector<MenuRowInfo> rowInfos) {
 
 
 void MenuTile::openBeside(const Tile& anchor) {
-	float menuX = anchor.getX() + anchor.getWidth() + anchorGap;
+	placeBeside(anchor, anchor.getY(), anchorGap);
+}
 
-	// No room on the right (the last column of the grid), so it opens on the left instead
-	if (menuX + width > Renderer::designWidth - screenMargin) {
-		menuX = anchor.getX() - anchorGap - width;
-	}
 
-	float menuY = std::min(anchor.getY(), Renderer::designHeight - screenMargin - height);
+void MenuTile::openBeside(const Tile& anchor, float rowTop) {
+	placeBeside(anchor, rowTop, subMenuGap);
+}
+
+
+bool MenuTile::wouldOpenLeftOf(const Tile& anchor) const {
+	return hasNoRoomOnRight(anchor, subMenuGap);
+}
+
+
+// No room on the right (the last column of the grid) means it opens on the left instead
+bool MenuTile::hasNoRoomOnRight(const Tile& anchor, float gap) const {
+	return anchor.getX() + anchor.getWidth() + gap + width > Renderer::designWidth - screenMargin;
+}
+
+
+void MenuTile::placeBeside(const Tile& anchor, float top, float gap) {
+	m_opensLeftOfAnchor = hasNoRoomOnRight(anchor, gap);
+
+	const float menuX = m_opensLeftOfAnchor ? anchor.getX() - gap - width : anchor.getX() + anchor.getWidth() + gap;
+
+	float menuY = std::min(top, Renderer::designHeight - screenMargin - height);
 	menuY = std::max(menuY, screenMargin);
 
 	setPosition(menuX, menuY);
