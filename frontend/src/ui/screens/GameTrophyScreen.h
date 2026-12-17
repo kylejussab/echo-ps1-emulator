@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "achievements/Trophy.h"
+#include "achievements/Achievements.h"
 #include "gfx/Renderer.h"
 #include "input/ControllerInput.h"
 #include "library/GameLibrary.h"
@@ -35,7 +36,7 @@ public:
 
 	// Reads the game's trophy file for the account (see TrophyScreen::open() for the username) and makes the tiles. Returns false when there is
 	// no such file, and then nothing is open. Always starts at the top of the list. Call clear() when leaving.
-	bool open(const std::string& username, uint32_t retroAchievementsId, float rasterScale);
+	bool open(const std::string& username, uint32_t retroAchievementsId, float rasterScale, const std::vector<AchievementLiveState>& liveStates = {});
 
 	// Releases every tile (and so every GPU texture). Has to happen before the renderer shuts down.
 	void clear();
@@ -70,6 +71,7 @@ private:
 		std::string title;
 		std::string description;
 		std::string badgeUrl; // not the platinum's
+		uint32_t id = 0; // RetroAchievements' id, 0 for the platinum
 		TrophyTier tier = TrophyTier::Bronze;
 		int64_t earnedTime = 0; // 0 while it isn't earned
 		float rarity = -1.0f;   // percent of players who have earned it, -1 when it isn't known
@@ -86,6 +88,11 @@ private:
 		std::unique_ptr<IconTile> rarityIcon;   // only when the rarity is known
 		std::unique_ptr<TextTile> rarityText;
 		std::unique_ptr<TextTile> dateText;     // only when it is earned
+		std::string statusText;               // a locked trophy that is measuring something or is a challenge right now: "42/100", "Challenge active"
+		float measuredPercent = -1.0f;        // 0 to 100, -1 when it doesn't measure anything
+		std::unique_ptr<TextTile> statusTextTile;
+		std::unique_ptr<Tile> progressTrack;  // the thin bar under the status text, only with a measuredPercent
+		std::unique_ptr<Tile> progressFill;
 		std::unique_ptr<Tile> divider;
 		std::unique_ptr<TextTile> descriptionText;
 
@@ -122,6 +129,7 @@ private:
 	int m_percent = 0;
 
 	std::vector<Row> m_rows; // the platinum first
+	std::vector<AchievementLiveState> m_liveStates;
 	RowScroller m_scroller;
 	std::unique_ptr<Tile> m_selector;
 	std::unique_ptr<IconTile> m_rowBackground; // one picture for every row, moved and tinted for each row as it is drawn

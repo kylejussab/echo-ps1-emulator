@@ -192,6 +192,18 @@ void Dashboard::handleNav(NavInput nav) {
 		}
 	}
 
+	// X on the settings icon opens the settings menu, beside the icon
+	if (nav == NavInput::Select) {
+		const Tile* focused = m_focus.focusedTile();
+		if (focused && focused == m_navBar.settingsIcon()) {
+			Request request;
+			request.type = Request::Type::OpenSettings;
+			request.anchor = focused;
+			send(request);
+			return;
+		}
+	}
+
 	// X on either trophy icon opens the trophy screen
 	if (nav == NavInput::Select) {
 		const Tile* focused = m_focus.focusedTile();

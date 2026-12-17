@@ -45,32 +45,17 @@ inline constexpr const char* trophyIcon = "icons/trophy.svg";
 inline constexpr const char* platinumTrophyIcon = "icons/platinumtrophy.svg";
 
 
-// <app data folder>/trophies/<account>. Achievements.cpp keeps the files there too (trophiesFilePath), so the two have to agree.
-// With no username (not logged in, or the login hasn't answered) it is whichever account folder was written to last. Empty when there is none.
+// <app data folder>/trophies/<account>. Achievements.cpp keeps the files there too (trophiesFolderPath), so the two have to agree.
+// Empty when there is no account (nobody is signed in) or no app data folder. Nothing is shown then, so one account's trophies are never shown to another.
 inline std::filesystem::path accountFolder(const std::string& username) {
+	if (username.empty()) return std::filesystem::path();
+
 	char* preferencesPath = SDL_GetPrefPath(nullptr, "Echo");
 	if (!preferencesPath) return std::filesystem::path();
 
-	const std::filesystem::path root = std::filesystem::path(std::string(preferencesPath)) / "trophies";
+	const std::filesystem::path folder = std::filesystem::path(std::string(preferencesPath)) / "trophies" / username;
 	SDL_free(preferencesPath);
-
-	if (!username.empty()) return root / username;
-
-	std::filesystem::path newest;
-	std::filesystem::file_time_type newestTime{};
-	std::error_code error;
-	for (std::filesystem::directory_iterator it(root, error); !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
-		std::error_code entryError;
-		if (!it->is_directory(entryError)) continue;
-
-		const std::filesystem::file_time_type time = std::filesystem::last_write_time(it->path(), entryError);
-		if (entryError) continue;
-		if (newest.empty() || time > newestTime) {
-			newest = it->path();
-			newestTime = time;
-		}
-	}
-	return newest;
+	return folder;
 }
 
 

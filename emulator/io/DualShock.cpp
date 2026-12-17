@@ -26,11 +26,7 @@ void DualShock::updateState() {
     controllerButtonState = 0xFFFF; // All unpressed
     rightX = rightY = leftX = leftY = 128;
 
-    if (!controller) {
-        selectStartHoldStartTime = 0;
-        toggleLocked = false;
-        return;
-    }
+    if (!controller) return;
     
     // Digital buttons
     for (const ButtonMap& m : kButtonMap) {
@@ -49,22 +45,16 @@ void DualShock::updateState() {
     rightX = axisToByte(SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_RIGHTX));
     rightY = axisToByte(SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_RIGHTY));
 
-    // Fallback Analog toggle: hold Select + Start for 2 seconds
-    const bool selectPressed = !(controllerButtonState & (1u << 0));
-    const bool startPressed  = !(controllerButtonState & (1u << 3));
+    // In Digital mode the game can't see the sticks, so the left stick presses the d-pad instead
+    if (sticksActAsDpad && !analogMode && !gameSetMode) {
+        const int16_t stickX = SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_LEFTX);
+        const int16_t stickY = SDL_GetGamepadAxis(controller, SDL_GAMEPAD_AXIS_LEFTY);
 
-    if (selectPressed && startPressed) {
-        if (selectStartHoldStartTime == 0) {
-            selectStartHoldStartTime = SDL_GetTicks();
-        } 
-        else if (!toggleLocked && SDL_GetTicks() - selectStartHoldStartTime >= kSelectStartHoldMilliseconds) {
-            toggleAnalogMode();
-            toggleLocked = true; // Once per hold
-        }
-    } 
-    else {
-        selectStartHoldStartTime = 0;
-        toggleLocked = false;
+        if      (stickX < -kStickDpadThreshold) controllerButtonState &= static_cast<uint16_t>(~(1u << 7)); // Left
+        else if (stickX >  kStickDpadThreshold) controllerButtonState &= static_cast<uint16_t>(~(1u << 5)); // Right
+
+        if      (stickY < -kStickDpadThreshold) controllerButtonState &= static_cast<uint16_t>(~(1u << 4)); // Up (SDL: up is negative)
+        else if (stickY >  kStickDpadThreshold) controllerButtonState &= static_cast<uint16_t>(~(1u << 6)); // Down
     }
 }
 
@@ -139,12 +129,13 @@ void DualShock::setAnalogMode(bool enable, bool lock) {
 }
 
 
-void DualShock::toggleAnalogMode() {
+bool DualShock::toggleAnalogMode() {
     if (analogLocked) {
-        std::cout << "DUALSHOCK: Analog button ignored (mode locked by game)" << std::endl;
-        return;
+        std::cout << "DUALSHOCK: Analog toggle ignored (mode locked by game)" << std::endl;
+        return false;
     }
     setAnalogMode(!analogMode, false);
+    return true;
 }
 
 
@@ -307,7 +298,10 @@ void DualShock::consumeByte(int index, uint8_t value) {
             break;
         }
         case COMMAND_SET_MODE: {
-            if (index == 0) setAnalogMode(value == 0x01, analogLocked); // 0 = digital, 1 = analog
+            if (index == 0) {
+                gameSetMode = true;
+                setAnalogMode(value == 0x01, analogLocked); // 0 = digital, 1 = analog
+            }
             else if (index == 1) analogLocked = (value == 0x03); // 3 = lock Analog button
             break;
         }

@@ -111,6 +111,17 @@ public:
 	// Whether the game has an imported card (memoryCard2) next to Echo's own, so there is something to swap. Decided when the game starts.
 	bool hasImportedCard() const { return m_hasImportedCard; }
 
+
+	// Player 1's controller, for the control center's Controller icon.
+	// A game that set the controller's mode itself knows about analogue sticks: it gets the real mode switch. Every other game gets the left stick as d-pad switch.
+	bool gameSetsAnalogMode() const;
+
+	bool analogModeOn() const;
+	bool toggleAnalogMode(); // false when the game has the mode locked
+
+	bool stickDpadOn() const;
+	void toggleStickDpad();
+
 private:
 	FrameRateCounter m_emulatorFrameRate;
 

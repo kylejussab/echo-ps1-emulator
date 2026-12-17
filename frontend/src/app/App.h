@@ -35,6 +35,10 @@
 #include "ui/screens/TrophyScreen.h"
 #include "ui/screens/GameTrophyScreen.h"
 #include "app/FrameRateCounter.h"
+#include "ui/components/AchievementsHud.h"
+#include "app/SettingsMenu.h"
+#include "app/SignInServer.h"
+#include  "ui/screens/SignInScreen.h"
 
 
 class App {
@@ -59,7 +63,8 @@ private:
         Crash,      // the game hit an error it can't continue from: the console is gone and the crash screen is on screen
         Boot, // A custom screen to show on startup
         Trophies, // The list of every game's trophies. A game may be loaded behind it, paused, like behind the dashboard.
-        GameTrophies // One game's trophies, opened from that list. The list stays loaded behind it.
+        GameTrophies, // One game's trophies, opened from that list. The list stays loaded behind it.
+        SignIn
     };
 
     // SDL and SDL_ttf. Keep this the first member: members are destroyed in reverse order, so it goes last, after everything that uses SDL.
@@ -71,6 +76,10 @@ private:
     BootIntro m_bootIntro{ m_renderer };
     GameLibrary m_library;
     EnhancementSettings m_enhancements;
+
+    // The settings menu the dashboard's settings icon opens. Its tiles are made in buildUI().
+    SettingsMenu m_settingsMenu{ m_renderer, m_prefs, m_achievements };
+	void onSettingsMenuRequest(const SettingsMenu::Request& request);
 
     void buildUI();
 
@@ -132,6 +141,7 @@ private:
     SaveStore m_saveStore; // where each game's memory card lives on disk. The session loads and saves the card; the saves menu edits it.
     GameSession m_session{ m_saveStore }; // the loaded game: the console, its audio, its memory card and its play time. Not loaded until a game is started.
     Achievements m_achievements;
+    AchievementsHud m_achievementsHud{ m_renderer, m_achievements };
 
     // The dashboard: the tabs, the games, the widgets and the background, with what the controller does there and the launch animation.
     // It never starts or stops a game; what it needs the app to do (open the options menu, go back to the paused game, start a game)
@@ -155,6 +165,7 @@ private:
     void openTrophyScreen();   // behind a fade. A running game is paused first, like with the PS button's hold.
     void showTrophies();
     void leaveTrophyScreen();
+    std::string trophyAccount() const; // whose trophies the screens show
 
     bool hasTrophyFile(uint32_t retroAchievementsId);
     std::optional<TrophySummary> trophySummaryOf(const std::string& gameId); // for the dashboard's trophy widget: nothing when the game has no trophy file
@@ -185,6 +196,7 @@ private:
     
     void postTrophyNotification(const Trophy& trophy);
     void postAchievementsNotice(AchievementsNotice notice);
+    void postLeaderboardEvent(const AchievementsLeaderboardEvent& event);
 
     void postControllerNotice(const ControllerNotice& notice);
 
@@ -205,7 +217,7 @@ private:
 
     // Everything that opens on top of a screen, topmost first: the controller goes to the first one that is open. They are updated and
     // drawn through this list too (a closed one does nothing), so only this list names them.
-    std::vector<Overlay*> m_overlays{ &m_controlCenter, &m_optionsMenu };
+    std::vector<Overlay*> m_overlays{ &m_controlCenter, &m_optionsMenu, &m_settingsMenu };
     void updateOverlays(float deltaSeconds);
     void drawOverlays(Renderer::Frame& frame);
     void closeAllOverlays(bool immediate); // immediate skips the control center's fade out
@@ -220,6 +232,8 @@ private:
     bool gameIsFrozen() const { return m_controlCenter.isOpen() || m_notifications.isExpanded(); }
 
     void swapMemoryCards(); // the expanded notification's button
+    void toggleStickDpad(); // the control center's Controller icon: the left stick as d-pad, on or off
+    void toggleAnalogMode(); // the control center's Controller icon, for games that set the mode themselves: the pad's real mode
     void muteCardNotice(); // the expanded notification's second button
 
     // Closes whatever is loaded and starts a disc, behind a fade
@@ -254,4 +268,18 @@ private:
 
     // Moves a memoryCard2 that the player placed in a game's folder into Echo's files, for every game in the library
     void importCardsFromGameFolders();
+
+
+    SignInScreen m_signInScreen{ m_renderer };
+	SignInServer m_signInServer;
+	Uint32 m_signInWakeEvent = 0;
+	void openSignIn();
+	void showSignIn();
+	void leaveSignIn();
+	void stepSignIn(float deltaSeconds);
+	bool pollSignIn();   // true when what the phone sent changed the screen
+	void signOut();
+
+	// Work that finishes by itself (a server answer, a sync) sets this, so run() draws a frame for it
+	const char* m_backgroundChange = nullptr;
 };

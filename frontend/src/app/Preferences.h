@@ -24,6 +24,9 @@ public:
 	int64_t getInt(const std::string& key, int64_t fallback = 0) const;
 	void setInt(const std::string& key, int64_t value);
 
+	bool getBool(const std::string& key, bool fallback = false) const { return getInt(key, fallback ? 1 : 0) != 0; }
+	void setBool(const std::string& key, bool value) { setInt(key, value ? 1 : 0); }
+
 private:
 	std::string m_fileName;
 	std::string filePath() const;

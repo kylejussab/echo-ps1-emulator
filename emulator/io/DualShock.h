@@ -31,7 +31,7 @@ public:
     void setHostController(SDL_JoystickID id);
 
 
-    /// @brief Polls the active host controller and refreshes buttons, analog sticks, and the Select plus Start analog-toggle timer.
+    /// @brief Polls the active host controller and refreshes buttons and analog sticks.
     void updateState();
 
 
@@ -52,8 +52,17 @@ public:
     void setAnalogMode(bool enable, bool lock);
 
 
-    /// @brief Toggles between Analog and Digital mode, simulating a press of the Analog button. Ignored if locked.
-    void toggleAnalogMode();
+    /// @brief Toggles between Analog and Digital mode, like a press of the Analog button. The control center calls it. Ignored if locked.
+    /// @return True if the mode was switched, false if the game has it locked.
+    bool toggleAnalogMode();
+
+    /// @brief True once the game has set the controller's mode itself (the set-mode command). Only a game that knows about analogue sticks does that.
+    bool hasGameSetMode() const { return gameSetMode; }
+
+
+    /// @brief In Digital mode the left stick also presses the d-pad. On by default. No effect in Analog mode.
+    void setSticksActAsDpad(bool enable) { sticksActAsDpad = enable; }
+    bool getSticksActAsDpad() const { return sticksActAsDpad; }
 
 
     /// @brief Retrieves the 16-bit digital button mask where a zero bit represents a pressed button.
@@ -138,9 +147,9 @@ private:
 
     static constexpr int kStickDeadzone = 4000;
     static constexpr int kTriggerThreshold = 16000;
-    static constexpr uint32_t kSelectStartHoldMilliseconds = 2000;
     static constexpr uint32_t kRumbleDurationMilliseconds = 200;
     static constexpr uint32_t kRumbleRefreshMilliseconds  = 60;
+    static constexpr int kStickDpadThreshold = 16000;
 
     // SDL3 names the face buttons by physical position: SOUTH is the bottom button (Cross), EAST is right (Circle), WEST is left (Square), NORTH is top (Triangle)
     static constexpr ButtonMap kButtonMap[] = {
@@ -193,10 +202,8 @@ private:
     bool analogMode = false; // Real controllers boot in Digital mode
     bool analogLocked = false;
     bool configurationMode = false;
-
-    // Select + Start (2s) fallback for controllers without a Guide button
-    uint64_t selectStartHoldStartTime = 0;
-    bool toggleLocked = false;
+    bool gameSetMode = false; // set the first time the game sends the set-mode command
+    bool sticksActAsDpad = true;
 
 
     // Rumble

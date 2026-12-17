@@ -10,6 +10,7 @@ struct TextureUniforms {
 struct TintUniforms {
 	float4 tint;
 	float opacity;
+	float keepOriginalColors;
 };
 
 struct VertexOutput {
@@ -34,7 +35,8 @@ fragment float4 fragmentMain(VertexOutput in [[stage_in]],
                              constant TintUniforms& uniforms [[buffer(0)]],
                              texture2d<float> tex [[texture(0)]],
                              sampler texSampler [[sampler(0)]]) {
-	// The texture is a coverage mask. Only its alpha matters, and the color comes from the tint.
-	const float coverage = tex.sample(texSampler, in.texCoord).a;
-	return float4(uniforms.tint.rgb, coverage * uniforms.tint.a * uniforms.opacity);
+	// Usually the texture is a coverage mask and the color comes from the tint. keepOriginalColors uses the texture's color instead.
+	const float4 texel = tex.sample(texSampler, in.texCoord);
+	const float3 color = mix(uniforms.tint.rgb, texel.rgb, uniforms.keepOriginalColors);
+	return float4(color, texel.a * uniforms.tint.a * uniforms.opacity);
 }

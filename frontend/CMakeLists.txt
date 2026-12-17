@@ -8,6 +8,8 @@ find_package(SDL3_image REQUIRED)
 
 find_package(CURL REQUIRED)
 
+find_package(Threads REQUIRED)
+
 set(RCHEEVOS_DIR ${CMAKE_SOURCE_DIR}/thirdParty/rcheevos)
 
 file(GLOB_RECURSE RCHEEVOS_SOURCES CONFIGURE_DEPENDS ${RCHEEVOS_DIR}/src/*.c )
@@ -35,8 +37,11 @@ add_executable(Echo
     src/app/OptionsMenu.cpp
     src/app/PlayHistory.cpp
     src/app/Preferences.cpp
+    src/app/QrCode.cpp
     src/app/SaveStore.cpp
+    src/app/SettingsMenu.cpp
     src/app/SdlRuntime.cpp
+    src/app/SignInServer.cpp
     src/app/UserData.cpp
 
     src/gfx/GameView.cpp
@@ -51,6 +56,7 @@ add_executable(Echo
     src/library/GameLibrary.cpp
     src/library/GameScanner.cpp
 
+    src/ui/components/AchievementsHud.cpp
     src/ui/components/AmbientBackground.cpp
     src/ui/components/ControlCenter.cpp
     src/ui/components/GameBackground.cpp
@@ -66,6 +72,7 @@ add_executable(Echo
     src/ui/screens/CrashScreen.cpp
     src/ui/screens/EmptyState.cpp
     src/ui/screens/GameTrophyScreen.cpp
+    src/ui/screens/SignInScreen.cpp
     src/ui/screens/TrophyScreen.cpp
     
     src/ui/tiles/BadgeTile.cpp
@@ -79,6 +86,7 @@ add_executable(Echo
     src/ui/tiles/RingTile.cpp
     src/ui/tiles/SaveIconTile.cpp
     src/ui/tiles/SavesMenuTile.cpp
+    src/ui/tiles/SettingsTile.cpp
     src/ui/tiles/TextTile.cpp
     src/ui/tiles/Tile.cpp
     src/ui/tiles/WidgetTile.cpp
@@ -91,6 +99,11 @@ add_executable(Echo
 target_include_directories(Echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/thirdParty/pl_mpeg)
 target_link_libraries(Echo PRIVATE echo_core SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image rcheevos CURL::libcurl)
 
+target_link_libraries(Echo PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(Echo PRIVATE ws2_32)
+endif()
+
 # Copy runtime assets and the emulator BIOS to the build directory next to the executable
-file(COPY data fonts icons shaders DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+file(COPY data fonts icons shaders web DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 file(COPY ${CMAKE_SOURCE_DIR}/assets/SCPH1001.BIN DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/assets)

@@ -56,7 +56,8 @@ constexpr int countFontSize = 26;
 
 constexpr float countIconToTextGap = 16.0f;  // a trophy icon to its number (your old 1272 - 1208 - 48)
 
-constexpr const char* emptyMessageText = "No trophies yet. Play a game and they'll show up here.";
+constexpr const char* emptyMessageText = "No trophies here yet. Connect your RetroAchievements account and play a game to unlock some.";
+
 constexpr int emptyMessageFontSize = 28;
 constexpr float emptyMessageY = 480.0f;
 

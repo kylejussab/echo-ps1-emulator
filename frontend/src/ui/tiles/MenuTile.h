@@ -21,7 +21,14 @@ enum class MenuAction {
 	QuitEcho,
 	SwitchGame,
 	SwapMemoryCards,
-	ChooseDisc
+	ChooseDisc,
+	ToggleStickDpad,
+	ToggleAnalogMode,
+	SettingsVideo,
+	SettingsControls,
+	SettingsInterface,
+	SettingsRetroAchievements,
+	SettingsSystem
 };
 
 struct MenuRowInfo {

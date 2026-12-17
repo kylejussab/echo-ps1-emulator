@@ -51,6 +51,11 @@ public:
     MemoryCard& getMemoryCard(int slot = 0);
 
 
+    /// @brief The controller on a port, for the host to read and change its mode.
+    /// @param port 0 for port 1 (the default), 1 for port 2.
+    DualShock& getController(int port = 0) { return bus.getSIO0().getController(port); }
+
+
     /// @brief Memory for the achievement runtime, with no side effects. See Bus::peekAchievementMemory.
     uint32_t peekAchievementMemory(uint32_t address, uint8_t* destination, uint32_t byteCount) const { return bus.peekAchievementMemory(address, destination, byteCount); }
 

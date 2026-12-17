@@ -5,6 +5,9 @@
 #include <string>
 #include "achievements/Trophy.h"
 
+// The earned time of a trophy that is earned but whose date isn't known: Unix time 1. The server says which trophies an account has without saying when (it only tells a running game), so a game synced without being played gets this. The next time the game loads, the server's real date replaces it.
+inline constexpr int64_t UNKNOWN_EARNED_TIME = 1;
+
 // One trophy of one game, as kept on disk
 struct TrophyRecord {
 	uint32_t id = 0;        // RetroAchievements' id for the achievement
@@ -44,7 +47,13 @@ public:
 	// The counts the dashboard's trophy widget shows (the same numbers as the top of the game's own trophy page)
 	TrophySummary summary() const;
 
-	// A file that doesn't exist (yet) returns false and leaves this empty
+	// The text of the list as it is kept in a file, without the signature. Two lists with the same text are the same list.
+	std::string serialize() const;
+
+	// Takes over the earned platinum of an earlier copy of this game's list (see syncTrophies in Achievements.cpp)
+	void restorePlatinum(int64_t earnedTime) { m_platinumEarnedTime = earnedTime; }
+
+	// A file that doesn't exist (yet), or whose signature isn't genuine, returns false and leaves this empty
 	bool load(const std::string& filePath);
 	bool save(const std::string& filePath) const;
 

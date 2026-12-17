@@ -18,7 +18,7 @@ enum class ControlCenterItem {
 	PostProcessing,
 	MemoryCard,    // only shown while the loaded game has an imported memory card to swap with
 	Sound,
-	Controller,
+	Controller,    // only shown while a game is loaded
 	Media,
 	Trophies,
 	Power,
@@ -50,8 +50,14 @@ public:
 	// Whether the Memory Card icon is in the row (only while the loaded game has a card to swap with). Call before open(), since this moves the other icons.
 	void setMemoryCardVisible(bool visible);
 
+	// Whether the Controller icon is in the row (only while a game is loaded, running or suspended). Call before open(), since this moves the other icons.
+	void setControllerVisible(bool visible);
+
 	// Which card is in slot 1, shown as a number on the Memory Card icon: 1 is Echo's own card, 2 is the imported one.
 	void setMemoryCardNumber(int number);
+
+	// Whether the green dot is shown on the Controller icon: the analogue sticks are enabled
+	void setControllerDot(bool on) { m_controllerDotOn = on; }
 
 	// Always starts on the left most icon
 	void open();
@@ -101,9 +107,12 @@ private:
 	void createEntries(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler);
 	void createCardBadge(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler);
 	void placeCardBadge(float iconX, float iconTop);
+	void createControllerDot();
+	void placeControllerDot(float iconX, float iconTop);
 	void layout();
 	void applyVisuals();
 	int firstVisibleIndex() const;
+	void setItemVisible(ControlCenterItem item, bool visible);
 
 	bool m_open = false;
 	float m_progress = 0.0f; // 0 = gone, 1 = fully shown
@@ -130,4 +139,8 @@ private:
 	std::unique_ptr<Tile> m_cardBadge;
 	std::unique_ptr<TextTile> m_cardNumbers[2];
 	int m_cardNumber = 1;
+
+	// The small green dot at the Controller icon's top right
+	std::unique_ptr<Tile> m_controllerDot;
+	bool m_controllerDotOn = false;
 };

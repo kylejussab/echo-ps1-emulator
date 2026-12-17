@@ -2,12 +2,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 #include "app/App.h"
+#include "app/SettingKeys.h"
 #include "core/Constants.h"
 #include "core/PlayStation.h"
 #include "ui/layouts/Layout.h"
@@ -77,10 +79,39 @@ App::App() {
 	// An achievement unlocks: it is a trophy, and its notification shows. (Called from inside the achievements' doFrame() or update().)
 	m_achievements.setOnTrophyEarned([this](const Trophy& trophy) { postTrophyNotification(trophy); });
 	m_achievements.setOnNotice([this](AchievementsNotice notice) { postAchievementsNotice(notice); });
+	m_achievements.setOnLeaderboardEvent([this](const AchievementsLeaderboardEvent& event) { postLeaderboardEvent(event); });
 
 	// RetroAchievements identified the game: its library entry is linked to it, so the trophy screens can find its trophies
 	m_achievements.setOnGameIdentified([this](const std::string& gameId, uint32_t retroAchievementsId) {
 		m_history.setRetroAchievementsGameId(gameId, retroAchievementsId);
+	});
+
+	m_achievements.setOnLoginSucceeded([this](const std::string& username, const std::string& token) {
+		// The token is kept, never the password. A token login reports the same token back, so only write what changed.
+		if (m_prefs.getString(setting::raUsername) != username || m_prefs.getString(setting::raToken) != token) {
+			m_prefs.setString(setting::raUsername, username);
+			m_prefs.setString(setting::raToken, token);
+			m_prefs.save();
+		}
+		if (m_screen == Screen::SignIn) {
+			m_signInServer.setLoginState(SignInServer::LoginState::Succeeded);
+			m_signInScreen.setState(SignInScreen::State::SignedIn, username);
+		}
+		m_backgroundChange = "signed in";
+	});
+
+	m_achievements.setOnLoginFailed([this](const std::string& reason) {
+		if (m_screen == Screen::SignIn && m_signInScreen.state() == SignInScreen::State::SigningIn) {
+			m_signInServer.setLoginState(SignInServer::LoginState::Failed, reason);
+			m_signInScreen.setState(SignInScreen::State::Failed, reason);
+		}
+		m_backgroundChange = "sign in failed";
+	});
+
+	m_achievements.setOnStoredTokenRejected([this]() {
+		m_prefs.remove(setting::raUsername);
+		m_prefs.remove(setting::raToken);
+		m_prefs.save();
 	});
 
 	// Select on a game in the trophy list opens that game's trophies
@@ -92,6 +123,38 @@ App::App() {
 	// What the options menu wants done (play a disc, close the game) comes back here
 	m_optionsMenu.setOnRequest([this](const OptionsMenu::Request& request) { onOptionsMenuRequest(request); });
 
+	m_settingsMenu.setOnRequest([this](const SettingsMenu::Request& request) { onSettingsMenuRequest(request); });
+
+	// Every sync ends here, the one after a login too: remember when, and let what shows trophies know
+	m_achievements.setOnSyncFinished([this](bool succeeded, uint32_t /*gamesChanged*/) {
+		if (succeeded) {
+			m_prefs.setInt(setting::raLastSync, static_cast<int64_t>(std::time(nullptr)));
+			m_prefs.save();
+		}
+		m_dashboard.refreshTrophies();
+		m_settingsMenu.refresh();
+		m_backgroundChange = "sync finished";
+	});
+
+	m_achievements.setOnIndicator([this](const AchievementsIndicator& indicator) {
+		// A switched off indicator is never shown. Taking one off the screen always goes through.
+		const char* key = setting::raChallengeIndicators;
+		if (indicator.type == AchievementsIndicator::Type::Progress) key = setting::raProgressIndicators;
+		else if (indicator.type == AchievementsIndicator::Type::LeaderboardTracker) key = setting::raLeaderboardIndicators;
+		if (indicator.visible && !setting::enabled(m_prefs, key)) return;
+
+		switch (indicator.type) {
+			case AchievementsIndicator::Type::Challenge:
+				m_achievementsHud.setChallenge(indicator.id, indicator.badgeUrl, indicator.visible);
+				break;
+			case AchievementsIndicator::Type::Progress:
+				m_achievementsHud.setProgress(indicator.id, indicator.badgeUrl, indicator.text, indicator.visible);
+				break;
+			case AchievementsIndicator::Type::LeaderboardTracker:
+				m_achievementsHud.setTracker(indicator.id, indicator.text, indicator.visible);
+				break;
+		}
+	});
 
 	// An expanded notification takes the controller, so the game stops for as long as it is open, the same as with the control center
 	m_notifications.setOnExpandedChanged([this](bool expanded) {
@@ -126,8 +189,11 @@ App::~App() {
 	m_crashScreen.clear();
 	m_gameTrophyScreen.clear();
 	m_trophyScreen.clear();
+	m_signInScreen.clear();
 	m_optionsMenu.release();
+	m_settingsMenu.release();
 	m_controlCenter.release();
+	m_achievementsHud.release();
 	m_notifications.release();
 	TextTile::clearFontCache();
 
@@ -137,6 +203,8 @@ App::~App() {
 
 bool App::initialize() {
 	if (!m_runtime.initialize()) return false;
+
+	m_signInWakeEvent = SDL_RegisterEvents(1);
 
 	// Server responses arrive on the HTTP thread. This wakes the main loop, which can sleep indefinitely waiting for input, so they get delivered.
 	const Uint32 achievementsWakeEvent = SDL_RegisterEvents(1);
@@ -148,7 +216,6 @@ bool App::initialize() {
 			SDL_PushEvent(&event);
 		});
 	}
-	m_achievements.beginLoginWithLocalCredentials();
 
 	if (!m_renderer.initialize("Echo", 1280, 720)) return false;
 
@@ -167,6 +234,10 @@ bool App::initialize() {
 	m_enhancements.fastBoot = true;
 	m_enhancements.subpixelGeometry = true;
 	m_enhancements.perspectiveCorrectTextures = true;
+
+	const std::string savedUsername = m_prefs.getString(setting::raUsername);
+	const std::string savedToken = m_prefs.getString(setting::raToken);
+	if (!savedUsername.empty() && !savedToken.empty()) m_achievements.beginLoginWithToken(savedUsername, savedToken);
 
 	m_history.load();
 
@@ -221,6 +292,12 @@ void App::run() {
 
 		m_achievements.update();
 
+		if (pollSignIn() && !reason) reason = "sign in";
+		if (m_backgroundChange) {
+			if (!reason) reason = m_backgroundChange;
+			m_backgroundChange = nullptr;
+		}
+
 		if (m_guide.update() && !reason) reason = "PS button held";
 		if (applyPendingRasterRebuild() && !reason) reason = "window resized";
 		if (!reason && nextWakeSeconds() <= 0.0f) reason = "timer";
@@ -248,6 +325,7 @@ void App::run() {
 		if (m_screen == Screen::Game) stepGame(deltaSeconds, elapsedSeconds);
 		else if (m_screen == Screen::Boot) stepBoot(deltaSeconds, elapsedSeconds);
 		else if (m_screen == Screen::Crash) stepCrash(deltaSeconds);
+		else if (m_screen == Screen::SignIn) stepSignIn(deltaSeconds);
 		else if (onTrophyScreen()) stepTrophies(deltaSeconds);
 		else stepDashboard(deltaSeconds);
 
@@ -302,6 +380,8 @@ float App::nextWakeSeconds() const {
 	}
 
 	wake = std::min(wake, m_scheduler.secondsUntilRetry(SDL_GetTicksNS()));
+	wake = std::min(wake, m_achievements.secondsUntilWake());
+
 
 	// Only what is updated on the screen that is up counts: the others would be due forever
 	if (m_screen == Screen::Dashboard) {
@@ -310,7 +390,12 @@ float App::nextWakeSeconds() const {
 	}
 
 	// Drawn over the dashboard, and over a game with the control center open
-	if (m_screen == Screen::Dashboard || m_screen == Screen::Game || onTrophyScreen()) wake = std::min(wake, m_notifications.secondsUntilWake());
+	if (m_screen == Screen::Dashboard || m_screen == Screen::Game || onTrophyScreen() || m_screen == Screen::SignIn) wake = std::min(wake, m_notifications.secondsUntilWake());
+
+	if (m_screen == Screen::SignIn) {
+		wake = std::min(wake, m_signInScreen.secondsUntilWake());
+		wake = std::min(wake, m_dashboard.ambientSecondsUntilWake());
+	}
 
 	if (onTrophyScreen()) wake = std::min(wake, m_dashboard.ambientSecondsUntilWake());
 
@@ -337,8 +422,12 @@ const char* App::animatingComponent() const {
 	// A game with the control center open over it: nothing else is on screen
 	if (m_screen == Screen::Game) return nullptr;
 
+	if (m_screen == Screen::Game) return m_achievementsHud.isAnimating() ? "achievements hud" : nullptr;
+
 	if (m_screen == Screen::Trophies) return m_trophyScreen.isAnimating() ? "trophy screen" : nullptr;
 	if (m_screen == Screen::GameTrophies) return m_gameTrophyScreen.isAnimating() ? "game trophy screen" : nullptr;
+
+	if (m_screen == Screen::SignIn) return m_signInScreen.isAnimating() ? "sign in screen" : nullptr;
 
 	// The dashboard
 	return m_dashboard.animatingComponent();
@@ -494,10 +583,12 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 	updateSplash(elapsedSeconds);
 
 	m_notifications.update(deltaSeconds);
+	m_achievementsHud.update(deltaSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
+		m_achievementsHud.draw(frame);
 		drawOverlays(frame);
 		if (m_splashActive) m_dashboard.drawLaunch(frame);
 		m_fade.draw(frame);
@@ -519,10 +610,12 @@ void App::stepGameFrozen(float deltaSeconds) {
 	updateOverlays(deltaSeconds);
 
 	m_notifications.update(deltaSeconds);
+	m_achievementsHud.update(deltaSeconds);
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
+		m_achievementsHud.draw(frame);
 		drawOverlays(frame);
 		m_fade.draw(frame);
 		m_notifications.draw(frame);
@@ -547,9 +640,13 @@ void App::buildUI() {
 
 	m_optionsMenu.create(fontRegular, 24, m_rasterScale);
 
+	m_settingsMenu.create(fontRegular, 24, m_rasterScale);
+
 	m_controlCenter.create(fontRegular, m_rasterScale);
 
 	m_notifications.setRasterScale(m_rasterScale);
+
+	m_achievementsHud.setRasterScale(m_rasterScale);
 }
 
 
@@ -563,7 +660,9 @@ void App::rebuildRasterTiles() {
 	m_crashScreen.setRasterScale(m_rasterScale);
 	m_trophyScreen.setRasterScale(m_rasterScale);
 	m_gameTrophyScreen.setRasterScale(m_rasterScale);
+	m_signInScreen.setRasterScale(m_rasterScale);
 	m_optionsMenu.setRasterScale(m_rasterScale); // also rasterizes again whichever of its menus is open
+	m_settingsMenu.setRasterScale(m_rasterScale);
 	m_controlCenter.setRasterScale(m_rasterScale); // also rasterizes again the icons, and the menu if it is open
 	m_notifications.setRasterScale(m_rasterScale);
 }
@@ -615,6 +714,15 @@ void App::navigate(NavInput nav) {
 		return;
 	}
 
+	if (m_screen == Screen::SignIn) {
+		if (nav == NavInput::Back) {
+			// From the code, Back closes. From anywhere else it goes back to a fresh code.
+			if (m_signInScreen.backShowsCode()) m_fade.begin([this]() { showSignIn(); });
+			else m_fade.begin([this]() { leaveSignIn(); });
+		}
+		return;
+	}
+
 	m_dashboard.handleNav(nav);
 }
 
@@ -659,13 +767,21 @@ bool App::startGame(const std::string& cuePath, const std::string& gameId, const
 	// Coming back from this game lands on it, first in Recently Played. Its background is put in now, behind the black, so the dashboard doesn't have to swap it in front of the player.
 	// The art lives next to disc 1, whichever disc is starting.
 	m_dashboard.snapBackgroundTo(gameId, discCuePaths.empty() ? cuePath : discCuePaths.front());
+
+	//DEBUG
+	// m_achievementsHud.setTracker(999, "TEST 00:00", true);
+	// m_achievementsHud.setChallenge(1, "https://media.retroachievements.org/Badge/89299.png", true);
+	// m_achievementsHud.setChallenge(2, "https://media.retroachievements.org/Badge/89300.png", true);
+	// m_achievementsHud.setProgress(3, "https://media.retroachievements.org/Badge/89302.png", "3/26", true);
+	//DEBUG
+
 	return true;
 }
 
 
 // Switches between the dashboard and the game. This is what holding the PS button does.
 void App::toggleGame() {
-	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return; // already switching, or nothing to switch
+	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot || m_screen == Screen::SignIn) return; // already switching, or nothing to switch
 
 	// If the control center is open over the game it goes away at the black. Pausing first means it doesn't resume the audio on its way out.
 	if (m_screen == Screen::Game) {
@@ -691,7 +807,7 @@ void App::toggleGame() {
 
 void App::toggleControlCenter() {
 	if (m_fade.isActive()) return; // a transition is running
-	if (m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot) return;
+	if (m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot || m_screen == Screen::SignIn) return;
 
 	// A tap closes an expanded notification
 	if (m_notifications.isExpanded()) {
@@ -700,7 +816,7 @@ void App::toggleControlCenter() {
 	}
 
 	// With nothing else open, a tap expands a notification that has buttons instead of opening the control center
-	if (!m_controlCenter.isOpen() && !m_optionsMenu.isOpen() && m_notifications.expand()) return;
+	if (!m_controlCenter.isOpen() && !m_optionsMenu.isOpen() && !m_settingsMenu.isOpen() && m_notifications.expand()) return;
 
 	if (m_controlCenter.isOpen()) m_controlCenter.close();
 	else m_controlCenter.open();
@@ -749,6 +865,14 @@ void App::onControlCenterRequest(const ControlCenterOverlay::Request& request) {
 			
 		case Type::SwapCards:
 			swapMemoryCards(); // the console is already stopped behind the control center, and the overlay updates its own number afterwards
+			break;
+		
+		case Type::ToggleStickDpad:
+			toggleStickDpad();
+			break;
+		
+		case Type::ToggleAnalogMode:
+			toggleAnalogMode();
 			break;
 
 		case Type::Quit:
@@ -812,6 +936,7 @@ void App::resumeGame() {
 void App::stopGame() {
 	// Writes the play time and the memory card, powers the console off and closes its audio
 	m_session.stop();
+	m_achievementsHud.clear();
 	m_controlCenter.clearSwitcherArt();
 
 	std::cout << "Echo: Game closed" << std::endl;
@@ -851,6 +976,10 @@ void App::onDashboardRequest(const Dashboard::Request& request) {
 
 		case Type::ResumeGame:
 			m_fade.begin([this]() { resumeGame(); });
+			break;
+		
+		case Type::OpenSettings:
+			m_settingsMenu.open(*request.anchor);
 			break;
 
 		case Type::OpenTrophies: {
@@ -1061,7 +1190,7 @@ void App::openTrophyScreen() {
 		closeAllOverlays(true);
 		beginTrophySwitch([this]() {
 			m_gameTrophyScreen.clear();
-			if (m_gameTrophiesOrigin != GameTrophiesOrigin::List) m_trophyScreen.open(m_achievements.username(), m_rasterScale);
+			if (m_gameTrophiesOrigin != GameTrophiesOrigin::List) m_trophyScreen.open(trophyAccount(), m_rasterScale);
 			m_screen = Screen::Trophies;
 		});
 		return;
@@ -1082,7 +1211,7 @@ void App::showTrophies() {
 	m_renderer.setClearColor(Renderer::defaultClearColor);
 	updateWindowTitle();
 
-	m_trophyScreen.open(m_achievements.username(), m_rasterScale);
+	m_trophyScreen.open(trophyAccount(), m_rasterScale);
 }
 
 
@@ -1092,7 +1221,7 @@ void App::openGameTrophies(uint32_t retroAchievementsId) {
 
 	beginTrophySwitch([this, retroAchievementsId]() {
 		// No trophy file for it (it was deleted since the list was made): stay on the list, which fades back in
-		if (!m_gameTrophyScreen.open(m_achievements.username(), retroAchievementsId, m_rasterScale)) return;
+		if (!m_gameTrophyScreen.open(trophyAccount(), retroAchievementsId, m_rasterScale, m_achievements.liveStates())) return;
 
 		m_screen = Screen::GameTrophies;
 		m_gameTrophiesOrigin = GameTrophiesOrigin::List;
@@ -1104,11 +1233,11 @@ void App::openGameTrophies(uint32_t retroAchievementsId) {
 bool App::hasTrophyFile(uint32_t retroAchievementsId) {
 	if (retroAchievementsId == 0) return false;
 
-	const fs::path folder = trophyscreen::accountFolder(m_achievements.username());
+	const fs::path folder = trophyscreen::accountFolder(trophyAccount());
 	if (folder.empty()) return false;
 
-	std::error_code error;
-	return fs::is_regular_file(folder / (std::to_string(retroAchievementsId) + ".txt"), error);
+	GameTrophies trophies;
+	return trophies.load((folder / (std::to_string(retroAchievementsId) + ".txt")).string()); // a file that isn't genuine is no file
 }
 
 
@@ -1116,7 +1245,7 @@ std::optional<TrophySummary> App::trophySummaryOf(const std::string& gameId) {
 	const uint32_t retroAchievementsId = m_library.at(gameId).retroAchievementsId;
 	if (retroAchievementsId == 0) return std::nullopt;
 
-	const fs::path folder = trophyscreen::accountFolder(m_achievements.username());
+	const fs::path folder = trophyscreen::accountFolder(trophyAccount());
 	if (folder.empty()) return std::nullopt;
 
 	GameTrophies trophies;
@@ -1156,7 +1285,7 @@ void App::openTrophiesOfGame(uint32_t retroAchievementsId) {
 
 
 void App::showGameTrophies(uint32_t retroAchievementsId) {
-	if (!m_gameTrophyScreen.open(m_achievements.username(), retroAchievementsId, m_rasterScale)) {
+	if (!m_gameTrophyScreen.open(trophyAccount(), retroAchievementsId, m_rasterScale, m_achievements.liveStates())) {
 		showTrophies(); // the file went away since it was checked
 		return;
 	}
@@ -1185,6 +1314,13 @@ void App::leaveTrophyScreen() {
 	m_trophySwitchAction = nullptr;
 	m_trophyOpacity = 1.0f;
 	showDashboard(false);
+}
+
+
+// Whose trophies the screens show: the account that is signed in. Before the sign-in has been answered (the first moments after launch, or a launch with no network) that is the account whose token is saved. Signing out removes the saved token, so then it is nobody.
+std::string App::trophyAccount() const {
+	const std::string username = m_achievements.username();
+	return username.empty() ? m_prefs.getString(setting::raUsername) : username;
 }
 
 
@@ -1268,8 +1404,118 @@ void App::endSplash() {
 }
 
 
+void App::onSettingsMenuRequest(const SettingsMenu::Request& request) {
+	using Type = SettingsMenu::Request::Type;
+
+	switch (request.type) {
+		case Type::SyncRetroAchievements:
+			// false means one is already running, which the row shows the same way. The end of any sync comes back through setOnSyncFinished.
+			m_achievements.syncAllTrophies();
+			m_settingsMenu.refresh(); // the row reads "Syncing..." now
+			break;
+
+		case Type::SignIn: openSignIn(); break;
+
+		case Type::SignOut: signOut(); break;
+	}
+}
+
+
+void App::openSignIn() {
+	if (m_fade.isActive() || m_screen != Screen::Dashboard) return;
+	m_fade.begin([this]() {
+		closeAllOverlays(true); // the settings menu
+		showSignIn();
+	});
+}
+
+
+void App::showSignIn() {
+		m_signInServer.stop(); // when coming back to the code, the server is still running (or already stopped by the expiry)
+	m_screen = Screen::SignIn;
+	m_renderer.setClearColor(Renderer::defaultClearColor);
+	updateWindowTitle();
+
+	const Uint32 wakeEvent = m_signInWakeEvent;
+	std::string error;
+	const bool started = m_signInServer.start([wakeEvent]() {
+		SDL_Event event;
+		SDL_zero(event);
+		event.type = wakeEvent;
+		SDL_PushEvent(&event);
+	}, error);
+
+	if (started) m_signInScreen.open(m_signInServer.url(), m_rasterScale);
+	else m_signInScreen.openUnavailable(error, m_rasterScale);
+}
+
+
+void App::leaveSignIn() {
+	m_signInServer.stop();
+	m_signInScreen.clear();
+	showDashboard(false);
+}
+
+
+void App::stepSignIn(float deltaSeconds) {
+	navigate(m_gamepad.update(deltaSeconds));
+	m_signInScreen.update(deltaSeconds);
+
+	// The screen's own clocks: the code expired, or "Signed in" was up long enough
+	if (m_signInScreen.takeExpired()) m_signInServer.stop();
+	if (m_signInScreen.isDone() && !m_fade.isActive()) m_fade.begin([this]() { leaveSignIn(); });
+
+	m_dashboard.updateAmbient(deltaSeconds);
+	m_notifications.update(deltaSeconds);
+
+	Renderer::Frame frame;
+	if (m_renderer.beginFrame(frame, contentClipTop)) {
+		m_dashboard.drawAmbient(frame);
+		m_signInScreen.draw(frame);
+		m_fade.draw(frame);
+		m_notifications.draw(frame);
+		m_renderer.endFrame(frame);
+		frameDrawn();
+	}
+	m_fade.update(deltaSeconds);
+}
+
+
+bool App::pollSignIn() {
+	if (m_screen != Screen::SignIn) return false;
+
+	bool changed = false;
+	for (const SignInServer::Event& event : m_signInServer.takeEvents()) {
+		changed = true;
+		if (event.type == SignInServer::Event::Type::PhoneConnected) {
+			if (m_signInScreen.state() == SignInScreen::State::ShowingCode) m_signInScreen.setState(SignInScreen::State::PhoneConnected);
+		}
+		else {
+			m_signInScreen.setState(SignInScreen::State::SigningIn);
+			m_achievements.beginLogin(event.username, event.password);
+		}
+	}
+	return changed;
+}
+
+
+void App::signOut() {
+	m_achievements.logout();
+
+	m_prefs.remove(setting::raUsername);
+	m_prefs.remove(setting::raToken);
+	m_prefs.remove(setting::raLastSync);
+	m_prefs.save();
+
+	m_dashboard.refreshTrophies();
+	m_settingsMenu.refresh(); // the page is the signed-out one now
+}
+
+
 // A trophy's card: the trophy's own picture when it has one (the trophy icon stands in otherwise), and the trophy icon in the tier's color by the heading
 void App::postTrophyNotification(const Trophy& trophy) {
+	if (!setting::enabled(m_prefs, setting::raPopups)) return;
+
 	const bool platinum = trophy.tier == TrophyTier::Platinum;
 	const char* trophyIcon = platinum ? "icons/platinumtrophy.svg" : "icons/trophy.svg";
 
@@ -1313,10 +1559,57 @@ void App::postAchievementsNotice(AchievementsNotice notice) {
 			notification.iconPath = "icons/cloudcheck.svg";
 			notification.subheading = "Reconnected";
 			break;
+		
+		case AchievementsNotice::HardcoreMode:
+			notification.iconPath = "icons/trophyhardcore.svg";
+			notification.subheading = "Hardcore mode enabled";
+			break;
+
+		case AchievementsNotice::UnknownEmulator:
+			notification.iconPath = "icons/trophyunknown.svg";
+			notification.subheading = "Echo is unverified, using Casual mode";
+			break;
+		
+		case AchievementsNotice::OfflineUnlocksSent:
+			notification.iconPath = "icons/cloudcheck.svg"; // placeholder: swap for your own icon
+			notification.subheading = "Offline unlocks sent";
+			break;
 	}
 
 	m_notifications.post(std::move(notification));
 }
+
+
+void App::postLeaderboardEvent(const AchievementsLeaderboardEvent& event) {
+	Notification notification;
+	notification.subheading = event.title;
+
+	switch (event.type) {
+		case AchievementsLeaderboardEvent::Type::Started:
+			notification.iconPath = "icons/leaderboard.svg";
+			notification.heading = "Leaderboard started";
+			notification.durationSeconds = 3.0f;
+			break;
+
+		case AchievementsLeaderboardEvent::Type::Failed:
+			notification.iconPath = "icons/leaderboardfailed.svg";
+			notification.heading = "Leaderboard failed";
+			break;
+
+		case AchievementsLeaderboardEvent::Type::Submitted:
+			notification.iconPath = "icons/leaderboardsubmitted.svg";
+			notification.heading = "Submitted: " + event.value;
+			break;
+
+		case AchievementsLeaderboardEvent::Type::Scoreboard:
+			notification.iconPath = "icons/leaderboardscoreboard.svg";
+			notification.heading = "Rank " + std::to_string(event.rank) + " of " + std::to_string(event.entries);
+			break;
+	}
+
+	m_notifications.post(std::move(notification));
+}
+
 
 // The imported card is in slot 2 but the game is only using slot 1. The PS button expands it: one button swaps the cards, the other turns this off for the game.
 void App::postImportedCardIgnoredNotice() {
@@ -1372,6 +1665,42 @@ void App::replaceLoadedGame(const std::string& gameId) {
 
 	// The player browsed to another game while the notice was up, so that tile isn't the one to grow. Fade instead.
 	switchGame(game);
+}
+
+
+void App::toggleStickDpad() {
+	if (!m_session.isLoaded()) return;
+
+	m_session.toggleStickDpad();
+	const bool on = m_session.stickDpadOn();
+
+	Notification notification;
+	notification.headingIconPath = "icons/controller.svg";
+	notification.heading = "DualShock";
+	notification.subheading = on ? "Analogue sticks enabled" : "Analogue sticks disabled";
+
+	m_notifications.post(std::move(notification));
+}
+
+
+void App::toggleAnalogMode() {
+	if (!m_session.isLoaded()) return;
+
+	const bool changed = m_session.toggleAnalogMode();
+	const bool analog = m_session.analogModeOn();
+
+	Notification notification;
+	notification.headingIconPath = "icons/controller.svg";
+	notification.heading = "DualShock";
+
+	if (changed) {
+		notification.subheading = analog ? "Analogue Mode enabled" : "Analogue Mode disabled";
+	}
+	else {
+		notification.subheading = "The game has Analogue Mode locked";
+	}
+
+	m_notifications.post(std::move(notification));
 }
 
 

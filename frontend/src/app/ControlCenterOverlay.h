@@ -34,7 +34,9 @@ public:
 			SwitchGame, // close the loaded game and start `game`
 			Quit,       // quit Echo
 			OpenTrophies, // the Trophies icon was picked. The overlay stays open: the app decides what that means and closes it.
-			SwapCards     // the Memory Card icon's swap row was picked: swap the cards in the console. The overlay stays open, and updates the number on its icon afterwards.
+			SwapCards,    // (keep the existing comment)
+			ToggleStickDpad,  // (keep the existing comment)
+			ToggleAnalogMode  // the Controller icon's row was picked, for a game that sets the mode itself: flip player 1's pad between Digital and Analog. The overlay stays open. The app posts the notification.
 		};
 
 		Type type = Type::Closed;
@@ -89,7 +91,9 @@ private:
 	std::vector<MenuRowInfo> discChangerRows() const;
 	std::vector<MenuRowInfo> switcherRows() const;
 	std::vector<MenuRowInfo> memoryCardRows() const;
+	std::vector<MenuRowInfo> controllerRows() const;
 	void updateMemoryCardBadge(); // the number on the Memory Card icon: which card is in slot 1 right now
+	void updateControllerDot(); // the green dot on the Controller icon: whether the analogue sticks are enabled
 
 	// The menu above the icon row
 	void openMenu(std::vector<MenuRowInfo> rows);

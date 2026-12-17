@@ -29,8 +29,7 @@ public:
 	TrophyScreen(const TrophyScreen&) = delete;
 	TrophyScreen& operator=(const TrophyScreen&) = delete;
 
-	// Reads the account's trophy files and makes the tiles. username is the RetroAchievements account (Achievements::username()); when it is
-	// empty (not logged in, or the login hasn't answered), the account folder that was written to most recently is used.
+	// Reads the account's trophy files and makes the tiles. username is the RetroAchievements account (Achievements::username()); when it is empty (nobody is signed in), nothing is listed.
 	// Always starts at the top of the list. Call clear() when leaving.
 	void open(const std::string& username, float rasterScale);
 

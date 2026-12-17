@@ -87,6 +87,10 @@ void ControlCenterOverlay::open() {
 	m_view.setMemoryCardVisible(m_session.isLoaded() && m_session.hasImportedCard());
 	updateMemoryCardBadge();
 
+	// The Controller icon is only there while a game is loaded, running or suspended
+	m_view.setControllerVisible(m_session.isLoaded());
+	updateControllerDot();
+
 	m_view.open();
 
 	send(Request::Type::Opened);
@@ -159,6 +163,10 @@ void ControlCenterOverlay::selectItem() {
 		case ControlCenterItem::MemoryCard:
 			openMenu(memoryCardRows());
 			break;
+		
+		case ControlCenterItem::Controller:
+			openMenu(controllerRows());
+			break;
 
 		case ControlCenterItem::Trophies:
 			send(Request::Type::OpenTrophies);
@@ -202,9 +210,28 @@ std::vector<MenuRowInfo> ControlCenterOverlay::memoryCardRows() const {
 }
 
 
+std::vector<MenuRowInfo> ControlCenterOverlay::controllerRows() const {
+	// A game that set the controller's mode itself knows about analogue sticks. This row changes the real mode, and starts out matching what the game set.
+	if (m_session.gameSetsAnalogMode()) {
+		const char* label = m_session.analogModeOn() ? "Disable Analogue Mode" : "Enable Analogue Mode";
+		return { { MenuAction::ToggleAnalogMode, label, "" } };
+	}
+
+	// Any other game can't use the sticks, so this row only makes the left stick press the d-pad
+	const char* label = m_session.stickDpadOn() ? "Disable Analogue Sticks" : "Enable Analogue Sticks";
+	return { { MenuAction::ToggleStickDpad, label, "" } };
+}
+
 // 1 is Echo's own card, 2 is the imported one
 void ControlCenterOverlay::updateMemoryCardBadge() {
 	m_view.setMemoryCardNumber(m_session.cardsSwapped() ? 2 : 1);
+}
+
+
+// A game that sets the mode itself is on when Analogue Mode is. Any other game is on when its left stick is pressing the d-pad.
+void ControlCenterOverlay::updateControllerDot() {
+	const bool enabled = m_session.gameSetsAnalogMode() ? m_session.analogModeOn() : m_session.stickDpadOn();
+	m_view.setControllerDot(enabled);
 }
 
 
@@ -293,6 +320,16 @@ void ControlCenterOverlay::runMenuAction(const MenuRowInfo& row) {
 	case MenuAction::SwapMemoryCards:
 		send(Request::Type::SwapCards); // the app swaps the cards before this returns, so the number is read after it
 		updateMemoryCardBadge();
+		break;
+
+	case MenuAction::ToggleStickDpad:
+		send(Request::Type::ToggleStickDpad); // the app flips the setting before this returns, so the dot is read after it
+		updateControllerDot();
+		break;
+
+	case MenuAction::ToggleAnalogMode:
+		send(Request::Type::ToggleAnalogMode); // same here
+		updateControllerDot();
 		break;
 
 	default:

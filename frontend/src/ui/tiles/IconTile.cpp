@@ -23,6 +23,7 @@ void IconTile::releaseTexture() {
 IconTile* IconTile::setSvg(const std::string& svgPath) { m_svgPath = svgPath; return this; }
 IconTile* IconTile::setIconSize(float iconWidth, float iconHeight) { m_iconWidth = iconWidth; m_iconHeight = iconHeight; return this; }
 IconTile* IconTile::setIconColor(SDL_FColor iconColor) { m_iconColor = iconColor; return this; }
+IconTile* IconTile::setKeepOriginalColors(bool keepOriginalColors) { m_keepOriginalColors = keepOriginalColors; return this; }
 
 void IconTile::setRasterScale(float scale) {
 	m_rasterScale = scale > 0.0f ? scale : 1.0f;
@@ -88,8 +89,8 @@ void IconTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPa
 	samplerBinding.sampler = m_sampler;
 	SDL_BindGPUFragmentSamplers(renderPass, 0, &samplerBinding, 1);
 
-	struct TintUniforms { float tint[4]; float opacity; float pad[3]; };
-	TintUniforms fragUniforms{ { m_iconColor.r, m_iconColor.g, m_iconColor.b, m_iconColor.a }, drawOpacity, {} };
+	struct TintUniforms { float tint[4]; float opacity; float keepOriginalColors; float pad[2]; };
+	TintUniforms fragUniforms{ { m_iconColor.r, m_iconColor.g, m_iconColor.b, m_iconColor.a }, drawOpacity, m_keepOriginalColors ? 1.0f : 0.0f, {} };
 	SDL_PushGPUFragmentUniformData(cmdBuffer, 0, &fragUniforms, sizeof(fragUniforms));
 
 	struct TextureUniforms { float x, y, w, h, viewportW, viewportH; };

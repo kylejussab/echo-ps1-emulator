@@ -35,6 +35,18 @@ static constexpr const char* expandIconPath = "icons/playstationButton.svg";
 static constexpr SDL_FColor expandIconColor{ 1.0f, 1.0f, 1.0f, 1.0f };
 static constexpr float expandableExtraWidth = 0.0f;  // added to the width of a card that can expand, to make up for the icon. Raise it if the text gets cut off too soon.
 
+// The "you can expand this" pulse: the PS button's icon shrinks and grows a little, and a ring around it does the opposite
+static constexpr float pulseSeconds = 1.8f;            // one full cycle
+static constexpr float pulseFadeSeconds = 0.20f;       // how long the pulse takes to ease in or out
+static constexpr float expandIconPulseAmount = 0.06f;  // the icon's size changes by this much each way
+static constexpr float expandRingDiameter = 44.0f;     // the ring at rest
+static constexpr float expandRingEndDiameter = 76.0f;      // how big the ring gets before it has faded away
+static constexpr float expandRingFadeInFraction = 0.10f;   // the first part of the ripple, where the ring fades in so it doesn't pop into existence
+static constexpr float expandRingBorderWidth = 2.0f;
+static constexpr float expandRingOpacity = 0.3f;
+static constexpr SDL_FColor expandRingColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+static constexpr float twoPi = 6.28318530718f;
+
 // The expanded card: the buttons open below the text. The selected one is a white pill with dark text.
 static constexpr float expandSeconds = 0.20f;
 static constexpr float buttonRowHeight = 60.0f;      // the space each button takes
@@ -124,6 +136,8 @@ NotificationCenter::Card NotificationCenter::makeCard(Notification notification)
 		card.expandIcon->setSvg(expandIconPath)->setIconSize(iconSize, iconSize);
 		card.expandIcon->setBackgroundColor(transparentColor);
 		card.expandIcon->setIconColor(expandIconColor);
+		card.expandRing = std::make_unique<Tile>(0.0f, 0.0f, expandRingDiameter, expandRingDiameter, transparentColor);
+		card.expandRing->setCornerRadius(expandRingDiameter / 2.0f)->setBorder(expandRingBorderWidth)->setBorderColor(expandRingColor);
 	}
 
 	card.heading = std::make_unique<TextTile>(0.0f, 0.0f, m_renderer.textPipeline(), m_renderer.sampler());
@@ -256,6 +270,14 @@ void NotificationCenter::update(float deltaSeconds) {
 		const float expandStep = deltaSeconds / expandSeconds;
 		if (card.expansion < card.expandTarget) card.expansion = std::min(card.expansion + expandStep, card.expandTarget);
 		else if (card.expansion > card.expandTarget) card.expansion = std::max(card.expansion - expandStep, card.expandTarget);
+
+		// The PS button pulses while its card is showing and nothing is expanded. Otherwise the pulse eases out to rest and the clock stands still.
+		if (card.expandIcon) {
+			const bool wantsPulse = card.phase == Phase::Showing && !expandedNow;
+			const float weightStep = deltaSeconds / pulseFadeSeconds;
+			card.pulseWeight = wantsPulse ? std::min(card.pulseWeight + weightStep, 1.0f) : std::max(card.pulseWeight - weightStep, 0.0f);
+			if (card.pulseWeight > 0.0f) card.pulseTime = std::fmod(card.pulseTime + deltaSeconds, pulseSeconds);
+		}
 	}
 
 	// A card that has faded out is gone, and that frees its slot
@@ -319,7 +341,23 @@ void NotificationCenter::applyVisuals(Card& card) const {
 
 	// The PS button sits at the right edge, centered on the top of the card like the big icon is on the left, and stays there as the card opens
 	if (card.expandIcon) {
-		card.expandIcon->setPosition(cardX + card.width - horizontalPadding - iconSize, card.currentY + (cardHeight - iconSize) / 2.0f);
+		const float centerX = cardX + card.width - horizontalPadding - iconSize / 2.0f;
+		const float centerY = card.currentY + cardHeight / 2.0f;
+		const float pulse = std::sin(card.pulseTime / pulseSeconds * twoPi) * card.pulseWeight; // -1 to 1, 0 at rest
+
+		const float drawnIconSize = iconSize * (1.0f + expandIconPulseAmount * pulse);
+		card.expandIcon->setIconSize(drawnIconSize, drawnIconSize);
+		card.expandIcon->setPosition(centerX - drawnIconSize / 2.0f, centerY - drawnIconSize / 2.0f);
+
+		const float rippleProgress = card.pulseTime / pulseSeconds; // 0 to 1, then it starts over
+		const float ringReach = 1.0f - (1.0f - rippleProgress) * (1.0f - rippleProgress); // moves out quickly, then slows down
+		const float ringDiameter = expandRingDiameter + (expandRingEndDiameter - expandRingDiameter) * ringReach;
+		const float ringFade = (1.0f - rippleProgress) * std::min(rippleProgress / expandRingFadeInFraction, 1.0f);
+
+		card.expandRing->setSize(ringDiameter, ringDiameter);
+		card.expandRing->setCornerRadius(ringDiameter / 2.0f);
+		card.expandRing->setPosition(centerX - ringDiameter / 2.0f, centerY - ringDiameter / 2.0f);
+		card.expandRing->setDrawOpacity(visibility * card.pulseWeight * expandRingOpacity * ringFade);
 	}
 
 	const float subheadingTop = blockTop + headingRowHeight + headingSubheadingGap;
@@ -372,6 +410,7 @@ void NotificationCenter::draw(Renderer::Frame& frame) {
 		frame.draw(*card.background);
 		if (card.icon) frame.draw(*card.icon);
 		if (card.headingIcon) frame.draw(*card.headingIcon);
+		if (card.expandRing && card.pulseWeight > 0.0f) frame.draw(*card.expandRing);
 		if (card.expandIcon) frame.draw(*card.expandIcon);
 		if (card.subheadingIcon) frame.draw(*card.subheadingIcon);
 		frame.draw(*card.heading);
@@ -389,8 +428,13 @@ void NotificationCenter::draw(Renderer::Frame& frame) {
 
 
 bool NotificationCenter::isAnimating() const {
+	const bool expandedNow = isExpanded();
+
 	for (const Card& card : m_cards) {
 		if (card.phase != Phase::Showing || card.currentY != card.targetY || card.expansion != card.expandTarget) return true;
+
+		// A card that can expand keeps pulsing while it is showing, and needs frames until the pulse has eased out
+		if (card.expandIcon && (!expandedNow || card.pulseWeight > 0.0f)) return true;
 	}
 	return false;
 }

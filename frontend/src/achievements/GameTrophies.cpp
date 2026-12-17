@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#include <sstream>
+#include "achievements/Signature.h"
 
 namespace {
 
@@ -72,6 +74,14 @@ bool parseTrophy(const std::string& line, TrophyRecord& record) {
 	record.description = unescape(fields[6]);
 	record.rarity = fields.size() > 7 ? std::strtof(fields[7].c_str(), nullptr) : -1.0f;
 	return true;
+}
+
+constexpr char SIGNATURE_MARKER[] = "\nsignature=";
+
+
+// What a file is signed for besides its text: the account folder and the game id from its path
+std::string ownerOf(const std::filesystem::path& path) {
+	return path.parent_path().filename().string() + "/" + path.stem().string() + "\n";
 }
 
 } // namespace
@@ -157,10 +167,25 @@ bool GameTrophies::load(const std::string& filePath) {
 	std::ifstream file(filePath, std::ios::binary);
 	if (!file) return false;
 
+	std::ostringstream contents;
+	contents << file.rdbuf();
+	const std::string text = contents.str();
+
 	*this = GameTrophies();
 
+	// The last line signs everything before it. A file without a genuine signature was edited, or is from before files were signed, and counts as no file: the game's next sync makes a new one from the server.
+	const size_t signatureStart = text.rfind(SIGNATURE_MARKER);
+	if (signatureStart == std::string::npos) return false;
+
+	const std::string body = text.substr(0, signatureStart + 1);
+	std::string signatureText = text.substr(signatureStart + sizeof(SIGNATURE_MARKER) - 1);
+	while (!signatureText.empty() && (signatureText.back() == '\n' || signatureText.back() == '\r')) signatureText.pop_back();
+
+	if (signatureText != signature::hexOf(signature::of(ownerOf(std::filesystem::path(filePath)) + body))) return false;
+
+	std::istringstream lines(body);
 	std::string line;
-	while (std::getline(file, line)) {
+	while (std::getline(lines, line)) {
 		if (!line.empty() && line.back() == '\r') line.pop_back();
 
 		const size_t separator = line.find('=');
@@ -187,29 +212,38 @@ bool GameTrophies::load(const std::string& filePath) {
 }
 
 
-bool GameTrophies::save(const std::string& filePath) const {
-	const std::filesystem::path path(filePath);
-	std::error_code error;
-	std::filesystem::create_directories(path.parent_path(), error);
-
-	// Written beside the real file and then moved over it, so a crash half way through can't leave a broken file behind
-	const std::string temporaryPath = filePath + ".tmp";
-	std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
-	if (!file) return false;
-
-	file << "# Echo trophies\n";
-	file << "game.title=" << escape(m_title) << '\n';
-	file << "game.imageUrl=" << escape(m_imageUrl) << '\n';
-	file << "platinum.earned=" << m_platinumEarnedTime << '\n';
+std::string GameTrophies::serialize() const {
+	std::ostringstream text;
+	text << "# Echo trophies\n";
+	text << "game.title=" << escape(m_title) << '\n';
+	text << "game.imageUrl=" << escape(m_imageUrl) << '\n';
+	text << "platinum.earned=" << m_platinumEarnedTime << '\n';
 
 	for (const auto& entry : m_trophies) {
 		const TrophyRecord& trophy = entry.second;
 		char rarity[32];
 		std::snprintf(rarity, sizeof(rarity), "%.2f", trophy.rarity);
 
-		file << "trophy=" << trophy.id << '\t' << trophy.points << '\t' << static_cast<int>(trophy.tier) << '\t' << trophy.earnedTime << '\t'
+		text << "trophy=" << trophy.id << '\t' << trophy.points << '\t' << static_cast<int>(trophy.tier) << '\t' << trophy.earnedTime << '\t'
 			<< escape(trophy.badgeUrl) << '\t' << escape(trophy.title) << '\t' << escape(trophy.description) << '\t' << rarity << '\n';
 	}
+	return text.str();
+}
+
+
+bool GameTrophies::save(const std::string& filePath) const {
+	const std::filesystem::path path(filePath);
+	std::error_code error;
+	std::filesystem::create_directories(path.parent_path(), error);
+
+	const std::string body = serialize();
+
+	// Written beside the real file and then moved over it, so a crash half way through can't leave a broken file behind
+	const std::string temporaryPath = filePath + ".tmp";
+	std::ofstream file(temporaryPath, std::ios::binary | std::ios::trunc);
+	if (!file) return false;
+
+	file << body << "signature=" << signature::hexOf(signature::of(ownerOf(path) + body)) << '\n';
 
 	file.close();
 	if (file.fail()) return false;
@@ -217,3 +251,4 @@ bool GameTrophies::save(const std::string& filePath) const {
 	std::filesystem::rename(temporaryPath, path, error);
 	return !error;
 }
+

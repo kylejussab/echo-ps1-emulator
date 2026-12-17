@@ -37,16 +37,18 @@ public:
 			ResumeGame,  // the game that is paused behind the dashboard was picked: go back to it
 			StartGame,   // the picked game's tile has grown. Fade to black, then call finishLaunch() and start the game described below.
 			OpenTrophies, // a trophy icon was picked: show the trophy screen. From the widget, gameId is the game it was showing.
-			ReplaceGame  // a different game than the loaded one was picked (`gameId`). Nothing has changed: App decides what to do about the loaded game.
+			ReplaceGame,  // a different game than the loaded one was picked (`gameId`). Nothing has changed: App decides what to do about the loaded game.
+			OpenSettings // the settings icon was picked: open the settings menu beside `anchor`
 		};
 
 		Type type = Type::OpenOptions;
 		GameTile* tile = nullptr;               // OpenOptions
+		const Tile* anchor = nullptr;           // OpenSettings: the settings icon
 		std::string cuePath;                    // StartGame: the disc to start
 		std::string gameId;                     // StartGame: the game it belongs to. OpenTrophies: the game the trophy widget was showing (empty from the nav bar's icon).
 		std::string gameName;
 		std::vector<std::string> discCuePaths;  //            every disc of the game, in order
-		bool holdSplash = false;   // StartGame: don't fade. The tile stays up until App calls finishLaunch() (fast boot)
+		bool holdSplash = false;   // StartGame: don't fade. The tile stays up until App calls finishLaunch() (fast boot)		
 	};
 
 	Dashboard(Renderer& renderer, const GameLibrary& library, const GameSession& session);

@@ -107,6 +107,8 @@ const char* rarityIconPath(TrophyRarity rarity) {
 
 // "20/10/2026  13:45", in the player's time zone
 std::string formatEarnedTime(int64_t unixSeconds) {
+	if (unixSeconds == UNKNOWN_EARNED_TIME) return "--/--/----  --:--";
+	
 	SDL_DateTime dateTime;
 	if (!SDL_TimeToDateTime(static_cast<SDL_Time>(unixSeconds) * SDL_NS_PER_SECOND, &dateTime, true)) return std::string();
 
@@ -131,9 +133,10 @@ GameTrophyScreen::GameTrophyScreen(Renderer& renderer, const GameLibrary& librar
 GameTrophyScreen::~GameTrophyScreen() = default;
 
 
-bool GameTrophyScreen::open(const std::string& username, uint32_t retroAchievementsId, float rasterScale) {
+bool GameTrophyScreen::open(const std::string& username, uint32_t retroAchievementsId, float rasterScale, const std::vector<AchievementLiveState>& liveStates) {
 	clear();
 	m_rasterScale = rasterScale;
+	m_liveStates = liveStates;
 	m_retroAchievementsId = retroAchievementsId;
 
 	if (!readRows(username, retroAchievementsId)) return false;
@@ -153,6 +156,7 @@ void GameTrophyScreen::clear() {
 	m_builtRows = 0;
 	m_open = false;
 	m_rows.clear();
+	m_liveStates.clear();
 	m_selector.reset();
 	m_rowBackground.reset();
 	m_headerCover.reset();
@@ -224,6 +228,21 @@ bool GameTrophyScreen::readRows(const std::string& username, uint32_t retroAchie
 		row.tier = record->tier;
 		row.earnedTime = record->earnedTime;
 		row.rarity = record->rarity;
+
+		row.id = record->id;
+
+		// A locked trophy of the game that is running shows what it is doing right now
+		if (!row.earned()) {
+			for (const AchievementLiveState& live : m_liveStates) {
+				if (live.id != row.id) continue;
+
+				if (!live.measuredProgress.empty()) row.measuredPercent = live.measuredPercent;
+				if (live.primed) row.statusText = live.measuredProgress.empty() ? std::string("Challenge active") : "Challenge active | " + live.measuredProgress;
+				else row.statusText = live.measuredProgress;
+				break;
+			}
+		}
+
 		m_rows.push_back(std::move(row));
 	}
 
@@ -332,6 +351,22 @@ void GameTrophyScreen::createTiles() {
 
 		if (row.earned()) row.dateText = makeText(m_renderer, formatEarnedTime(row.earnedTime), fontRegular, detailFontSize, scale, true);
 
+		if (!row.statusText.empty()) {
+			row.statusTextTile = makeText(m_renderer, row.statusText, fontRegular, detailFontSize, scale, true);
+			row.titleText->setMaxWidth(titleMaxWidthEarned); // room beside the title for it, like the date
+		}
+
+		if (row.measuredPercent >= 0.0f) {
+			const float fraction = std::clamp(row.measuredPercent / 100.0f, 0.0f, 1.0f);
+			row.progressTrack = std::make_unique<Tile>(0.0f, 0.0f, progressWidth, barHeight, barTrackColor);
+			row.progressFill = std::make_unique<Tile>(0.0f, 0.0f, progressWidth * fraction, barHeight, white);
+			row.progressFill->setVisible(fraction > 0.0f);
+			for (Tile* bar : { row.progressTrack.get(), row.progressFill.get() }) {
+				bar->setInteractable(false);
+				bar->setClippedToContent(true);
+			}
+		}
+	
 		row.divider = std::make_unique<Tile>(0.0f, 0.0f, dividerWidth, dividerHeight, dividerColor);
 		row.divider->setInteractable(false);
 		row.divider->setClippedToContent(true);
@@ -363,6 +398,7 @@ void GameTrophyScreen::forEachRowTile(Row& row, const std::function<void(Tile&)>
 	if (row.rarityIcon) visit(*row.rarityIcon);
 	if (row.rarityText) visit(*row.rarityText);
 	if (row.dateText) visit(*row.dateText);
+	if (row.statusTextTile) visit(*row.statusTextTile);
 	visit(*row.descriptionText);
 }
 
@@ -519,6 +555,13 @@ void GameTrophyScreen::layoutRows() {
 		// Right aligned, against the divider
 		if (row.dateText) row.dateText->setPosition(listLeft + dateRight - row.dateText->getWidth(), top + dateCenterY - row.dateText->getHeight() / 2.0f);
 
+		if (row.statusTextTile) row.statusTextTile->setPosition(listLeft + dateRight - row.statusTextTile->getWidth(), top + dateCenterY - row.statusTextTile->getHeight() / 2.0f);
+		if (row.progressTrack) {
+			const float barY = top + dateCenterY + row.tierText->getHeight() / 2.0f + progressTextToBarGap;
+			row.progressTrack->setPosition(listLeft + dateRight - progressWidth, barY);
+			row.progressFill->setPosition(listLeft + dateRight - progressWidth, barY);
+		}	
+
 		row.divider->setPosition(listLeft + dividerX, top + dividerY);
 
 		// The first line sits on the date's line, so the tops line up. Both are the same size, so one line is as tall as the tier text. A locked trophy has no date, so the tier text is used for the height.
@@ -577,6 +620,12 @@ void GameTrophyScreen::draw(Renderer::Frame& frame) {
 		if (row.rarityText) frame.draw(*row.rarityText);
 		if (row.dateText) frame.draw(*row.dateText);
 
+		if (row.statusTextTile) frame.draw(*row.statusTextTile);
+		if (row.progressTrack) {
+			frame.draw(*row.progressTrack);
+			if (row.progressFill->isVisible()) frame.draw(*row.progressFill);
+		}
+
 		// One tile serves every row: it is moved and tinted for this row and drawn before the next row changes it
 		if (m_rowBackground) {
 			m_rowBackground->setPosition(listLeft + backgroundX, top);
@@ -603,6 +652,7 @@ void GameTrophyScreen::draw(Renderer::Frame& frame) {
 	}
 }
 
+
 void GameTrophyScreen::setOpacity(float opacity) {
 	forEachTile([&](Tile& tile) { trophyscreen::setTileOpacity(tile, opacity); });
 	if (m_selector) trophyscreen::setTileOpacity(*m_selector, opacity);
@@ -611,5 +661,7 @@ void GameTrophyScreen::setOpacity(float opacity) {
 	for (Row& row : m_rows) {
 		if (row.well) trophyscreen::setTileOpacity(*row.well, opacity);
 		if (row.divider) trophyscreen::setTileOpacity(*row.divider, opacity);
+		if (row.progressTrack) trophyscreen::setTileOpacity(*row.progressTrack, opacity);
+		if (row.progressFill) trophyscreen::setTileOpacity(*row.progressFill, opacity);
 	}
 }

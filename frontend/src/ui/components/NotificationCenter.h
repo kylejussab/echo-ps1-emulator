@@ -100,6 +100,7 @@ private:
 		std::unique_ptr<IconTile> subheadingIcon; // null when the notification has none
 		std::unique_ptr<TextTile> subheading;
 		std::unique_ptr<IconTile> expandIcon; // the PS button, on the right of the card the way the big icon is on the left. Only a card with buttons has one.
+		std::unique_ptr<Tile> expandRing; // a ring around the PS button that pulses the opposite way to the icon
 		std::vector<ButtonView> buttons;
 		int selectedButton = 0;
 		float width = 0.0f;
@@ -111,6 +112,8 @@ private:
 		Uint64 leaveAtNanoseconds = 0; // real time, because the app sleeps between frames and the animation time doesn't count that
 		float currentY = 0.0f;
 		float targetY = 0.0f;
+		float pulseTime = 0.0f;   // where the pulse is in its cycle, in seconds
+		float pulseWeight = 0.0f; // 0 = at rest, 1 = full pulse
 	};
 
 	Card makeCard(Notification notification) const;

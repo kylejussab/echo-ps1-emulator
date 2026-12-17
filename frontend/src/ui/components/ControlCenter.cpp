@@ -29,6 +29,10 @@ static constexpr SDL_FColor badgeFillColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 static constexpr SDL_FColor badgeBorderColor{ 1.0f, 1.0f, 1.0f, 1.0f };
 static constexpr float diagonal = 0.7071f; // cos of 45 degrees: the badge sits on the icon circle's edge, up and to the right
 
+// The dot on the Controller icon
+static constexpr float dotDiameter = 8.0f;
+static constexpr SDL_FColor dotColor{ 0.30f, 0.80f, 0.40f, 1.0f };  // green
+
 // The icon files are relative to the app's base path, like the menus' icons
 struct ItemInfo { ControlCenterItem item; const char* label; const char* icon; };
 static const ItemInfo itemInfos[] = {
@@ -57,7 +61,7 @@ void ControlCenter::createEntries(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPU
 	for (const ItemInfo& info : itemInfos) {
 		Entry entry;
 		entry.item = info.item;
-		entry.visible = (info.item != ControlCenterItem::DiscChanger && info.item != ControlCenterItem::MemoryCard);
+		entry.visible = (info.item != ControlCenterItem::DiscChanger && info.item != ControlCenterItem::MemoryCard && info.item != ControlCenterItem::Controller);
 
 		// The tile rounds itself into a circle, and draws its own white fill and ring while it is focused
 		entry.icon = std::make_unique<CircleIconTile>(0.0f, 0.0f, textPipeline, sampler);
@@ -106,6 +110,21 @@ void ControlCenter::placeCardBadge(float iconX, float iconTop) {
 }
 
 
+void ControlCenter::createControllerDot() {
+	m_controllerDot = std::make_unique<Tile>(0.0f, 0.0f, dotDiameter, dotDiameter, dotColor);
+	m_controllerDot->setCornerRadius(dotDiameter / 2.0f)->setBorder(0.0f);
+}
+
+
+// On the icon circle's edge at the top right, the same spot as the memory card's badge
+void ControlCenter::placeControllerDot(float iconX, float iconTop) {
+	if (!m_controllerDot) return;
+
+	const float radius = iconDiameter / 2.0f;
+	m_controllerDot->setPosition(iconX + radius + radius * diagonal - dotDiameter / 2.0f, iconTop + radius - radius * diagonal - dotDiameter / 2.0f);
+}
+
+
 void ControlCenter::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler) {
 	if (!m_bar) {
 		m_bar = std::make_unique<GradientTile>(0.0f, Renderer::designHeight - barHeight, Renderer::designWidth, barHeight, textPipeline, sampler);
@@ -115,6 +134,8 @@ void ControlCenter::build(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* upload
 
 	if (m_entries.empty()) createEntries(textPipeline, sampler);
 	if (!m_cardBadge) createCardBadge(textPipeline, sampler);
+	if (!m_controllerDot) createControllerDot();
+
 
 	for (Entry& entry : m_entries) {
 		entry.icon->setRasterScale(m_rasterScale);
@@ -140,6 +161,7 @@ void ControlCenter::release() {
 	m_bar.reset();
 	m_switcherArt.reset();
 	m_cardBadge.reset();
+	m_controllerDot.reset();
 	for (std::unique_ptr<TextTile>& number : m_cardNumbers) number.reset();
 }
 
@@ -160,6 +182,7 @@ void ControlCenter::layout() {
 		entry.icon->setPosition(x, iconTop);
 		if (m_switcherArt && entry.item == ControlCenterItem::Switcher) m_switcherArt->setPosition(x, iconTop);
 		if (entry.item == ControlCenterItem::MemoryCard) placeCardBadge(x, iconTop);
+		if (entry.item == ControlCenterItem::Controller) placeControllerDot(x, iconTop);
 
 		const float centerX = x + iconDiameter / 2.0f;
 		entry.label->setPosition(centerX - entry.label->getWidth() / 2.0f, iconTop - labelGap - entry.label->getHeight());
@@ -211,9 +234,9 @@ float ControlCenter::selectedLabelTop() const {
 }
 
 
-void ControlCenter::setDiscChangerVisible(bool visible) {
+void ControlCenter::setItemVisible(ControlCenterItem item, bool visible) {
 	for (Entry& entry : m_entries) {
-		if (entry.item == ControlCenterItem::DiscChanger) entry.visible = visible;
+		if (entry.item == item) entry.visible = visible;
 	}
 
 	if (!m_entries.empty() && !m_entries[m_selected].visible) m_selected = firstVisibleIndex();
@@ -221,13 +244,18 @@ void ControlCenter::setDiscChangerVisible(bool visible) {
 }
 
 
-void ControlCenter::setMemoryCardVisible(bool visible) {
-	for (Entry& entry : m_entries) {
-		if (entry.item == ControlCenterItem::MemoryCard) entry.visible = visible;
-	}
+void ControlCenter::setDiscChangerVisible(bool visible) {
+	setItemVisible(ControlCenterItem::DiscChanger, visible);
+}
 
-	if (!m_entries.empty() && !m_entries[m_selected].visible) m_selected = firstVisibleIndex();
-	layout();
+
+void ControlCenter::setMemoryCardVisible(bool visible) {
+	setItemVisible(ControlCenterItem::MemoryCard, visible);
+}
+
+
+void ControlCenter::setControllerVisible(bool visible) {
+	setItemVisible(ControlCenterItem::Controller, visible);
 }
 
 
@@ -322,6 +350,8 @@ void ControlCenter::applyVisuals() {
 		for (int index = 0; index < 2; ++index) m_cardNumbers[index]->setOpacity(index == m_cardNumber - 1 ? shown : 0.0f);
 	}
 
+	if (m_controllerDot) m_controllerDot->setDrawOpacity(shown);
+
 	for (Entry& entry : m_entries) {
 		entry.icon->setRingOnly(m_switcherArt && entry.item == ControlCenterItem::Switcher);
 		entry.icon->setDrawOpacity(shown); // the tile draws its fill and ring too, so this fades all of it
@@ -362,6 +392,7 @@ void ControlCenter::draw(Renderer::Frame& frame) {
 			frame.draw(*m_cardBadge);
 			frame.draw(*m_cardNumbers[m_cardNumber - 1]);
 		}
+		if (m_controllerDot && m_controllerDotOn && entry.item == ControlCenterItem::Controller) frame.draw(*m_controllerDot);
 		frame.draw(*entry.label);
 	}
 }

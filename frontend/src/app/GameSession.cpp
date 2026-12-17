@@ -207,6 +207,34 @@ bool GameSession::muteCardNotice() {
 }
 
 
+bool GameSession::gameSetsAnalogMode() const {
+	return m_console && m_console->getController(0).hasGameSetMode();
+}
+
+
+bool GameSession::analogModeOn() const {
+	return m_console && m_console->getController(0).isAnalogMode();
+}
+
+
+bool GameSession::toggleAnalogMode() {
+	return m_console && m_console->getController(0).toggleAnalogMode();
+}
+
+
+bool GameSession::stickDpadOn() const {
+	return m_console && m_console->getController(0).getSticksActAsDpad();
+}
+
+
+void GameSession::toggleStickDpad() {
+	if (!m_console) return;
+
+	DualShock& pad = m_console->getController(0);
+	pad.setSticksActAsDpad(!pad.getSticksActAsDpad());
+}
+
+
 void GameSession::checkImportedCardIsRead() {
 	if (m_importedCardCheckDone || !m_importedCardHasSaves) return;
 
