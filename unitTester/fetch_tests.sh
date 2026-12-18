@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Downloads the third-party test programs into ps1-unit-tester/public-tests/ (they are not stored in the repo).
+# Downloads the third-party test programs into unitTester/public-tests/ (they are not stored in the repo).
 #
-#   ./ps1-unit-tester/fetch_tests.sh
+#   ./unitTester/fetch_tests.sh
 #
 # Fetches:  public-tests/jaczekanski/   JaCzekanski/ps1-tests, release build-158 (MIT licence)
 #           public-tests/amidog/        amidog's psxtest_cpu and psxtest_gte

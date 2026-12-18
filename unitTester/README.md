@@ -6,20 +6,20 @@ baseline of expected results, so a run tells you what got worse instead of re-li
 Run everything, from the project root:
 
 ```
-python3 ps1-unit-tester/run_tests.py
+python3 unitTester/run_tests.py
 ```
 
 It rebuilds `echo-headless` (the emulator core without a window), runs every test in `tiers.txt` in parallel, and prints only what needs attention.
 The exit code is 0 when nothing got worse and 1 otherwise.
 
 ```
-python3 ps1-unit-tester/run_tests.py gte          # only tests with "gte" in their path
-python3 ps1-unit-tester/run_tests.py 3            # only tier 3
-python3 ps1-unit-tester/run_tests.py exotic       # only the exotic tier (tiers can be picked by number or by name)
-python3 ps1-unit-tester/run_tests.py -v           # also list passing, known-failing and informational tests
-python3 ps1-unit-tester/run_tests.py --no-build   # don't rebuild first
-python3 ps1-unit-tester/run_tests.py --no-exotic  # leave out the exotic tier
-python3 ps1-unit-tester/run_tests.py -j 4         # 4 tests at a time
+python3 unitTester/run_tests.py gte          # only tests with "gte" in their path
+python3 unitTester/run_tests.py 3            # only tier 3
+python3 unitTester/run_tests.py exotic       # only the exotic tier (tiers can be picked by number or by name)
+python3 unitTester/run_tests.py -v           # also list passing, known-failing and informational tests
+python3 unitTester/run_tests.py --no-build   # don't rebuild first
+python3 unitTester/run_tests.py --no-exotic  # leave out the exotic tier
+python3 unitTester/run_tests.py -j 4         # 4 tests at a time
 ```
 
 Everything for each test lands in `results/<test>/`: `tty.txt` (what the test printed), `vram.png`, `stdout.txt` (the emulator's own
@@ -44,8 +44,8 @@ Once `baseline.txt` exists, a run reports only changes against it:
 Known failures are hidden unless you use `-v`.
 
 ```
-python3 ps1-unit-tester/run_tests.py --update-baseline   # accept the current results
-python3 ps1-unit-tester/run_tests.py --strict            # ignore the baseline: every failure counts, like a run without one
+python3 unitTester/run_tests.py --update-baseline   # accept the current results
+python3 unitTester/run_tests.py --strict            # ignore the baseline: every failure counts, like a run without one
 ```
 
 `--update-baseline` records improvements, new tests and changed output, but **refuses to record a regression** (it lists them and exits 1);
@@ -60,10 +60,10 @@ It is only useful if the emulator is deterministic: if a test's output changes b
 A normal run hides known failures. To work on them:
 
 ```
-python3 ps1-unit-tester/run_tests.py --strict            # every failure with its details, ignoring the baseline
-python3 ps1-unit-tester/run_tests.py --strict 3          # the same, only tier 3
-python3 ps1-unit-tester/run_tests.py --strict triangle   # the same, only tests with "triangle" in their path
-python3 ps1-unit-tester/run_tests.py -v                  # one line per known failure (verdict and size), no details
+python3 unitTester/run_tests.py --strict            # every failure with its details, ignoring the baseline
+python3 unitTester/run_tests.py --strict 3          # the same, only tier 3
+python3 unitTester/run_tests.py --strict triangle   # the same, only tests with "triangle" in their path
+python3 unitTester/run_tests.py -v                  # one line per known failure (verdict and size), no details
 ```
 
 `results/summary.txt` is written on every run, normal or strict, and lists all tests with their verdict, summary and details, so you can read
@@ -74,10 +74,10 @@ it after a plain run without running anything again. The per-test files (`tty.tx
 The test programs are not stored in the repo (about 28 MB, and not all of them are ours to redistribute). Neither is a retail BIOS. Without `--bios`, the runner uses the emulator's built-in OpenBIOS.
 
 1. Optional: to test against a retail BIOS instead of the built-in OpenBIOS, pass `--bios <file>` to `run_tests.py`. Use `--baseline <file>` with it, so its results don't overwrite the OpenBIOS baseline.
-2. Download the Jaczekanski and Amidog tests into `ps1-unit-tester/public-tests/`:
+2. Download the Jaczekanski and Amidog tests into `unitTester/public-tests/`:
 
 ```
-./ps1-unit-tester/fetch_tests.sh
+./unitTester/fetch_tests.sh
 ```
 
 3. The pcsx-redux tests have no prebuilt binaries, so build them from the nugget repo (exact commits and toolchain are in `PROVENANCE.md`: `make PREFIX=mipsel-linux-gnu FORMAT=elf32-tradlittlemips`) and put each `.ps-exe` at the path `tiers.txt` lists, for example `public-tests/pcsx-redux/basic/basic.ps-exe`.
@@ -125,4 +125,4 @@ Tiers 1 to 6 are ordered by dependency: a later tier builds on the earlier ones,
 (`start select up down left right cross circle square triangle l1 r1 l2 r2 l3 r3`). It needs SDL 2.0.14 or newer.
 
 Tests that need a human (interactive, audio-only) or are specific to other emulators are not in the manifest; run one by hand with
-`build/echo-headless --exe ps1-unit-tester/public-tests/<path> --tty-log out.txt --vram-png out.png` (add `--bios <file>` to use a retail BIOS).
+`build/echo-headless --exe unitTester/public-tests/<path> --tty-log out.txt --vram-png out.png` (add `--bios <file>` to use a retail BIOS).

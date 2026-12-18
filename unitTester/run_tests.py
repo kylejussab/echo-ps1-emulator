@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Runs the PS1 test suite against your emulator core and tells you which tests failed.
 
-	python3 ps1-unit-tester/run_tests.py            # build the runner, run everything
-	python3 ps1-unit-tester/run_tests.py gte        # only tests with "gte" in their path
-	python3 ps1-unit-tester/run_tests.py 3          # only tier 3
-	python3 ps1-unit-tester/run_tests.py -v         # also list passing, known-failing and informational tests
-	python3 ps1-unit-tester/run_tests.py exotic     # only the tier named exotic (tier names and path fragments both work)
+	python3 unitTester/run_tests.py            # build the runner, run everything
+	python3 unitTester/run_tests.py gte        # only tests with "gte" in their path
+	python3 unitTester/run_tests.py 3          # only tier 3
+	python3 unitTester/run_tests.py -v         # also list passing, known-failing and informational tests
+	python3 unitTester/run_tests.py exotic     # only the tier named exotic (tier names and path fragments both work)
 
 Once baseline.txt exists, only changes against it are reported (see "Baseline" below); --strict ignores it.
 
@@ -16,7 +16,7 @@ test), then judges the result against what the test prints and the real-hardware
 	log    the test's printed output must match the real-hardware psx.log
 	vram   VRAM at the end must match the reference vram.png
 Tests marked `timing` or `info` in tiers.txt are run but not graded, because their numbers are hardware measurements.
-Everything for every test lands in ps1-unit-tester/results/<test>/ (tty.txt, vram.png, stdout.txt, log.diff, vram-diff.png).
+Everything for every test lands in unitTester/results/<test>/ (tty.txt, vram.png, stdout.txt, log.diff, vram-diff.png).
 
 Baseline: baseline.txt records the verdict every test had the last time you accepted the results, and for failing tests how
 wrong it was (pixels, differing lines, failed checks). A run then reports only what changed: REGRESSION (a pass that now fails, or
@@ -847,7 +847,7 @@ def main():
 	parser.add_argument("--quiet-frames", type=int, default=240, help="stop a test this many frames after its last output")
 	parser.add_argument("--no-echo-tests", action="store_true", help="skip the standalone component tests in echo-tests/")
 	parser.add_argument("--no-exotic", action="store_true", help="skip the exotic tier (hardware-characterisation tests)")
-	parser.add_argument("--baseline", default=os.path.join(SUITE_DIRECTORY, "baseline.txt"), help="expected results (default: ps1-unit-tester/baseline.txt)")
+	parser.add_argument("--baseline", default=os.path.join(SUITE_DIRECTORY, "baseline.txt"), help="expected results (default: unitTester/baseline.txt)")
 	parser.add_argument("--update-baseline", action="store_true", help="record the current results as the new baseline (regressions are not recorded unless --force)")
 	parser.add_argument("--force", action="store_true", help="with --update-baseline: record regressions too")
 	parser.add_argument("--strict", action="store_true", help="ignore the baseline: every failure counts and sets the exit code")
@@ -875,7 +875,7 @@ def main():
 		print("No tests match %s" % options.filters)
 		return 2
 	if entries and not os.path.isdir(os.path.join(SUITE_DIRECTORY, "public-tests")):
-		print("ps1-unit-tester/public-tests/ not found. Run ps1-unit-tester/fetch_tests.sh first (see 'Getting the tests' in ps1-unit-tester/README.md).")
+		print("unitTester/public-tests/ not found. Run unitTester/fetch_tests.sh first (see 'Getting the tests' in unitTester/README.md).")
 		return 2
 
 	if not prepare_generated_discs(entries):

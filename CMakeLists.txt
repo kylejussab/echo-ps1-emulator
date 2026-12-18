@@ -83,14 +83,14 @@ embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/core/openbios/OPENBIOS-LICENSE
 target_include_directories(echo_core PUBLIC emulator)
 target_link_libraries(echo_core PUBLIC SDL3::SDL3 chdr-static)
 
-# Windowless runner used by ps1-unit-tester/run_tests.py
-add_executable(echo-headless ps1-unit-tester/runner/echo_headless.cpp)
+# Windowless runner used by unitTester/run_tests.py
+add_executable(echo-headless unitTester/runner/echo_headless.cpp)
 target_link_libraries(echo-headless PRIVATE echo_core)
 
-# Component tests: every ps1-unit-tester/echo-tests/*.cpp becomes its own executable (echo-test-<name>) linked against echo_core.
+# Component tests: every unitTester/echo-tests/*.cpp becomes its own executable (echo-test-<name>) linked against echo_core.
 # They are not part of the normal build; run_tests.py builds them through the `echo-tests` target and runs them.
 # Adding a test is just adding a .cpp file there (CMake notices on the next build).
-file(GLOB ECHO_UNIT_TEST_SOURCES CONFIGURE_DEPENDS ps1-unit-tester/echo-tests/*.cpp)
+file(GLOB ECHO_UNIT_TEST_SOURCES CONFIGURE_DEPENDS unitTester/echo-tests/*.cpp)
 set(ECHO_UNIT_TEST_TARGETS)
 foreach(unitTestSource ${ECHO_UNIT_TEST_SOURCES})
     get_filename_component(unitTestName ${unitTestSource} NAME_WE)

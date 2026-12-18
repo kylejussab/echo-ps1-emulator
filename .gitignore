@@ -25,9 +25,9 @@ games/
 .DS_Store
 
 # PS1 test suite: third-party test programs and generated output
-ps1-unit-tester/public-tests/
-ps1-unit-tester/results/
-ps1-unit-tester/generated/
+unitTester/public-tests/
+unitTester/results/
+unitTester/generated/
 
 # Boot sequence
 frontend/data/boot/*.mpg
