@@ -3,8 +3,6 @@
 # Standard, build type, and CMAKE_PREFIX_PATH are inherited from the root.
 
 find_package(SDL3 REQUIRED CONFIG)
-find_package(SDL3_ttf REQUIRED CONFIG)
-find_package(SDL3_image REQUIRED)
 
 find_package(CURL REQUIRED)
 
@@ -46,6 +44,7 @@ add_executable(Echo
 
     src/gfx/GameView.cpp
     src/gfx/GPUTexture.cpp
+    src/gfx/PicturePreview.cpp
     src/gfx/Renderer.cpp
 
     src/input/ControllerInput.cpp
@@ -60,6 +59,7 @@ add_executable(Echo
     src/ui/components/AmbientBackground.cpp
     src/ui/components/ControlCenter.cpp
     src/ui/components/GameBackground.cpp
+    src/ui/components/FrameRateHud.cpp
     src/ui/components/NavBar.cpp
     src/ui/components/NotificationCenter.cpp
     src/ui/components/ScreenFade.cpp
@@ -72,6 +72,7 @@ add_executable(Echo
     src/ui/screens/CrashScreen.cpp
     src/ui/screens/EmptyState.cpp
     src/ui/screens/GameTrophyScreen.cpp
+    src/ui/screens/PictureScreen.cpp
     src/ui/screens/SignInScreen.cpp
     src/ui/screens/TrophyScreen.cpp
     
@@ -104,6 +105,5 @@ if(WIN32)
     target_link_libraries(Echo PRIVATE ws2_32)
 endif()
 
-# Copy runtime assets and the emulator BIOS to the build directory next to the executable
+# Copy runtime assets to the build directory next to the executable
 file(COPY data fonts icons shaders web DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-file(COPY ${CMAKE_SOURCE_DIR}/assets/SCPH1001.BIN DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/assets)

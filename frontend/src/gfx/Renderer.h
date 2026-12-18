@@ -6,6 +6,7 @@
 class Tile;
 class GameView;
 class BootIntro;
+class PicturePreview;
 
 // Owns the window, the GPU device and everything created from it (pipelines, sampler),
 // and wraps the start and end of each frame.
@@ -29,6 +30,9 @@ public:
 
 			
 			void draw(BootIntro& intro);
+
+			// Draws the picture screen's test card in a rectangle in design units
+			void draw(PicturePreview& preview, float x, float y, float width, float height);
 
 			// Draws the tile across the whole window instead of the 16:9 area, so it can cover the bars. Its position and size are in design units
 			// from the window's top left corner (not the 16:9 area's); the window's size in those units is Renderer::windowSizeInDesignUnits().

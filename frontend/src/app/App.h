@@ -38,7 +38,9 @@
 #include "ui/components/AchievementsHud.h"
 #include "app/SettingsMenu.h"
 #include "app/SignInServer.h"
-#include  "ui/screens/SignInScreen.h"
+#include "ui/screens/SignInScreen.h"
+#include "ui/components/FrameRateHud.h"
+#include "ui/screens/PictureScreen.h"
 
 
 class App {
@@ -64,7 +66,8 @@ private:
         Boot, // A custom screen to show on startup
         Trophies, // The list of every game's trophies. A game may be loaded behind it, paused, like behind the dashboard.
         GameTrophies, // One game's trophies, opened from that list. The list stays loaded behind it.
-        SignIn
+        SignIn,
+        Picture
     };
 
     // SDL and SDL_ttf. Keep this the first member: members are destroyed in reverse order, so it goes last, after everything that uses SDL.
@@ -142,6 +145,7 @@ private:
     GameSession m_session{ m_saveStore }; // the loaded game: the console, its audio, its memory card and its play time. Not loaded until a game is started.
     Achievements m_achievements;
     AchievementsHud m_achievementsHud{ m_renderer, m_achievements };
+    FrameRateHud m_frameRateHud{ m_renderer };
 
     // The dashboard: the tabs, the games, the widgets and the background, with what the controller does there and the launch animation.
     // It never starts or stops a game; what it needs the app to do (open the options menu, go back to the paused game, start a game)
@@ -279,6 +283,13 @@ private:
 	void stepSignIn(float deltaSeconds);
 	bool pollSignIn();   // true when what the phone sent changed the screen
 	void signOut();
+
+    
+    PictureScreen m_pictureScreen{ m_renderer };
+    void openPictureScreen();
+    void showPictureScreen();
+    void leavePictureScreen();
+    void stepPicture(float deltaSeconds);
 
 	// Work that finishes by itself (a server answer, a sync) sets this, so run() draws a frame for it
 	const char* m_backgroundChange = nullptr;

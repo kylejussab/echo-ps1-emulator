@@ -35,6 +35,10 @@ public:
     bool loadBIOS(const std::string& filepath);
 
 
+    /// @return True when the built-in OpenBIOS is in use because no usable BIOS file was found.
+    bool isUsingBuiltInBIOS() const { return usingBuiltInBIOS; }
+
+
     /// @brief Copies raw bytes straight into main RAM (used by the PS-EXE sideloader).
     /// @param address The physical memory address to start writing to.
     /// @param data Pointer to the raw byte buffer.
@@ -142,6 +146,11 @@ private:
     std::vector<uint8_t> ram;
     std::vector<uint8_t> bios;
     uint8_t scratchpad[1024] = {0};
+
+    bool usingBuiltInBIOS = false;
+
+    /// @brief Reads the region letter out of the loaded BIOS image and tells the CD-ROM drive.
+    void detectConsoleRegion();
 
     // Interupts & Timers
     uint32_t interruptStatus = 0;

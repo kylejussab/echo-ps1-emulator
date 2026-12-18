@@ -20,7 +20,7 @@ bool GameSession::start(const std::string& cuePath, const std::string& gameId, c
 	if (!basePath) return false;
 
 	// The BIOS is copied next to the executable by CMake, so this works from any working directory
-	const std::string biosPath = std::string(basePath) + "assets/SCPH1001.BIN";
+	const std::string biosPath = std::string(basePath) + "bios/BIOS.BIN";
 
 	std::unique_ptr<PlayStation> console = std::make_unique<PlayStation>(enhancements);
 	if (!console->powerOn(biosPath, cuePath)) {
@@ -53,6 +53,8 @@ bool GameSession::start(const std::string& cuePath, const std::string& gameId, c
 
 	// No sound is not fatal, the game just runs without it
 	m_audio.open();
+
+	m_emulatorFrameRate.reset();
 
 	m_console = std::move(console);
 
@@ -97,6 +99,7 @@ void GameSession::pause() {
 
 
 void GameSession::resume() {
+	m_emulatorFrameRate.reset();
 	m_audio.resume();
 }
 

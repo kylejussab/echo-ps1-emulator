@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <ctime>
 #include <utility>
+#include "app/EnhancementPreferences.h"
 #include "app/SettingKeys.h"
+#include "app/PicturePreferences.h"
 
 namespace {
 
@@ -104,6 +106,7 @@ void SettingsMenu::refresh() {
 
 	// Stay on the same row, so a row that changed its text doesn't send the cursor back to the top
 	m_subMenu->setRows(rowsFor(m_category), true);
+	m_subMenu->openBeside(*m_menu, m_menu->selectedRowTop()); // the number of rows can change (Enhanced adds some), so it is placed again to stay on the screen
 	buildSubMenu();
 }
 
@@ -153,6 +156,9 @@ void SettingsMenu::navigateMenu(NavInput nav) {
 
 std::vector<SettingsRowInfo> SettingsMenu::rowsFor(MenuAction category) const {
 	switch (category) {
+	case MenuAction::SettingsVideo:
+		return videoRows();
+
 	case MenuAction::SettingsRetroAchievements:
 		return retroAchievementsRows();
 
@@ -163,12 +169,62 @@ std::vector<SettingsRowInfo> SettingsMenu::rowsFor(MenuAction category) const {
 
 
 SettingsRowInfo SettingsMenu::toggleRow(const char* key, const char* label) const {
+	return toggleRow(key, label, setting::enabled(m_prefs, key));
+}
+
+
+SettingsRowInfo SettingsMenu::toggleRow(const char* key, const char* label, bool on) const {
 	SettingsRowInfo row;
 	row.id = key;
 	row.type = SettingsRowType::Toggle;
 	row.label = label;
-	row.on = setting::enabled(m_prefs, key);
+	row.on = on;
 	return row;
+}
+
+
+// Graphics mode picks the profile. The rows under it only exist in Enhanced: Original is fixed, so there is nothing to change.
+std::vector<SettingsRowInfo> SettingsMenu::videoRows() const {
+	std::vector<SettingsRowInfo> rows;
+	const bool enhanced = enhancementPrefs::graphicsMode(m_prefs) == GraphicsMode::Enhanced;
+
+	SettingsRowInfo mode;
+	mode.id = setting::videoGraphicsMode;
+	mode.type = SettingsRowType::Toggle; // two choices, so Select flips it
+	mode.label = "Graphics mode";
+	mode.offText = "Original";
+	mode.onText = "Enhanced";
+	mode.on = enhanced;
+	rows.push_back(std::move(mode));
+
+
+	if (enhanced) {
+		// 1x up to what the renderer can do
+		SettingsRowInfo resolution;
+		resolution.id = setting::videoResolutionScale;
+		resolution.type = SettingsRowType::Cycle;
+		resolution.label = "Internal resolution";
+		for (uint32_t scale = 1; scale <= EnhancementSettings::maximumInternalResolutionScale; ++scale) {
+			resolution.options.push_back(std::to_string(scale) + "x");
+		}
+		resolution.option = static_cast<int>(enhancementPrefs::enhancedScale(m_prefs)) - 1;
+		rows.push_back(std::move(resolution));
+
+		SettingsRowInfo geometry = toggleRow(setting::videoPgxp, "Geometry correction", enhancementPrefs::enhancedPgxp(m_prefs));
+		geometry.detail = "PGXP";
+		rows.push_back(std::move(geometry));
+
+		rows.push_back(toggleRow(setting::fastBoot, "Fast boot", enhancementPrefs::enhancedFastBoot(m_prefs)));
+	}
+
+	SettingsRowInfo picture;
+	picture.id = setting::videoAdjustPicture;
+	picture.label = "Adjust picture";
+	picture.value = picturePrefs::load(m_prefs).isDefault() ? "Default" : "Customized";
+	rows.push_back(std::move(picture));
+
+	rows.push_back(toggleRow(setting::videoShowFrameRate, "Show frame rate", setting::showFrameRate(m_prefs)));
+	return rows;
 }
 
 
@@ -274,8 +330,14 @@ void SettingsMenu::navigateSubMenu(NavInput nav) {
 
 	case NavInput::Left:
 	case NavInput::Right: {
+		// On a cycle (and later a slider) Left and Right change its value instead, and only Back closes
+		const SettingsRowInfo* selected = m_subMenu->selectedRow();
+		if (selected && selected->type == SettingsRowType::Cycle) {
+			cycleSelectedRow(nav == NavInput::Right ? 1 : -1);
+			break;
+		}
+
 		// Pushing towards the category list closes the settings: Left when they are on the right, Right when they are on the left.
-		// (Once a cycle or a slider is the selected row, Left and Right change its value instead, and only Back closes.)
 		const bool towardsCategoryList = (nav == NavInput::Left) != m_subMenu->opensLeftOfAnchor();
 		if (towardsCategoryList) closeSubMenu();
 		break;
@@ -304,10 +366,31 @@ void SettingsMenu::activateSubMenuRow() {
 	const SettingsRowType type = row->type;
 	const bool on = row->on;
 
+	if (type == SettingsRowType::Cycle) {
+		cycleSelectedRow(1);
+		return;
+	}
+
+	if (id == setting::videoGraphicsMode) {
+		enhancementPrefs::setGraphicsMode(m_prefs, on ? GraphicsMode::Original : GraphicsMode::Enhanced);
+		m_prefs.save();
+		refresh();
+		send({ Request::Type::EnhancementsChanged });
+		return;
+	}
+
 	if (type == SettingsRowType::Toggle) {
 		m_prefs.setBool(id, !on);
 		m_prefs.save();
 		refresh();
+		if (m_category == MenuAction::SettingsVideo) {
+			send({ id == setting::videoShowFrameRate ? Request::Type::FrameRateChanged : Request::Type::EnhancementsChanged });
+		}
+		return;
+	}
+
+	if (id == setting::videoAdjustPicture) {
+		send({ Request::Type::OpenPictureScreen });
 		return;
 	}
 
@@ -330,6 +413,29 @@ void SettingsMenu::activateSubMenuRow() {
 			send({ Request::Type::SignOut });
 		}
 	}
+}
+
+
+// The next (step 1) or previous (step -1) option of the selected cycle. It wraps, so Right on the last option goes to the first.
+void SettingsMenu::cycleSelectedRow(int step) {
+	const SettingsRowInfo* row = m_subMenu->selectedRow();
+	if (!row || row->type != SettingsRowType::Cycle || row->options.empty()) return;
+
+	const int count = static_cast<int>(row->options.size());
+	const int next = ((row->option + step) % count + count) % count;
+
+	// The rows are made again when the change is saved, so the id is copied first
+	applyCycle(std::string(row->id), next);
+}
+
+
+void SettingsMenu::applyCycle(const std::string& id, int option) {
+	if (id != setting::videoResolutionScale) return;
+	enhancementPrefs::setEnhancedScale(m_prefs, static_cast<uint32_t>(option) + 1); // the options are 1x, 2x, ...
+
+	m_prefs.save();
+	refresh();
+	send({ Request::Type::EnhancementsChanged });
 }
 
 

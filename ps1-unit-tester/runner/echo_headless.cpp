@@ -10,7 +10,7 @@
 // Some tests are menus that wait for a button. --press plugs a virtual controller into the emulator (through SDL, exactly like a real
 // pad would be) and presses buttons at chosen frames.
 //
-// usage: echo-headless --bios <bios> --exe <program> [--frames N] [--quiet-exit N] [--tty-log file] [--vram-png file]
+// usage: echo-headless --exe <program> [--bios <bios>] [--frames N] [--quiet-exit N] [--tty-log file] [--vram-png file]
 //                      [--press <button>@<frame>[+<heldFrames>] ...]
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -383,7 +383,7 @@ void applyScriptedPress(SDL_Joystick* virtualPad, ScriptedPress& press, bool dow
 }
 
 void printUsage() {
-	std::cout << "usage: echo-headless --bios <bios> --exe <program> [options]\n"
+	std::cout << "usage: echo-headless --exe <program> [--bios <bios>] [options]\n"
 	          << "  --frames <n>       stop after n frames (default 3000)\n"
 	          << "  --quiet-exit <n>   stop n frames after the test's last TTY character (0 = off)\n"
 	          << "  --tty-log <file>   write the test's TTY output here\n"
@@ -434,7 +434,7 @@ int main(int argumentCount, char* arguments[]) {
 		}
 		else { printUsage(); return 2; }
 	}
-	if (biosPath.empty() || exePath.empty()) { printUsage(); return 2; }
+	if (exePath.empty()) { printUsage(); return 2; }
 
 	ExeImage exeImage;
 	if (!loadExe(exePath, exeImage)) return 1;

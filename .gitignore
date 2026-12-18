@@ -15,9 +15,6 @@ cmake_install.cmake
 *.out
 *.app
 
-# PS1 Binaries
-assets/*.BIN
-
 # PS1 ROMS
 games/
 

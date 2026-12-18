@@ -18,11 +18,9 @@
 #include <filesystem>
 #include "ui/screens/TrophyScreenCommon.h"
 #include "ui/tiles/TextTile.h"
-
-
-//DEBUG
-#include <cstdio>
-//DEBUG
+#include "app/EnhancementPreferences.h"
+#include "app/PicturePreferences.h"
+#include "app/Release.h"
 
 using namespace layout;
 namespace fs = std::filesystem;
@@ -190,10 +188,12 @@ App::~App() {
 	m_gameTrophyScreen.clear();
 	m_trophyScreen.clear();
 	m_signInScreen.clear();
+	m_pictureScreen.clear();
 	m_optionsMenu.release();
 	m_settingsMenu.release();
 	m_controlCenter.release();
 	m_achievementsHud.release();
+	m_frameRateHud.release();
 	m_notifications.release();
 	TextTile::clearFontCache();
 
@@ -217,7 +217,7 @@ bool App::initialize() {
 		});
 	}
 
-	if (!m_renderer.initialize("Echo", 1280, 720)) return false;
+	if (!m_renderer.initialize(release::displayName, 1280, 720)) return false;
 
 	if (!m_gameView.build()) {
 		std::cout << "Could not create the game view: " << SDL_GetError() << std::endl;
@@ -229,11 +229,8 @@ bool App::initialize() {
 	}
 
 	m_prefs.load();
-	// temporary: read these from m_prefs once the dashboard has toggles
-	m_enhancements.internalResolutionScale = 3;
-	m_enhancements.fastBoot = true;
-	m_enhancements.subpixelGeometry = true;
-	m_enhancements.perspectiveCorrectTextures = true;
+	m_enhancements = enhancementPrefs::load(m_prefs);
+	m_gameView.setPicture(picturePrefs::load(m_prefs));
 
 	const std::string savedUsername = m_prefs.getString(setting::raUsername);
 	const std::string savedToken = m_prefs.getString(setting::raToken);
@@ -326,6 +323,7 @@ void App::run() {
 		else if (m_screen == Screen::Boot) stepBoot(deltaSeconds, elapsedSeconds);
 		else if (m_screen == Screen::Crash) stepCrash(deltaSeconds);
 		else if (m_screen == Screen::SignIn) stepSignIn(deltaSeconds);
+		else if (m_screen == Screen::Picture) stepPicture(deltaSeconds);
 		else if (onTrophyScreen()) stepTrophies(deltaSeconds);
 		else stepDashboard(deltaSeconds);
 
@@ -390,12 +388,14 @@ float App::nextWakeSeconds() const {
 	}
 
 	// Drawn over the dashboard, and over a game with the control center open
-	if (m_screen == Screen::Dashboard || m_screen == Screen::Game || onTrophyScreen() || m_screen == Screen::SignIn) wake = std::min(wake, m_notifications.secondsUntilWake());
+	if (m_screen == Screen::Dashboard || m_screen == Screen::Game || onTrophyScreen() || m_screen == Screen::SignIn || m_screen == Screen::Picture) wake = std::min(wake, m_notifications.secondsUntilWake());
 
 	if (m_screen == Screen::SignIn) {
 		wake = std::min(wake, m_signInScreen.secondsUntilWake());
 		wake = std::min(wake, m_dashboard.ambientSecondsUntilWake());
 	}
+
+	if (m_screen == Screen::Picture) wake = std::min(wake, m_dashboard.ambientSecondsUntilWake());
 
 	if (onTrophyScreen()) wake = std::min(wake, m_dashboard.ambientSecondsUntilWake());
 
@@ -429,20 +429,15 @@ const char* App::animatingComponent() const {
 
 	if (m_screen == Screen::SignIn) return m_signInScreen.isAnimating() ? "sign in screen" : nullptr;
 
+	if (m_screen == Screen::Picture) return nullptr;
+
 	// The dashboard
 	return m_dashboard.animatingComponent();
 }
 
 
 void App::frameDrawn() {
-	//m_displayFrameRate.tick();
-
-	//DEBUG
-	if (m_displayFrameRate.tick() && m_screen == Screen::Game) {
-		std::printf("Echo: emulator %.2f fps (console %.2f), displayed %.2f fps\n", m_session.emulatorFramesPerSecond(), m_session.consoleFramesPerSecond(), m_displayFrameRate.ticksPerSecond());
-	}
-	//DEBUG
-
+	m_displayFrameRate.tick();
 	m_drewFrame = true;
 }
 
@@ -584,11 +579,13 @@ void App::stepGame(float deltaSeconds, double elapsedSeconds) {
 
 	m_notifications.update(deltaSeconds);
 	m_achievementsHud.update(deltaSeconds);
+	m_frameRateHud.update(m_session.emulatorFramesPerSecond(), m_session.consoleFramesPerSecond(), m_displayFrameRate.ticksPerSecond());
 
 	Renderer::Frame frame;
 	if (m_renderer.beginFrame(frame, contentClipTop)) {
 		frame.draw(m_gameView);
 		m_achievementsHud.draw(frame);
+		m_frameRateHud.draw(frame);
 		drawOverlays(frame);
 		if (m_splashActive) m_dashboard.drawLaunch(frame);
 		m_fade.draw(frame);
@@ -624,6 +621,7 @@ void App::stepGameFrozen(float deltaSeconds) {
 	}
 
 	m_fade.update(deltaSeconds);
+	m_displayFrameRate.reset(); // frozen frames aren't game frames: the count starts again when the game does
 }
 
 
@@ -647,6 +645,9 @@ void App::buildUI() {
 	m_notifications.setRasterScale(m_rasterScale);
 
 	m_achievementsHud.setRasterScale(m_rasterScale);
+
+	m_frameRateHud.setRasterScale(m_rasterScale);
+	m_frameRateHud.setVisible(setting::showFrameRate(m_prefs));
 }
 
 
@@ -661,10 +662,13 @@ void App::rebuildRasterTiles() {
 	m_trophyScreen.setRasterScale(m_rasterScale);
 	m_gameTrophyScreen.setRasterScale(m_rasterScale);
 	m_signInScreen.setRasterScale(m_rasterScale);
+	m_pictureScreen.setRasterScale(m_rasterScale);
 	m_optionsMenu.setRasterScale(m_rasterScale); // also rasterizes again whichever of its menus is open
 	m_settingsMenu.setRasterScale(m_rasterScale);
 	m_controlCenter.setRasterScale(m_rasterScale); // also rasterizes again the icons, and the menu if it is open
 	m_notifications.setRasterScale(m_rasterScale);
+	m_achievementsHud.setRasterScale(m_rasterScale);
+	m_frameRateHud.setRasterScale(m_rasterScale);
 }
 
 
@@ -723,6 +727,12 @@ void App::navigate(NavInput nav) {
 		return;
 	}
 
+	if (m_screen == Screen::Picture) {
+		if (nav == NavInput::Back) m_fade.begin([this]() { leavePictureScreen(); });
+		else m_pictureScreen.handleNav(nav);
+		return;
+	}
+
 	m_dashboard.handleNav(nav);
 }
 
@@ -768,20 +778,13 @@ bool App::startGame(const std::string& cuePath, const std::string& gameId, const
 	// The art lives next to disc 1, whichever disc is starting.
 	m_dashboard.snapBackgroundTo(gameId, discCuePaths.empty() ? cuePath : discCuePaths.front());
 
-	//DEBUG
-	// m_achievementsHud.setTracker(999, "TEST 00:00", true);
-	// m_achievementsHud.setChallenge(1, "https://media.retroachievements.org/Badge/89299.png", true);
-	// m_achievementsHud.setChallenge(2, "https://media.retroachievements.org/Badge/89300.png", true);
-	// m_achievementsHud.setProgress(3, "https://media.retroachievements.org/Badge/89302.png", "3/26", true);
-	//DEBUG
-
 	return true;
 }
 
 
 // Switches between the dashboard and the game. This is what holding the PS button does.
 void App::toggleGame() {
-	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot || m_screen == Screen::SignIn) return; // already switching, or nothing to switch
+	if (m_fade.isActive() || m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot || m_screen == Screen::SignIn || m_screen == Screen::Picture) return; // already switching, or nothing to switch
 
 	// If the control center is open over the game it goes away at the black. Pausing first means it doesn't resume the audio on its way out.
 	if (m_screen == Screen::Game) {
@@ -807,7 +810,7 @@ void App::toggleGame() {
 
 void App::toggleControlCenter() {
 	if (m_fade.isActive()) return; // a transition is running
-	if (m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot || m_screen == Screen::SignIn) return;
+	if (m_dashboard.isLaunching() || m_screen == Screen::Crash || m_screen == Screen::Boot || m_screen == Screen::SignIn || m_screen == Screen::Picture) return;
 
 	// A tap closes an expanded notification
 	if (m_notifications.isExpanded()) {
@@ -1100,10 +1103,10 @@ void App::onOptionsMenuRequest(const OptionsMenu::Request& request) {
 }
 
 
-// The title shows the game's name only while the game owns the screen. On the dashboard (even with a game paused behind it) it is "Echo".
+// The title shows the game's name only while the game owns the screen. On the dashboard (even with a game paused behind it) it is release::displayName (Echo Emulator currently).
 void App::updateWindowTitle() {
 	const bool showGameName = m_screen == Screen::Game && !m_session.gameName().empty();
-	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_session.gameName().c_str() : "Echo");
+	SDL_SetWindowTitle(m_renderer.window(), showGameName ? m_session.gameName().c_str() : release::displayName);
 }
 
 
@@ -1408,6 +1411,15 @@ void App::onSettingsMenuRequest(const SettingsMenu::Request& request) {
 	using Type = SettingsMenu::Request::Type;
 
 	switch (request.type) {
+		case Type::EnhancementsChanged:
+			m_enhancements = enhancementPrefs::load(m_prefs);
+			m_dashboard.setHoldLaunchForGame(m_enhancements.fastBoot); // a launch holds its tile only when fast boot is on
+			break;
+		
+		case Type::FrameRateChanged:
+			m_frameRateHud.setVisible(setting::showFrameRate(m_prefs));
+			break;
+
 		case Type::SyncRetroAchievements:
 			// false means one is already running, which the row shows the same way. The end of any sync comes back through setOnSyncFinished.
 			m_achievements.syncAllTrophies();
@@ -1417,6 +1429,8 @@ void App::onSettingsMenuRequest(const SettingsMenu::Request& request) {
 		case Type::SignIn: openSignIn(); break;
 
 		case Type::SignOut: signOut(); break;
+
+		case Type::OpenPictureScreen: openPictureScreen(); break;
 	}
 }
 
@@ -1509,6 +1523,51 @@ void App::signOut() {
 
 	m_dashboard.refreshTrophies();
 	m_settingsMenu.refresh(); // the page is the signed-out one now
+}
+
+
+void App::openPictureScreen() {
+	if (m_fade.isActive() || m_screen != Screen::Dashboard) return;
+	m_fade.begin([this]() {
+		closeAllOverlays(true); // the settings menu
+		showPictureScreen();
+	});
+}
+
+
+void App::showPictureScreen() {
+	m_screen = Screen::Picture;
+	m_renderer.setClearColor(Renderer::defaultClearColor);
+	updateWindowTitle();
+	m_pictureScreen.open(picturePrefs::load(m_prefs), m_rasterScale);
+}
+
+
+void App::leavePictureScreen() {
+	const PictureSettings settings = m_pictureScreen.settings();
+	picturePrefs::save(m_prefs, settings); // saved once, on the way out, so holding an arrow doesn't write the file at every step
+	m_prefs.save();
+	m_gameView.setPicture(settings);       // takes effect on the game's picture at once, even a paused one
+	m_pictureScreen.clear();
+	showDashboard(false);
+}
+
+
+void App::stepPicture(float deltaSeconds) {
+	navigate(m_gamepad.update(deltaSeconds));
+	m_dashboard.updateAmbient(deltaSeconds);
+	m_notifications.update(deltaSeconds);
+
+	Renderer::Frame frame;
+	if (m_renderer.beginFrame(frame, contentClipTop)) {
+		m_dashboard.drawAmbient(frame);
+		m_pictureScreen.draw(frame);
+		m_fade.draw(frame);
+		m_notifications.draw(frame);
+		m_renderer.endFrame(frame);
+		frameDrawn();
+	}
+	m_fade.update(deltaSeconds);
 }
 
 

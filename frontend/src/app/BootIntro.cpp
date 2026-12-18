@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include "gfx/Renderer.h"
+#include "gfx/PictureSettings.h"
 
 // pl_mpeg is a single header: this is the one place its implementation is compiled
 #define PL_MPEG_IMPLEMENTATION
@@ -272,6 +273,9 @@ void BootIntro::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass) {
 	std::memcpy(uniforms.rect, state.rect, sizeof(uniforms.rect));
 	std::memcpy(uniforms.uvRect, state.uvRect, sizeof(uniforms.uvRect));
 	SDL_PushGPUVertexUniformData(cmd, 0, &uniforms, sizeof(uniforms));
+
+	const PictureSettings::ShaderUniforms neutral = PictureSettings{}.uniforms();
+	SDL_PushGPUFragmentUniformData(cmd, 0, &neutral, sizeof(neutral));
 
 	// The smooth sampler: a video is scaled, unlike the emulator's pixel-exact picture
 	SDL_GPUTextureSamplerBinding binding{};

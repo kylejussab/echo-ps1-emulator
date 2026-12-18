@@ -1,10 +1,18 @@
 #include <iostream>
+#include <string>
 #include "DualShock.h"
 
 
 DualShock::DualShock() {
     SDL_InitSubSystem(SDL_INIT_GAMEPAD);
-    SDL_AddGamepadMappingsFromFile("assets/gamecontrollerdb.txt");
+
+    const char* base = SDL_GetBasePath(); // owned by SDL, don't free; ends with a separator
+    if (base) {
+        const std::string path = std::string(base) + "gamecontrollerdb.txt";
+        if (SDL_AddGamepadMappingsFromFile(path.c_str()) < 0) {
+            SDL_Log("Could not load %s: %s", path.c_str(), SDL_GetError());
+        }
+    }
 }
 
 

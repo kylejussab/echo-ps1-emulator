@@ -12,6 +12,22 @@ struct GameVertexOut {
     float2 uv;
 };
 
+// The player's picture settings (see PictureSettings::uniforms in C++). All zero sliders arrive as 0, 1, 1, 1 and leave the picture untouched.
+struct PictureUniforms {
+    float brightness;    // added to every channel last
+    float contrast;      // multiplies the distance from mid grey
+    float saturation;    // 0 is black and white, 1 is as it was
+    float inverseGamma;  // the exponent the colors are raised to: below 1 brightens the mid tones
+};
+
+float3 applyPicture(float3 color, constant PictureUniforms& adjust) {
+    color = pow(max(color, float3(0.0)), float3(adjust.inverseGamma));
+    const float luma = dot(color, float3(0.299, 0.587, 0.114));
+    color = mix(float3(luma), color, adjust.saturation);
+    color = (color - 0.5) * adjust.contrast + 0.5 + adjust.brightness;
+    return clamp(color, 0.0, 1.0);
+}
+
 vertex GameVertexOut gameVertex(uint vertexId [[vertex_id]], constant GameUniforms& uniforms [[buffer(0)]]) {
     // Two triangles: (0,0) (1,0) (0,1) and (1,0) (1,1) (0,1)
     const float cornerX = (vertexId == 1 || vertexId == 3 || vertexId == 4) ? 1.0 : 0.0;
@@ -28,7 +44,8 @@ vertex GameVertexOut gameVertex(uint vertexId [[vertex_id]], constant GameUnifor
 
 fragment float4 gameFragment(GameVertexOut in [[stage_in]],
                              texture2d<float> picture [[texture(0)]],
-                             sampler pictureSampler [[sampler(0)]]) {
+                             sampler pictureSampler [[sampler(0)]],
+                             constant PictureUniforms& adjust [[buffer(0)]]) {
     // Opaque: the PS1's mask bit must never make part of the picture see-through
-    return float4(picture.sample(pictureSampler, in.uv).rgb, 1.0);
+    return float4(applyPicture(picture.sample(pictureSampler, in.uv).rgb, adjust), 1.0);
 }

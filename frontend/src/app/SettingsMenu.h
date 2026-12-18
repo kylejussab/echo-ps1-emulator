@@ -21,7 +21,7 @@ class Tile;
 // What it needs from the app comes in through the constructor (the preferences, and the RetroAchievements client to read the account from).
 // What it wants the app to do goes out as a Request: App never reaches into the menus.
 //
-// Only RetroAchievements has settings so far. Picking another category does nothing yet. Accessibility is left out of the list until its
+// Video and RetroAchievements have settings so far. Picking another category does nothing yet. Accessibility is left out of the list until its
 // first feature exists.
 //
 // Created in App's constructor; create() makes the tiles in buildUI(), because they need the renderer's pipelines.
@@ -32,7 +32,10 @@ public:
 		enum class Type {
 			SyncRetroAchievements, // bring the trophy lists up to date from the server
 			SignIn,                // open the sign-in screen. The menu closes behind the fade.
-			SignOut                // log the account out and forget it. The player already confirmed.
+			SignOut,               // log the account out and forget it. The player already confirmed.
+			EnhancementsChanged,    // a video setting was saved: read the enhancements again. A game starts with them, a running one keeps its own.
+			FrameRateChanged,       // Show frame rate was flipped: the counter reads it again
+			OpenPictureScreen // open the picture screen. The menu closes behind the fade.
 		};
 
 		Type type = Type::SyncRetroAchievements;
@@ -83,14 +86,18 @@ private:
 
 	// The settings beside the category list
 	std::vector<SettingsRowInfo> rowsFor(MenuAction category) const;
+	std::vector<SettingsRowInfo> videoRows() const;
 	std::vector<SettingsRowInfo> retroAchievementsRows() const;
-	SettingsRowInfo toggleRow(const char* key, const char* label) const;
+	SettingsRowInfo toggleRow(const char* key, const char* label) const;          // its value is the preference with that key
+	SettingsRowInfo toggleRow(const char* key, const char* label, bool on) const;  // its value is given (for a setting that has its own getter)
 	std::string syncDetail() const;
 	void openSubMenu();
 	void closeSubMenu();
 	void buildSubMenu();
 	void navigateSubMenu(NavInput nav);
 	void activateSubMenuRow();
+	void cycleSelectedRow(int step);                   // Left (-1), Right or Select (+1) on a cycle: saves the new option
+	void applyCycle(const std::string& id, int option);
 	void cancelSignOutConfirm();
 
 	Renderer& m_renderer;

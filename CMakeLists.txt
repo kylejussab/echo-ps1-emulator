@@ -27,6 +27,23 @@ find_package(SDL3 REQUIRED CONFIG)
 set(CHDR_WANT_TESTS OFF CACHE BOOL "Build libchdr tests" FORCE)
 add_subdirectory(thirdParty/libchdr EXCLUDE_FROM_ALL)
 
+
+# Compiles a file into a target as a byte array (extern const unsigned char <symbol>[] and <symbol>Size)
+function(embed_file target file symbol)
+    set(out ${CMAKE_BINARY_DIR}/generated/${symbol}.cpp)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
+    if(${file} IS_NEWER_THAN ${out})
+        file(READ ${file} hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+        file(WRITE ${out}
+            "#include <cstddef>\n"
+            "extern const unsigned char ${symbol}[] = {${bytes}};\n"
+            "extern const std::size_t ${symbol}Size = sizeof(${symbol});\n")
+    endif()
+    target_sources(${target} PRIVATE ${out})
+endfunction()
+
+
 # Everything that makes up the emulated console, with no window of its own (PlayStation::runFrame, VideoOutput).
 # The Echo app (frontend/) and the headless test runner both link this.
 add_library(echo_core STATIC
@@ -57,6 +74,11 @@ add_library(echo_core STATIC
     emulator/spu/SPU.cpp
     
     emulator/core/EmulatorFatal.cpp)
+
+
+embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/io/gamecontrollerdb.txt kGameControllerDb)
+embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/core/openbios/openbios.bin kOpenBios)
+embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/core/openbios/OPENBIOS-LICENSE.txt kOpenBiosLicense)
 
 target_include_directories(echo_core PUBLIC emulator)
 target_link_libraries(echo_core PUBLIC SDL3::SDL3 chdr-static)
@@ -94,5 +116,33 @@ set_target_properties(echo-headless PROPERTIES
 # The app: the dashboard and the emulator in one window. Without this there is no way to play, so it's on by default.
 option(ECHO_BUILD_DASHBOARD "Build the Echo app (SDL3 dashboard + emulator)" ON)
 if(ECHO_BUILD_DASHBOARD)
+    # SDL3_image and SDL3_ttf are built from source and linked into Echo, instead of using Homebrew's copies. That drops Homebrew's whole chain of image and text libraries from the app.
+    # Echo only loads pictures (PNG comes from macOS ImageIO, SVG from NanoSVG inside SDL3_image), so every codec and every "save" option is off.
+    # CACHE ... FORCE for the same reason as CHDR_WANT_TESTS above: these projects declare their options with an older CMake policy.
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "Link SDL3_image and SDL3_ttf into Echo" FORCE)
+    set(SDLTTF_VENDORED ON CACHE BOOL "Build FreeType from source" FORCE)
+
+    foreach(sdlOption
+        SDLIMAGE_AVIF SDLIMAGE_TIF SDLIMAGE_WEBP SDLIMAGE_JXL SDLIMAGE_PNG_LIBPNG
+        SDLIMAGE_ANI_SAVE SDLIMAGE_AVIF_SAVE SDLIMAGE_BMP_SAVE SDLIMAGE_GIF_SAVE SDLIMAGE_JPG_SAVE SDLIMAGE_PNG_SAVE SDLIMAGE_TGA_SAVE SDLIMAGE_WEBP_SAVE
+        SDLTTF_HARFBUZZ SDLTTF_PLUTOSVG)
+        set(${sdlOption} OFF CACHE BOOL "" FORCE)
+    endforeach()
+
+    add_subdirectory(thirdParty/SDL_image EXCLUDE_FROM_ALL)
+    add_subdirectory(thirdParty/SDL_ttf EXCLUDE_FROM_ALL)
+
+    # FreeType's bundled zlib defines OS_CODE twice for macOS. Harmless, so hide it.
+    if(TARGET freetype)
+        target_compile_options(freetype PRIVATE -Wno-macro-redefined)
+    endif()
+
+    # Apple deprecated some of the type-identifier APIs that SDL_image's ImageIO backend uses. It's their code and it works, so hide the warnings.
+    foreach(thirdPartyTarget SDL3_image-static SDL3_image-shared)
+        if(TARGET ${thirdPartyTarget})
+            target_compile_options(${thirdPartyTarget} PRIVATE -Wno-deprecated-declarations)
+        endif()
+    endforeach()
+
     add_subdirectory(frontend)
 endif()

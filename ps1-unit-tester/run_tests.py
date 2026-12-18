@@ -358,7 +358,8 @@ def run_test(entry, options):
 	reference_directory = os.path.dirname(program_path)
 
 	frames = options.frames if options.frames else entry.frames
-	command = [options.runner, "--bios", options.bios, "--exe", program_path, "--frames", str(frames),
+	bios_arguments = ["--bios", options.bios] if options.bios else []
+	command = [options.runner] + bios_arguments + ["--exe", program_path, "--frames", str(frames),
 	           "--quiet-exit", str(options.quiet_frames), "--tty-log", tty_path, "--vram-png", vram_path] + entry.runner_arguments
 	environment = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
 
@@ -834,7 +835,7 @@ def prepare_generated_discs(entries):
 def main():
 	parser = argparse.ArgumentParser(description="Run the PS1 test suite against the emulator core.")
 	parser.add_argument("filters", nargs="*", help="tier number or test-path substring (default: everything)")
-	parser.add_argument("--bios", default=os.path.join(PROJECT_DIRECTORY, "assets", "SCPH1001.BIN"))
+	parser.add_argument("--bios", default=None, help="BIOS file to boot with (default: the emulator's built-in OpenBIOS)")
 	parser.add_argument("--build-directory", default=os.path.join(PROJECT_DIRECTORY, "build"))
 	parser.add_argument("--runner", help="path to echo-headless (default: <build-directory>/echo-headless)")
 	parser.add_argument("--no-build", action="store_true", help="don't rebuild echo-headless first")
@@ -865,7 +866,7 @@ def main():
 	if not os.path.isfile(options.runner):
 		print("Runner not found: %s\nBuild it with: cmake -S . -B build && cmake --build build --target echo-headless" % options.runner)
 		return 2
-	if not os.path.isfile(options.bios):
+	if options.bios and not os.path.isfile(options.bios):
 		print("BIOS not found: %s (use --bios)" % options.bios)
 		return 2
 

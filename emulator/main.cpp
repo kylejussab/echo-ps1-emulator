@@ -162,7 +162,7 @@ void runWindowed(PlayStation& ps1) {
 
 
 int main(int argc, char* argv[]) {
-    std::string biosPath = "assets/SCPH1001.BIN";
+    std::string biosPath = "bios/BIOS.BIN";
     std::string cuePath = "";
 
     EnhancementSettings enhancementSettings;

@@ -71,9 +71,9 @@ it after a plain run without running anything again. The per-test files (`tty.tx
 
 ## Getting the tests
 
-The test programs are not stored in the repo (about 28 MB, and not all of them are ours to redistribute), and you need your own BIOS. Neither is committed.
+The test programs are not stored in the repo (about 28 MB, and not all of them are ours to redistribute). Neither is a retail BIOS. Without `--bios`, the runner uses the emulator's built-in OpenBIOS.
 
-1. Put a BIOS at `assets/SCPH1001.BIN` (or pass `--bios <file>` to `run_tests.py`).
+1. Optional: to test against a retail BIOS instead of the built-in OpenBIOS, pass `--bios <file>` to `run_tests.py`. Use `--baseline <file>` with it, so its results don't overwrite the OpenBIOS baseline.
 2. Download the Jaczekanski and Amidog tests into `ps1-unit-tester/public-tests/`:
 
 ```
@@ -125,4 +125,4 @@ Tiers 1 to 6 are ordered by dependency: a later tier builds on the earlier ones,
 (`start select up down left right cross circle square triangle l1 r1 l2 r2 l3 r3`). It needs SDL 2.0.14 or newer.
 
 Tests that need a human (interactive, audio-only) or are specific to other emulators are not in the manifest; run one by hand with
-`build/echo-headless --bios assets/SCPH1001.BIN --exe ps1-unit-tester/public-tests/<path> --tty-log out.txt --vram-png out.png`.
+`build/echo-headless --exe ps1-unit-tester/public-tests/<path> --tty-log out.txt --vram-png out.png` (add `--bios <file>` to use a retail BIOS).

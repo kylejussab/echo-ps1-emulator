@@ -166,6 +166,9 @@ void GameView::draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, float wi
 	std::memcpy(uniforms.uvRect, m_uvRect, sizeof(uniforms.uvRect));
 	SDL_PushGPUVertexUniformData(cmd, 0, &uniforms, sizeof(uniforms));
 
+	const PictureSettings::ShaderUniforms picture = m_picture.uniforms();
+	SDL_PushGPUFragmentUniformData(cmd, 0, &picture, sizeof(picture));
+
 	SDL_GPUTextureSamplerBinding binding{};
 	binding.texture = m_texture;
 	binding.sampler = m_pictureIsUpscaled ? m_renderer.sampler() : m_renderer.pixelSampler();

@@ -9,9 +9,10 @@
 // What a row of the settings list is
 enum class SettingsRowType {
 	Action, // Select does something (Sync, Sign Out). What, is up to the menu that owns the tile.
-	Toggle, // Select flips it. Its value reads On or Off on the right.
+	Toggle, // Select flips it. Its value reads On or Off on the right, or its own two words (onText, offText).
+	Cycle,  // Select or Right goes to the next option, Left to the previous one, and both wrap around. The current option reads on the right.
 	Info    // text only. The selection skips it.
-	// Cycle and Slider join here later. Like a toggle, each shows its value on the right (see valueTextOf() in the .cpp).
+	// Slider joins here later. Like a toggle and a cycle, it shows its value on the right (see valueTextOf() in the .cpp).
 };
 
 struct SettingsRowInfo {
@@ -20,12 +21,16 @@ struct SettingsRowInfo {
 	std::string label;
 	std::string detail;                             // a smaller second line under the label. Empty for none.
 	bool on = false;                                // Toggle: its value
+	std::string onText, offText;   // Toggle: what the value reads instead of On and Off, for a choice between two named things. Empty for On / Off.
+	std::vector<std::string> options;               // Cycle: what it can be, in order
+	int option = 0;                                 // Cycle: the index in options of the current one
+	std::string value; // Action: text on the right (what it holds right now). Empty for none.
 };
 
 // One page of settings: a panel of rows, each a label with an optional smaller line under it and a value on the right.
 // The settings menu opens it beside the category list, the way the options menu opens its sub menus.
 //
-// This is a different tile from MenuTile on purpose: its rows are settings (toggles, later cycles and sliders), not icon and label choices.
+// This is a different tile from MenuTile on purpose: its rows are settings (toggles and cycles, later sliders), not icon and label choices.
 class SettingsTile : public Tile {
 public:
 	SettingsTile(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* textPipeline, SDL_GPUSampler* sampler);

@@ -26,10 +26,19 @@ const SDL_FColor dimColor{ 0.65f, 0.65f, 0.65f, 1.0f }; // the smaller line, an 
 
 bool isSelectable(const SettingsRowInfo& info) { return info.type != SettingsRowType::Info; }
 
-// What a row shows on its right. Empty for none. A cycle shows its current option here and a slider its number, when they exist.
+// What a row shows on its right. Empty for none. A cycle shows its current option here and a slider its number, when it exists.
 std::string valueTextOf(const SettingsRowInfo& info) {
 	switch (info.type) {
-	case SettingsRowType::Toggle: return info.on ? "On" : "Off";
+	case SettingsRowType::Toggle: {
+		const std::string& named = info.on ? info.onText : info.offText;
+		if (!named.empty()) return named;
+		return info.on ? "On" : "Off";
+	}
+	case SettingsRowType::Cycle:
+		if (info.option < 0 || info.option >= static_cast<int>(info.options.size())) return std::string();
+		return info.options[info.option];
+		
+	case SettingsRowType::Action: return info.value;
 	default: return std::string();
 	}
 }
@@ -88,7 +97,9 @@ SettingsTile* SettingsTile::setRows(std::vector<SettingsRowInfo> rowInfos, bool 
 
 		if (!valueText.empty()) {
 			row.value = std::make_unique<TextTile>(0.0f, 0.0f, m_textPipeline, m_sampler);
-			row.value->setText(valueText)->setFont(m_fontPath, m_fontSize)->setTextColor(row.info.on ? labelColor : dimColor);
+			// Only a toggle that is off is dimmed. A cycle always shows a real choice.
+			const bool dimValue = row.info.type == SettingsRowType::Toggle && !row.info.on && row.info.offText.empty(); // a named choice isn't "off"
+			row.value->setText(valueText)->setFont(m_fontPath, m_fontSize)->setTextColor(dimValue ? dimColor : labelColor);
 			row.value->setBackgroundColor(SDL_FColor{ 0.0f, 0.0f, 0.0f, 0.0f });
 			row.value->setRasterScale(m_rasterScale);
 		}

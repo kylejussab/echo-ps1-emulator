@@ -6,6 +6,10 @@
 #include <string>
 #include "Bus.h"
 
+// Generated at build time from emulator/core/openbios/openbios.bin (embed_file in the root CMakeLists.txt)
+extern const unsigned char kOpenBios[];
+extern const std::size_t kOpenBiosSize;
+
 
 Bus::Bus(const EnhancementSettings& enhancementSettings) : gpu(enhancementSettings), dma(this), precisionVertices(enhancementSettings.needsPrecisionTracking()) {
     ram.resize(Hardware::RAM_SIZE, 0);
@@ -37,14 +41,36 @@ Bus::Bus(const EnhancementSettings& enhancementSettings) : gpu(enhancementSettin
 
 
 bool Bus::loadBIOS(const std::string& filepath) {
-    std::ifstream file(filepath, std::ios::binary);
-    if (!file.is_open()) {
-        std::cout << "FATAL: BIOS file couldn't be opened at " << filepath << "\n";
-        exit(1);
-    }
-    file.read(reinterpret_cast<char*>(bios.data()), bios.size());
-    file.close();
+    usingBuiltInBIOS = false;
+    bool loaded = false;
 
+    std::ifstream file(filepath, std::ios::binary);
+    if (file.is_open()) {
+        file.seekg(0, std::ios::end);
+        const auto fileSize = file.tellg();
+        file.seekg(0, std::ios::beg);
+        if (fileSize == static_cast<std::streamoff>(bios.size())) { // a real BIOS dump is exactly 512 KB
+            file.read(reinterpret_cast<char*>(bios.data()), bios.size());
+            loaded = static_cast<bool>(file);
+        }
+    }
+
+    if (!loaded) {
+        if (kOpenBiosSize != bios.size()) {
+            std::cout << "FATAL: built-in OpenBIOS has the wrong size\n";
+            exit(1);
+        }
+        std::copy(kOpenBios, kOpenBios + kOpenBiosSize, bios.begin());
+        usingBuiltInBIOS = true;
+        std::cout << "BIOS: no usable file at " << filepath << ", using built-in OpenBIOS\n";
+    }
+
+    detectConsoleRegion();
+    return true;
+}
+
+
+void Bus::detectConsoleRegion() {
     // The console's region is the last letter of the BIOS version string ("System ROM Version 2.2 12/04/95 A"): A = America, E = Europe, J = Japan.
     static constexpr char VERSION_MARKER[] = "System ROM Version";
     char regionLetter = 'A'; // used when the string isn't found
@@ -62,8 +88,6 @@ bool Bus::loadBIOS(const std::string& filepath) {
     }
     cdrom.setConsoleRegion(regionLetter);
     std::cout << "BIOS region: SCE" << regionLetter << "\n";
-    
-    return true;
 }
 
 

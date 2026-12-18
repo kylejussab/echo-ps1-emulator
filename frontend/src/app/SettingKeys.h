@@ -18,7 +18,22 @@ inline constexpr const char* raUsername = "ra.username";                        
 inline constexpr const char* raToken = "ra.token";                               // not a setting: the login token for that account (never the password)
 inline constexpr const char* raLastSync = "ra.lastSync";                         // not a setting: when a sync last got through, in seconds since 1970
 
-// Every toggle is on until the player turns it off
+inline constexpr const char* videoGraphicsMode    = "video.graphicsMode";    // "original" or "enhanced"
+inline constexpr const char* videoResolutionScale = "video.resolutionScale"; // used by Enhanced
+inline constexpr const char* videoPgxp            = "video.pgxp";            // used by Enhanced
+inline constexpr const char* fastBoot             = "fastBoot";
+
+inline constexpr const char* videoShowFrameRate = "video.showFrameRate"; // toggle: off until the player turns it on
+
+inline constexpr const char* videoBrightness   = "video.brightness";
+inline constexpr const char* videoContrast     = "video.contrast";
+inline constexpr const char* videoSaturation   = "video.saturation";
+inline constexpr const char* videoGamma        = "video.gamma";
+inline constexpr const char* videoAdjustPicture = "video.adjustPicture"; // row only: opens the picture screen
+
+// Every toggle is on until the player turns it off, except Show frame rate (see showFrameRate())
 inline bool enabled(const Preferences& prefs, const char* key) { return prefs.getBool(key, true); }
+
+inline bool showFrameRate(const Preferences& prefs) { return prefs.getBool(videoShowFrameRate, false); }
 
 } // namespace setting

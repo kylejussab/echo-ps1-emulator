@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include "core/VideoOutput.h"
+#include "gfx/PicturePreview.h"
 
 class Renderer;
 
@@ -28,10 +29,15 @@ public:
 	// Called through Renderer::Frame::draw(GameView&).
 	void draw(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, float windowWidth, float windowHeight);
 
+
+	void setPicture(const PictureSettings& picture) { m_picture = picture; }
+
 private:
 	Renderer& m_renderer;
 	SDL_GPUTexture* m_texture = nullptr;
 	SDL_GPUTransferBuffer* m_transferBuffer = nullptr;
+
+	PictureSettings m_picture;
 
 	bool m_hasPicture = false;
 	bool m_pictureIsUpscaled = false;

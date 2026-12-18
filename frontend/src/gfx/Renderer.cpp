@@ -7,6 +7,8 @@
 #include "app/BootIntro.h"
 #include "gfx/GameView.h"
 #include "ui/tiles/Tile.h"
+#include "gfx/PicturePreview.h"
+
 
 Renderer::~Renderer() {
 	shutdown();
@@ -149,7 +151,7 @@ bool Renderer::createPipelines() {
 
 	// --- Game picture pipeline: the emulator's frame as one opaque rectangle, with no vertex buffers ---
 	SDL_GPUShader* gameVertexShader = loadShaderFromFile(SDL_GPU_SHADERSTAGE_VERTEX, "shaders/game.msl", "gameVertex", 1, 0);
-	SDL_GPUShader* gameFragmentShader = loadShaderFromFile(SDL_GPU_SHADERSTAGE_FRAGMENT, "shaders/game.msl", "gameFragment", 0, 1);
+	SDL_GPUShader* gameFragmentShader = loadShaderFromFile(SDL_GPU_SHADERSTAGE_FRAGMENT, "shaders/game.msl", "gameFragment", 1, 1);
 
 	if (!gameVertexShader || !gameFragmentShader) {
 		if (gameVertexShader) SDL_ReleaseGPUShader(m_device, gameVertexShader);
@@ -316,4 +318,12 @@ void Renderer::Frame::draw(BootIntro& intro) {
 	}
 	
     intro.draw(m_cmd, m_pass);
+}
+
+void Renderer::Frame::draw(PicturePreview& preview, float x, float y, float width, float height) {
+	if (m_contentScissorActive) {
+		m_contentScissorActive = false;
+		SDL_SetGPUScissor(m_pass, &m_fullScissor);
+	}
+	preview.draw(m_cmd, m_pass, x, y, width, height); // the viewport is already the 16:9 area
 }
