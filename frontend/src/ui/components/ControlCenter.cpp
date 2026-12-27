@@ -42,6 +42,7 @@ static const ItemInfo itemInfos[] = {
 	{ ControlCenterItem::PostProcessing, "Post Processing", "icons/postprocessing.svg" },
 	{ ControlCenterItem::MemoryCard,     "Memory Card",     "icons/memorycard.svg" },
 	{ ControlCenterItem::Sound,          "Sound",           "icons/sound.svg" },
+	{ ControlCenterItem::Controls,       "Controls",        "icons/controls.svg" },
 	{ ControlCenterItem::Controller,     "Controller",      "icons/accessories.svg" },
 	{ ControlCenterItem::Media,          "Media",           "icons/media.svg" },
 	{ ControlCenterItem::Trophies,       "Trophies",        "icons/trophy.svg" },
@@ -61,7 +62,7 @@ void ControlCenter::createEntries(SDL_GPUGraphicsPipeline* textPipeline, SDL_GPU
 	for (const ItemInfo& info : itemInfos) {
 		Entry entry;
 		entry.item = info.item;
-		entry.visible = (info.item != ControlCenterItem::DiscChanger && info.item != ControlCenterItem::MemoryCard && info.item != ControlCenterItem::Controller);
+		entry.visible = (info.item != ControlCenterItem::DiscChanger && info.item != ControlCenterItem::MemoryCard && info.item != ControlCenterItem::Controller && info.item != ControlCenterItem::Controls);
 
 		// The tile rounds itself into a circle, and draws its own white fill and ring while it is focused
 		entry.icon = std::make_unique<CircleIconTile>(0.0f, 0.0f, textPipeline, sampler);
@@ -259,6 +260,11 @@ void ControlCenter::setControllerVisible(bool visible) {
 }
 
 
+void ControlCenter::setControlsVisible(bool visible) {
+	setItemVisible(ControlCenterItem::Controls, visible);
+}
+
+
 void ControlCenter::setMemoryCardNumber(int number) {
 	m_cardNumber = (number == 2) ? 2 : 1;
 	applyVisuals();
@@ -380,7 +386,7 @@ void ControlCenter::draw(Renderer::Frame& frame) {
 		frame.drawInWindow(*m_bar);
 	}
 	if (offsetY > 0.0f) {
-		m_barExtension.setPosition(0.0f, offsetY + Renderer::designHeight)->setSize(windowWidth, offsetY);
+		m_barExtension.setPosition(0.0f, offsetY + Renderer::designHeight - 1.0f)->setSize(windowWidth, offsetY + 1.0f);
 		frame.drawInWindow(m_barExtension);
 	}
 

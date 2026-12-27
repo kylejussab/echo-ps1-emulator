@@ -9,7 +9,7 @@
 class GameDatabase {
 public:
 	// Loads lines like:
-	//   Serial|Title|Region|Release|Developer|Genre|Players|Discs|Rating|Synopsis
+	//   Serial|Title|Region|Release|Developer|Genre|Players|Discs|Rating|Synopsis|Controls(optional)|crash-team-racing
 	//   SCUS-94426|Crash Team Racing|North America|1999-10-19|Naughty Dog|Racing|1-4|1|4.5|The self-proclaimed...
 	bool load(const std::string& path);
 
@@ -28,6 +28,7 @@ private:
 		int discCount = 0;
 		float rating = 0.0f;
 		std::string synopsis;
+		std::string controlsId;
 	};
 
 	std::unordered_map<std::string, Entry> entries; // keyed by uppercase serial

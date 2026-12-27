@@ -19,6 +19,7 @@ enum Column : size_t {
 	ColDiscs,
 	ColRating,
 	ColSynopsis,
+	ColControls,
 	ColumnCount
 };
 
@@ -35,8 +36,7 @@ std::string uppercase(std::string text) {
 	return text;
 }
 
-// Splits on '|', but the last field takes the rest of the line, so a '|' inside
-// the synopsis can't push it out of place
+// Splits on '|', but the last field takes the rest of the line, so dont put "|" in a synopsis
 std::vector<std::string> splitFields(const std::string& line, size_t maxFields) {
 	std::vector<std::string> fields;
 	size_t start = 0;
@@ -139,12 +139,14 @@ bool GameDatabase::load(const std::string& path) {
 		entry.discCount = parseInt(field(ColDiscs));
 		entry.rating = parseFloat(field(ColRating));
 		entry.synopsis = field(ColSynopsis);
+		entry.controlsId = field(ColControls);
 
 		entries[uppercase(fields[ColSerial])] = std::move(entry);
 	}
 
 	return true;
 }
+
 
 GameInfo GameDatabase::describe(const ScannedGame& scanned) const {
 	GameInfo info;
@@ -174,6 +176,7 @@ GameInfo GameDatabase::describe(const ScannedGame& scanned) const {
 			info.discCount = entry.discCount;
 			info.rating = entry.rating;
 			info.synopsis = entry.synopsis;
+			info.controlsId = entry.controlsId;
 			break;
 		}
 	}

@@ -12,6 +12,8 @@
 #include "library/GameLibrary.h"
 #include "ui/components/ControlCenter.h"
 #include "ui/tiles/MenuTile.h"
+#include "library/ControlsDatabase.h"
+#include "ui/tiles/ControlsTile.h"
 
 // The control center the PS button's tap brings up, and everything it does: the row of icons (a ControlCenter), the menu that the Disc
 // Changer, Switcher and Power icons open above it, which rows those menus have, and what the controller does while it is up.
@@ -102,6 +104,13 @@ private:
 	void navigateMenu(NavInput nav);
 	void runMenuAction(const MenuRowInfo& row);
 
+	// The control guide, opened from the Controls icon
+	std::vector<ControlMode> loadedGameControls() const; // empty when there is no guide for the loaded game
+	void openControls();
+	void closeControls();
+	void buildControls();
+	void navigateControls(NavInput nav);
+
 	void send(const Request& request) const;
 	void send(Request::Type type) const;
 
@@ -113,4 +122,5 @@ private:
 	ControlCenter m_view; // the icon row and its dressing
 	std::unique_ptr<MenuTile> m_menu;
 	bool m_menuOpen = false;
+	std::unique_ptr<ControlsTile> m_controls; // only exists while the guide is open
 };

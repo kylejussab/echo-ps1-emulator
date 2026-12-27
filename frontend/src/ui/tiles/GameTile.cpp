@@ -1,10 +1,12 @@
 #include "ui/tiles/GameTile.h"
+#include "ui/tiles/GeneratedArt.h"
 #include <cmath>
 #include <utility>
 #include <algorithm>
 #include <SDL3_image/SDL_image.h>
 #include <iostream>
 #include <filesystem>
+#include "ui/layouts/Layout.h"
 
 namespace {
 
@@ -64,7 +66,7 @@ void GameTile::snapToTarget() {
 	y = targetY;
 	width = targetWidth;
 	height = targetHeight;
-	borderWidth = targetBorderWidth;
+	ringWidth = targetBorderWidth;
     positionLabel();
 }
 
@@ -77,7 +79,7 @@ void GameTile::update(float deltaSeconds) {
 		y = approach(y, targetY, t);
 		width = approach(width, targetWidth, t);
 		height = approach(height, targetHeight, t);
-		borderWidth = approach(borderWidth, targetBorderWidth, t);
+		ringWidth = approach(ringWidth, targetBorderWidth, t);
 	}
 
     if (label) {
@@ -87,7 +89,8 @@ void GameTile::update(float deltaSeconds) {
 		else                          labelAlpha = std::max(labelAlpha - labelStep, labelTarget);
 
 		// The label also fades with its tab, through the tile's own draw opacity, and with the launch
-		const float labelOpacity = labelAlpha * drawOpacity * launchLabelScale;
+		// Generated art already shows the title
+		const float labelOpacity = generatedArt ? 0.0f : labelAlpha * drawOpacity * launchLabelScale;
 		label->setOpacity(labelOpacity);
 		label->setDrawOpacity(labelOpacity);
 		positionLabel();
@@ -106,7 +109,7 @@ bool GameTile::isSettled() const {
 bool GameTile::isAnimating() const {
 	// A driven tile is moved by whoever drives it (the launch animation), so its own easing doesn't count.
 	// approach() snaps exactly onto the target when it gets close, so == is reliable here.
-	if (!driven && (x != targetX || y != targetY || width != targetWidth || height != targetHeight || borderWidth != targetBorderWidth)) return true;
+	if (!driven && (x != targetX || y != targetY || width != targetWidth || height != targetHeight || ringWidth != targetBorderWidth)) return true;
 
 	// The label fades in and out on its own
 	if (label && labelAlpha != (labelVisible ? 1.0f : 0.0f)) return true;
@@ -155,6 +158,13 @@ void GameTile::positionLabel() {
 }
 
 void GameTile::Draw(SDL_GPUCommandBuffer* cmdBuffer, SDL_GPURenderPass* renderPass, float pixelsPerUnit, float designWidth, float designHeight) const {
+	if (ringWidth > 0.0f) {
+		const float out = layout::selectedBorderGap + ringWidth;
+		Tile ring(x - out, y - out, width + out * 2.0f, height + out * 2.0f, {1.0f, 1.0f, 1.0f, 0.0f}); // see-through middle
+		ring.setBorder(ringWidth)->setBorderColor(borderColor)->setCornerRadius(cornerRadius + out)->setDrawOpacity(drawOpacity);
+		ring.Draw(cmdBuffer, renderPass, pixelsPerUnit, designWidth, designHeight);
+	}
+	
 	if (boxArtTexture) {
 		SDL_BindGPUGraphicsPipeline(renderPass, boxArtPipeline);
 
@@ -185,18 +195,22 @@ void GameTile::setBoxArt(SDL_GPUGraphicsPipeline* rectanglePipeline_, SDL_GPUGra
 void GameTile::loadBoxArt(SDL_GPUDevice* gpuDevice, SDL_GPUCommandBuffer* uploadCmd) {
 	boxArtLoadAttempted = true;
 
+	// The game's own art if it has any that loads, otherwise generated art
+	SDL_Surface* surface = nullptr;
 	const std::string boxArtPath = resolveBoxArtPath(info);
-	if (boxArtPath.empty()) return; // no art, the tile keeps its color
-
-	SDL_Surface* loadedSurface = IMG_Load(boxArtPath.c_str());
-	if (!loadedSurface) {
-		std::cout << "Failed to load box art " << boxArtPath << ": " << SDL_GetError() << std::endl;
-		return;
+	if (!boxArtPath.empty()) {
+		if (SDL_Surface* loadedSurface = IMG_Load(boxArtPath.c_str())) {
+			surface = SDL_ConvertSurface(loadedSurface, SDL_PIXELFORMAT_RGBA32);
+			SDL_DestroySurface(loadedSurface);
+		} else {
+			std::cout << "Failed to load box art " << boxArtPath << ": " << SDL_GetError() << std::endl;
+		}
 	}
-
-	SDL_Surface* surface = SDL_ConvertSurface(loadedSurface, SDL_PIXELFORMAT_RGBA32);
-	SDL_DestroySurface(loadedSurface);
-	if (!surface) return;
+	if (!surface) {
+		surface = createGeneratedArt(info);
+		generatedArt = surface != nullptr;
+	}
+	if (!surface) return; // the tile keeps its color
 
 	// A full mip chain keeps the art smooth when the window is smaller than the image
 	Uint32 mipLevels = 1;
@@ -265,6 +279,6 @@ void GameTile::placeAt(float x_, float y_, float width_, float height_) {
 	width = width_;
 	height = height_;
 	positionLabel();
-	borderWidth = 0.0f;
+	ringWidth = 0.0f;
 }
 

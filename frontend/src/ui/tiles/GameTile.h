@@ -14,14 +14,14 @@ public:
 
     ~GameTile() override;
 
-	// Lets the tile draw its box art (boxart.png in the game's folder) in place of its color. Call before build().
+	// Lets the tile draw its box art (boxart.png in the game's folder) or generated art in place of its color. Call before build().
     void setBoxArt(SDL_GPUGraphicsPipeline* rectanglePipeline, SDL_GPUGraphicsPipeline* imagePipeline, SDL_GPUSampler* sampler);
 
 	const GameInfo& getInfo() const { return info; }
 	const std::string& getGameName() const { return info.name; }
 	Region getRegion() const { return info.region; }
 
-	// True once the box art has been loaded. Only meaningful after build().
+	// True once the tile has an image, either box art or generated art. Only meaningful after build().
 	bool hasBoxArt() const { return boxArtTexture != nullptr; }
 
 
@@ -75,12 +75,14 @@ private:
 	SDL_GPUSampler* boxArtSampler = nullptr;
     SDL_GPUGraphicsPipeline* rectanglePipeline = nullptr;
 	bool boxArtLoadAttempted = false;
+	bool generatedArt = false;
 
 	float targetX;
 	float targetY;
 	float targetWidth;
 	float targetHeight;
 	float targetBorderWidth = 0.0f;
+	float ringWidth = 0.0f;
 
 	// How fast tiles ease toward their target, in 1/seconds. Higher is snappier.
 	static constexpr float animationSpeed = 20.0f;

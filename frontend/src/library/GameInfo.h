@@ -27,4 +27,5 @@ struct GameInfo {
 	int discCount = 0;                 // how many discs the game has according to games.db, 0 = unknown
 	float rating = 0.0f;               // LaunchBox rating, 0 = unrated / unknown
 	std::string synopsis;
+	std::string controlsId;            // key into controls.db, empty if there's no control guide
 };

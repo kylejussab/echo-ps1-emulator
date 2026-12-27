@@ -2,21 +2,22 @@
 
 Echo is built on the open-source libraries and the font below. Each one is listed with its license, its copyright and where to find its source. The full text of every license that asks for it follows the list.
 
-Echo is a free, non-commercial project. It has no paid features, no ads and no in-app purchases. The PlayStation emulation is Echo's own code, and Echo's icons and artwork were made for Echo.
+Echo is a free, non-commercial project. It has no paid features, no ads and no in-app purchases. The PlayStation emulation is Echo's own code, and Echo's icons and artwork were made for Echo. Echo ships with OpenBIOS, an open-source replacement for the PlayStation BIOS, and includes no BIOS from Sony.
 
 ## Libraries and fonts
 
-| Name | Used for | License | Source |
-| --- | --- | --- | --- |
-| SDL 3 | Windows, graphics, audio, input and files | zlib | <https://github.com/libsdl-org/SDL> |
-| SDL_ttf 3 | Drawing text | zlib | <https://github.com/libsdl-org/SDL_ttf> |
-| SDL_image 3 | Loading pictures | zlib | <https://github.com/libsdl-org/SDL_image> |
-| FreeType | Reading fonts (used by SDL_ttf) | FreeType License | <https://freetype.org> |
-| libcurl | Talking to RetroAchievements and downloading its pictures. This is the copy that comes with macOS, which Echo does not ship | curl license | <https://curl.se> |
-| rcheevos | Achievement logic, disc hashing and the RetroAchievements protocol | MIT | <https://github.com/RetroAchievements/rcheevos> |
-| libchdr | Reading CHD disc images | BSD 3-Clause | <https://github.com/rtissera/libchdr> |
-| pl_mpeg | Playing the games' video sequences | MIT | <https://github.com/phoboslab/pl_mpeg> |
-| Google Sans | Echo's text | SIL Open Font License 1.1 | <https://github.com/googlefonts/googlesans> |
+| Name        | Used for                                                                                                                    | License                   | Source                                                    |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------- |
+| SDL 3       | Windows, graphics, audio, input and files                                                                                   | zlib                      | <https://github.com/libsdl-org/SDL>                       |
+| SDL_ttf 3   | Drawing text                                                                                                                | zlib                      | <https://github.com/libsdl-org/SDL_ttf>                   |
+| SDL_image 3 | Loading pictures                                                                                                            | zlib                      | <https://github.com/libsdl-org/SDL_image>                 |
+| FreeType    | Reading fonts (used by SDL_ttf)                                                                                             | FreeType License          | <https://freetype.org>                                    |
+| libcurl     | Talking to RetroAchievements and downloading its pictures. This is the copy that comes with macOS, which Echo does not ship | curl license              | <https://curl.se>                                         |
+| rcheevos    | Achievement logic, disc hashing and the RetroAchievements protocol                                                          | MIT                       | <https://github.com/RetroAchievements/rcheevos>           |
+| libchdr     | Reading CHD disc images                                                                                                     | BSD 3-Clause              | <https://github.com/rtissera/libchdr>                     |
+| pl_mpeg     | Playing the games' video sequences                                                                                          | MIT                       | <https://github.com/phoboslab/pl_mpeg>                    |
+| OpenBIOS    | An open-source built-in startup software (BIOS)                                                                             | MIT                       | <https://github.com/pcsx-redux/nugget/tree/main/openbios> |
+| Google Sans | Echo's text                                                                                                                 | SIL Open Font License 1.1 | <https://github.com/googlefonts/googlesans>               |
 
 Echo also uses Apple's own system frameworks, such as ImageIO for loading PNG pictures. They are part of macOS and are not shipped with Echo.
 
@@ -24,6 +25,7 @@ Some of these contain code from other authors:
 
 - **SDL_image** includes stb_image (public domain, by Sean Barrett and contributors) and NanoSVG (zlib license), which Echo uses to load PNG and SVG pictures. NanoSVG's rasterizer is partly derived from Anti-Grain Geometry.
 - **rcheevos** includes MD5 by L. Peter Deutsch (Copyright (C) 1999, 2000, 2002 Aladdin Enterprises, a zlib-style license) and AES from [tiny-AES-c](https://github.com/kokke/tiny-AES-c) (the Unlicense, public domain).
+- **OpenBIOS**, written by the PCSX-Redux authors, includes code originally written for uC-sdk by Nicolas Noble, who relicensed it under the MIT license for OpenBIOS, and a printf implementation by D. Richard Hipp, which he placed in the public domain in 1996.
 - **libchdr** includes the LZMA SDK (public domain), miniz (MIT, with parts in the public domain) and the Zstandard decompressor (BSD 3-Clause, below).
 
 ## Copyright notices
@@ -35,6 +37,7 @@ Some of these contain code from other authors:
 - **libcurl:** Copyright (c) 1996 - 2026, Daniel Stenberg, <daniel@haxx.se>, and many contributors
 - **rcheevos:** Copyright (c) 2018 RetroAchievements.org
 - **miniz:** Copyright 2013-2014 RAD Game Tools and Valve Software. Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC.
+- **OpenBIOS:** Copyright (c) 2019-2026 PCSX-Redux authors
 - **pl_mpeg:** Copyright (c) Dominic Szablewski
 - **libchdr:** Copyright Romain Tisserand
 - **Zstandard:** Copyright (c) Meta Platforms, Inc. and affiliates.
@@ -66,7 +69,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### MIT license (rcheevos, miniz, pl_mpeg)
+### MIT license (rcheevos, miniz, pl_mpeg, OpenBIOS)
 
 The same terms apply to each, with the copyright notices listed above.
 
@@ -206,7 +209,7 @@ with others.
 
 The OFL allows the licensed fonts to be used, studied, modified and
 redistributed freely as long as they are not sold by themselves. The
-fonts, including any derivative works, can be bundled, embedded, 
+fonts, including any derivative works, can be bundled, embedded,
 redistributed and/or sold with any software provided that any reserved
 names are not used by derivative works. The fonts and derivatives,
 however, cannot be released under any other type of license. The

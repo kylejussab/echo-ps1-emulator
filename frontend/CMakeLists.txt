@@ -8,6 +8,11 @@ find_package(CURL REQUIRED)
 
 find_package(Threads REQUIRED)
 
+# Reads controls.db
+include(FetchContent)
+FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(json)
+
 set(RCHEEVOS_DIR ${CMAKE_SOURCE_DIR}/thirdParty/rcheevos)
 
 file(GLOB_RECURSE RCHEEVOS_SOURCES CONFIGURE_DEPENDS ${RCHEEVOS_DIR}/src/*.c )
@@ -50,6 +55,7 @@ add_executable(Echo
     src/input/ControllerInput.cpp
     src/input/GuideButton.cpp
 
+    src/library/ControlsDatabase.cpp
     src/library/DiscReader.cpp
     src/library/GameDatabase.cpp
     src/library/GameLibrary.cpp
@@ -78,9 +84,11 @@ add_executable(Echo
     
     src/ui/tiles/BadgeTile.cpp
     src/ui/tiles/CircleIconTile.cpp
+    src/ui/tiles/ControlsTile.cpp
     src/ui/tiles/GradientTile.cpp
     src/ui/tiles/GameInfoMenuTile.cpp
     src/ui/tiles/GameTile.cpp
+    src/ui/tiles/GeneratedArt.cpp
     src/ui/tiles/IconTile.cpp
     src/ui/tiles/ImageTile.cpp
     src/ui/tiles/MenuTile.cpp
@@ -100,7 +108,7 @@ add_executable(Echo
 target_include_directories(Echo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/thirdParty/pl_mpeg)
 target_link_libraries(Echo PRIVATE echo_core SDL3::SDL3 SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image rcheevos CURL::libcurl)
 
-target_link_libraries(Echo PRIVATE Threads::Threads)
+target_link_libraries(Echo PRIVATE Threads::Threads nlohmann_json::nlohmann_json)
 if(WIN32)
     target_link_libraries(Echo PRIVATE ws2_32)
 endif()

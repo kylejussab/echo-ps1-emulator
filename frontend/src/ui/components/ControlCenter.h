@@ -18,6 +18,7 @@ enum class ControlCenterItem {
 	PostProcessing,
 	MemoryCard,    // only shown while the loaded game has an imported memory card to swap with
 	Sound,
+	Controls,      // only shown while the loaded game has a control guide
 	Controller,    // only shown while a game is loaded
 	Media,
 	Trophies,
@@ -52,6 +53,9 @@ public:
 
 	// Whether the Controller icon is in the row (only while a game is loaded, running or suspended). Call before open(), since this moves the other icons.
 	void setControllerVisible(bool visible);
+
+	// Whether the Controls icon is in the row (only while the loaded game has a control guide). Call before open(), since this moves the other icons.
+	void setControlsVisible(bool visible);
 
 	// Which card is in slot 1, shown as a number on the Memory Card icon: 1 is Echo's own card, 2 is the imported one.
 	void setMemoryCardNumber(int number);

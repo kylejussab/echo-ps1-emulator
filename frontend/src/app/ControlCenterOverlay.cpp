@@ -1,4 +1,5 @@
 #include "app/ControlCenterOverlay.h"
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -32,6 +33,7 @@ void ControlCenterOverlay::create(const std::string& fontPath, float rasterScale
 void ControlCenterOverlay::release() {
 	m_menuOpen = false;
 	m_menu.reset();
+	m_controls.reset();
 	m_view.release();
 }
 
@@ -49,6 +51,12 @@ void ControlCenterOverlay::setRasterScale(float scale) {
 
 	if (m_menuOpen) buildMenu();
 	build();
+
+	// After build(), because the panel is placed against the icon row
+	if (m_controls) {
+		m_controls->setRasterScale(scale);
+		buildControls();
+	}
 }
 
 
@@ -91,6 +99,9 @@ void ControlCenterOverlay::open() {
 	m_view.setControllerVisible(m_session.isLoaded());
 	updateControllerDot();
 
+	// The Controls icon is only there when the loaded game has a control guide
+	m_view.setControlsVisible(!loadedGameControls().empty());
+
 	m_view.open();
 
 	send(Request::Type::Opened);
@@ -101,6 +112,7 @@ void ControlCenterOverlay::close(bool immediate) {
 	if (!m_view.isOpen() && !(immediate && m_view.isVisible())) return;
 
 	closeMenu();
+	closeControls();
 
 	const bool wasOpen = m_view.isOpen();
 	m_view.close(immediate);
@@ -112,7 +124,8 @@ void ControlCenterOverlay::close(bool immediate) {
 bool ControlCenterOverlay::handleNav(NavInput nav) {
 	if (!m_view.isOpen()) return false;
 
-	if (m_menuOpen) navigateMenu(nav);
+	if (m_controls) navigateControls(nav);
+	else if (m_menuOpen) navigateMenu(nav);
 	else navigateBar(nav);
 	return true;
 }
@@ -166,6 +179,10 @@ void ControlCenterOverlay::selectItem() {
 		
 		case ControlCenterItem::Controller:
 			openMenu(controllerRows());
+			break;
+
+		case ControlCenterItem::Controls:
+			openControls();
 			break;
 
 		case ControlCenterItem::Trophies:
@@ -293,6 +310,56 @@ void ControlCenterOverlay::navigateMenu(NavInput nav) {
 }
 
 
+std::vector<ControlMode> ControlCenterOverlay::loadedGameControls() const {
+	if (!m_session.isLoaded()) return {};
+
+	// at() throws for a game that is no longer in the library (the games folder can change while a game is loaded)
+	const auto& ids = m_library.allGames();
+	if (std::find(ids.begin(), ids.end(), m_session.gameId()) == ids.end()) return {};
+
+	const char* basePath = SDL_GetBasePath();
+	if (!basePath) return {};
+
+	return loadControls(std::string(basePath) + "data/controls.db", m_library.at(m_session.gameId()).controlsId);
+}
+
+
+void ControlCenterOverlay::openControls() {
+	std::vector<ControlMode> modes = loadedGameControls();
+	if (modes.empty()) return;
+
+	m_controls = std::make_unique<ControlsTile>(m_renderer.rectanglePipeline(), m_renderer.textPipeline(), m_renderer.sampler());
+	m_controls->setRasterScale(m_renderer.computeRasterScale());
+	m_controls->setModes(std::move(modes));
+	buildControls();
+}
+
+
+void ControlCenterOverlay::buildControls() {
+	m_renderer.uploadNow([this](SDL_GPUDevice* device, SDL_GPUCommandBuffer* uploadCmd) {
+		m_controls->build(device, uploadCmd);
+	});
+
+	// The Controls icon is still the selected one, so the panel centers on it
+	m_controls->openAbove(m_view.selectedIconCenterX(), m_view.selectedLabelTop());
+}
+
+
+void ControlCenterOverlay::closeControls() {
+	m_controls.reset();
+}
+
+
+void ControlCenterOverlay::navigateControls(NavInput nav) {
+	switch (nav) {
+		case NavInput::JumpFirst: m_controls->changePage(-1); break; // L1
+		case NavInput::JumpLast:  m_controls->changePage(1);  break; // R1
+		case NavInput::Back:      closeControls();            break;
+		default: break;
+	}
+}
+
+
 void ControlCenterOverlay::runMenuAction(const MenuRowInfo& row) {
 	switch (row.action) {
 	case MenuAction::SwitchDisc: {
@@ -347,6 +414,7 @@ void ControlCenterOverlay::update(float deltaSeconds) {
 void ControlCenterOverlay::draw(Renderer::Frame& frame) {
 	m_view.draw(frame);
 	if (m_menuOpen) frame.draw(*m_menu);
+	if (m_controls) frame.draw(*m_controls);
 }
 
 
