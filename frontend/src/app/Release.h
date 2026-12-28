@@ -8,7 +8,7 @@ namespace release {
 
 inline constexpr int major = 0;
 inline constexpr int minor = 5;
-inline constexpr int patch = 0;
+inline constexpr int patch = 1;
 
 inline std::string versionString() { return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch); }
 
