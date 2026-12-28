@@ -38,7 +38,7 @@ jobs:
           mkdir dmg
           cp -R build/frontend/*.app dmg/
           ln -s /Applications dmg/Applications # so the app can be dragged onto it
-          hdiutil create -volname Echo -srcfolder dmg -format UDZO Echo-macOS.dmg
+          hdiutil create -volname Echo -srcfolder dmg -format UDZO Echo-Emulator.dmg
 
       - uses: actions/upload-artifact@v7
         with:
