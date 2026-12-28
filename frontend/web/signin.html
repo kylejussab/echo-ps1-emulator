@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400..700&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="icon"
+      type="image/png"
+      href="data:image/png;base64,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"
+    />
+    <title>Echo Emulator</title>
+    <style>
+      [hidden] {
+        display: none !important;
+      }
+
+      html {
+        background: #0f0f12;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+
+      body {
+        color: white;
+        font-family: "Google Sans", system-ui, sans-serif;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+
+      #ambient {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: -1;
+        pointer-events: none;
+        display: block;
+      }
+
+      main {
+        position: fixed;
+        top: 40%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        border-radius: 20px;
+        padding-inline: 30px;
+        padding-block: 15px;
+        width: 40%;
+        max-width: 450px;
+        height: 330px;
+      }
+
+      h1 {
+        font-weight: 600;
+        font-size: 22px;
+        margin: 0px;
+      }
+
+      form {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      input {
+        -webkit-appearance: none;
+        appearance: none;
+        background: rgba(255, 255, 255, 0.06);
+        backdrop-filter: blur(16px) saturate(140%);
+        -webkit-backdrop-filter: blur(16px) saturate(140%);
+        border: none;
+        border-radius: 8px;
+        height: 50px;
+        padding-inline: 16px;
+        font-size: 16px;
+        color: white;
+      }
+
+      input::placeholder {
+        color: rgba(255, 255, 255, 0.45);
+      }
+
+      input:focus {
+        box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.45);
+        outline: 0px;
+      }
+
+      input:-webkit-autofill {
+        -webkit-text-fill-color: white;
+        box-shadow: 0 0 0 100px #1c1c2235 inset;
+        transition: background-color 9999s;
+      }
+
+      button {
+        -webkit-appearance: none;
+        appearance: none;
+        margin-top: 18px;
+        height: 50px;
+        border: none;
+        border-radius: 8px;
+        font-size: 16px;
+        background: white;
+        color: black;
+      }
+
+      p {
+        font-size: 16px;
+        color: rgba(255, 255, 255, 0.45);
+        margin-top: 6px;
+        margin-bottom: 24px;
+      }
+
+      .details {
+        margin-top: 6px;
+        margin-bottom: 24px;
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.45);
+      }
+
+      .error {
+        margin-top: -12px;
+        margin-bottom: 24px;
+        font-size: 12px;
+        color: #ff8a80;
+      }
+
+      .dots {
+        display: flex;
+        justify-content: center;
+        gap: 10px;
+        margin-top: 28px; /* leaves room for the 16px hop */
+      }
+      .dots i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #a6a6a6; /* your dimColor, 0.65 grey */
+        animation: hop 1.2s infinite;
+        animation-delay: calc(var(--i) * 0.172s);
+      }
+
+      /* sin(angle), clamped at 0: a hop for half the cycle, then rest */
+      @keyframes hop {
+        0% {
+          transform: translateY(0);
+          animation-timing-function: cubic-bezier(0.61, 1, 0.88, 1);
+        }
+        25% {
+          transform: translateY(-16px);
+          animation-timing-function: cubic-bezier(0.12, 0, 0.39, 0);
+        }
+        50% {
+          transform: translateY(0);
+        }
+        100% {
+          transform: translateY(0);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .dots i {
+          animation: pulse 1.2s infinite;
+          animation-delay: calc(var(--i) * 0.172s);
+        }
+        @keyframes pulse {
+          50% {
+            opacity: 0.3;
+          }
+        }
+      }
+
+      @media (max-width: 600px) {
+        main {
+          width: 85%;
+        }
+
+        h1 {
+          font-size: 18px;
+        }
+
+        .details,
+        .error {
+          font-size: 12px;
+        }
+
+        input,
+        button,
+        p {
+          font-size: 16px;
+        }
+
+        button {
+          margin-top: 0px;
+        }
+      }
+    </style>
+  </head>
+
+  <body data-expired="false">
+    <canvas id="ambient" aria-hidden="true"></canvas>
+    <main id="formView">
+      <h1>Sign in to RetroAchievements</h1>
+      <p class="details">
+        Echo never saves your password; it stores a login token locally on your
+        device and deletes it when you sign out.
+      </p>
+      <p id="error" class="error" hidden></p>
+      <form id="loginForm" method="post">
+        <input
+          name="username"
+          placeholder="Username"
+          aria-label="Username"
+          autocomplete="username"
+          autocapitalize="off"
+          autocorrect="off"
+          required
+        />
+
+        <input
+          type="password"
+          name="password"
+          placeholder="Password"
+          aria-label="Password"
+          autocomplete="current-password"
+          required
+        />
+        <button type="submit">Sign in</button>
+      </form>
+    </main>
+
+    <main id="statusView" hidden>
+      <h1>Echo Emulator</h1>
+      <p id="message"></p>
+      <div class="dots" id="dots" aria-hidden="true" hidden>
+        <i style="--i: 0"></i><i style="--i: 1"></i><i style="--i: 2"></i>
+      </div>
+    </main>
+
+    <main id="expiredView" hidden>
+      <h1>Echo Emulator</h1>
+      <p>This sign in link has expired.</p>
+    </main>
+
+    <script>
+      // Ambient Background
+      (() => {
+        // Same orbs as AmbientBackground.cpp. Positions are fractions of the window;
+        // amp/radius are in design units (1920x1080).
+        const ORBS = [
+          // ivory anchor (top-left)
+          {
+            r: 255,
+            g: 244,
+            b: 222,
+            maxAlpha: 0.16,
+            baseX: 0.28,
+            baseY: 0.3,
+            radius: 654,
+            ampX: 115,
+            ampY: 80,
+            freqX: 0.19,
+            freqY: 0.14,
+            phaseX: 0.2,
+            phaseY: 1.1,
+            breath: 0.22,
+          },
+          // primary warm gold (right)
+          {
+            r: 230,
+            g: 185,
+            b: 105,
+            maxAlpha: 0.22,
+            baseX: 0.72,
+            baseY: 0.38,
+            radius: 482,
+            ampX: 105,
+            ampY: 90,
+            freqX: 0.16,
+            freqY: 0.21,
+            phaseX: 2.0,
+            phaseY: 0.7,
+            breath: 0.26,
+          },
+          // deep amber undertow (bottom-left)
+          {
+            r: 210,
+            g: 158,
+            b: 82,
+            maxAlpha: 0.18,
+            baseX: 0.35,
+            baseY: 0.78,
+            radius: 534,
+            ampX: 120,
+            ampY: 75,
+            freqX: 0.14,
+            freqY: 0.18,
+            phaseX: 3.9,
+            phaseY: 2.6,
+            breath: 0.2,
+          },
+          // cool silver counterbalance (bottom-right)
+          {
+            r: 205,
+            g: 215,
+            b: 232,
+            maxAlpha: 0.12,
+            baseX: 0.65,
+            baseY: 0.75,
+            radius: 474,
+            ampX: 95,
+            ampY: 85,
+            freqX: 0.22,
+            freqY: 0.15,
+            phaseX: 1.1,
+            phaseY: 4.2,
+            breath: 0.24,
+          },
+        ];
+
+        const BASE_COLOR = "rgb(15, 15, 18)";
+        const TIME_SCALE = 2.0;
+        const BREATH_AMOUNT = 0.07;
+        const MAX_STEP = 0.1; // seconds; a long pause must not make the orbs jump
+        const FPS = 30;
+        const DESIGN_AREA = 1920 * 1080;
+        const TEX_SIZE = 512;
+        const SHARPNESS = 5.0;
+        const EDGE = Math.exp(-SHARPNESS);
+
+        // xorshift32, so the grain is identical on every load
+        function makeNoise(seed) {
+          let s = (0x9e3779b9 + seed * 7919) >>> 0;
+          return () => {
+            s ^= s << 13;
+            s ^= s >>> 17;
+            s ^= s << 5;
+            s >>>= 0;
+            return (s >>> 8) / 16777216;
+          };
+        }
+
+        // Gaussian lifted so it hits exactly 0 at the edge
+        const falloff = (d) =>
+          (Math.exp(-SHARPNESS * d * d) - EDGE) / (1 - EDGE);
+
+        // Bake one orb: its colour everywhere, alpha fading out to the edge, dithered
+        function bakeOrb(orb, seed) {
+          const tex = document.createElement("canvas");
+          tex.width = tex.height = TEX_SIZE;
+          const tctx = tex.getContext("2d");
+          const img = tctx.createImageData(TEX_SIZE, TEX_SIZE);
+          const data = img.data;
+          const noise = makeNoise(seed);
+          const half = TEX_SIZE / 2;
+
+          for (let y = 0; y < TEX_SIZE; y++) {
+            for (let x = 0; x < TEX_SIZE; x++) {
+              const dx = x + 0.5 - half,
+                dy = y + 0.5 - half;
+              const d = Math.hypot(dx, dy) / half;
+
+              let a = 0;
+              if (d < 1) {
+                const alpha = orb.maxAlpha * falloff(d) * 255;
+                const dither = noise() + noise() - 1; // triangular, ±1 step
+                a = Math.min(255, Math.max(0, Math.round(alpha + dither)));
+              }
+              const i = (y * TEX_SIZE + x) * 4;
+              data[i] = orb.r;
+              data[i + 1] = orb.g;
+              data[i + 2] = orb.b;
+              data[i + 3] = a;
+            }
+          }
+          tctx.putImageData(img, 0, 0);
+          return tex;
+        }
+
+        const canvas = document.getElementById("ambient");
+        const ctx = canvas.getContext("2d");
+        const textures = ORBS.map((orb, i) => bakeOrb(orb, i));
+
+        let w = 0,
+          h = 0,
+          dpr = 1,
+          scale = 1;
+
+        function resize() {
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          w = window.innerWidth;
+          h = window.innerHeight;
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+          scale = Math.sqrt((w * h) / DESIGN_AREA); // orbs scale with window area
+          draw(time);
+        }
+
+        let time = 0;
+
+        function draw(t) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.imageSmoothingQuality = "high";
+          ctx.fillStyle = BASE_COLOR;
+          ctx.fillRect(0, 0, w, h);
+
+          ORBS.forEach((orb, i) => {
+            const x =
+              orb.baseX * w +
+              Math.cos(t * orb.freqX + orb.phaseX) * orb.ampX * scale;
+            const y =
+              orb.baseY * h +
+              Math.sin(t * orb.freqY + orb.phaseY) * orb.ampY * scale;
+            const breath =
+              1 + BREATH_AMOUNT * Math.sin(t * orb.breath + orb.phaseX);
+            const diameter = orb.radius * 2 * breath * scale;
+            ctx.drawImage(
+              textures[i],
+              x - diameter / 2,
+              y - diameter / 2,
+              diameter,
+              diameter,
+            );
+          });
+        }
+
+        let last = 0;
+        function frame(now) {
+          requestAnimationFrame(frame);
+          if (last && now - last < 1000 / FPS - 1) return; // 30 fps cap
+          const elapsed = last ? (now - last) / 1000 : 0;
+          last = now;
+          time += Math.min(elapsed, MAX_STEP) * TIME_SCALE;
+          draw(time);
+        }
+
+        window.addEventListener("resize", resize);
+        resize();
+
+        // Respect "reduce motion": show a still frame instead of animating
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          requestAnimationFrame(frame);
+        }
+      })();
+    </script>
+
+    <script>
+      var base = location.pathname.replace(/\/$/, "");
+      var formView = document.getElementById("formView");
+      var statusView = document.getElementById("statusView");
+      var loginForm = document.getElementById("loginForm");
+      var message = document.getElementById("message");
+      var error = document.getElementById("error");
+      var dots = document.getElementById("dots");
+      var lostCount = 0;
+
+      // Status screen: signing in, success, or lost connection
+      function showStatus(text, waiting) {
+        formView.hidden = true;
+        statusView.hidden = false;
+        message.textContent = text;
+        dots.hidden = !waiting;
+      }
+
+      // Back to the form, with an optional message under the details
+      function showForm(errorText) {
+        statusView.hidden = true;
+        formView.hidden = false;
+        error.hidden = !errorText;
+        error.textContent = errorText || "";
+        if (errorText) {
+          loginForm.elements.password.value = "";
+          loginForm.elements.password.focus();
+        }
+      }
+
+      function check() {
+        fetch(base + "/status", { cache: "no-store" })
+          .then(function (response) {
+            return response.json();
+          })
+          .then(function (status) {
+            lostCount = 0;
+            if (status.state === "succeeded")
+              showStatus("Signed in. You can close this page.");
+            else if (status.state === "failed")
+              showForm(status.message || "Sign in failed.");
+            else setTimeout(check, 1000);
+          })
+          .catch(function () {
+            if (++lostCount > 5) showStatus("Lost the connection to Echo.");
+            else setTimeout(check, 1000);
+          });
+      }
+
+      loginForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        error.hidden = true;
+        showStatus("Signing in...", true);
+        fetch(base + "/login", {
+          method: "POST",
+          body: new URLSearchParams(new FormData(loginForm)),
+        })
+          .then(function (response) {
+            if (response.status === 400)
+              showForm("Enter a username and a password.");
+            else check();
+          })
+          .catch(function () {
+            showForm("Lost the connection to Echo.");
+          });
+      });
+
+      if (document.body.dataset.expired === "true") {
+        formView.hidden = true;
+        statusView.hidden = true;
+        document.getElementById("expiredView").hidden = false;
+      }
+    </script>
+  </body>
+</html>

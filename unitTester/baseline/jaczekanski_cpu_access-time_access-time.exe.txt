@@ -1,0 +1,22 @@
+cpu/access-time
+Test CPU access time to different parts of memory map.
+There are no assertions - please manually compare your results with provided psx.log.
+SEGMENT    (   ADDRESS)    8bit    16bit    32bit    (cpu cycles per bitsize)
+RAM        (0x80000000)    7.%2-d     7.%2-d     7.%2-d
+BIOS       (0xbfc00000)    1.%2-d     1.%2-d     1.%2-d
+SCRATCHPAD (0x1f800000)    0.%2-d     0.%2-d     0.%2-d
+EXPANSION1 (0x1f000000)    1.%2-d     1.%2-d     1.%2-d
+EXPANSION2 (0x1f802000)    1.%2-d     1.%2-d     1.%2-d
+EXPANSION3 (0x1fa00000)    1.%2-d     1.%2-d     1.%2-d
+DMAC_CTRL  (0x1f8010f0)    1.%2-d     1.%2-d     1.%2-d
+JOY_STAT   (0x1f801044)    1.%2-d     1.%2-d     1.%2-d
+SIO_STAT   (0x1f801054)    1.%2-d     1.%2-d     1.%2-d
+RAM_SIZE   (0x1f801060)    1.%2-d     1.%2-d     1.%2-d
+I_STAT     (0x1f801070)    1.%2-d     1.%2-d     1.%2-d
+TIMER0_VAL (0x1f801100)    1.%2-d     1.%2-d     1.%2-d
+CDROM_STAT (0x1f801800)    1.%2-d     1.%2-d     1.%2-d
+GPUSTAT    (0x1f801814)    1.%2-d     1.%2-d     1.%2-d
+MDECSTAT   (0x1f801824)    1.%2-d     1.%2-d     1.%2-d
+SPUCNT     (0x1f801daa)    1.%2-d     1.%2-d     2.%2-d
+CACHECTRL  (0xfffe0130)    1.%2-d     1.%2-d     1.%2-d
+Done.

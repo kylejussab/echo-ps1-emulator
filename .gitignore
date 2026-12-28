@@ -15,9 +15,6 @@ cmake_install.cmake
 *.out
 *.app
 
-# PS1 Binaries
-assets/*.BIN
-
 # PS1 ROMS
 games/
 
@@ -28,5 +25,9 @@ games/
 .DS_Store
 
 # PS1 test suite: third-party test programs and generated output
-ps1-unit-tester/public-tests/
-ps1-unit-tester/results/
+unitTester/public-tests/
+unitTester/results/
+unitTester/generated/
+
+# Boot sequence
+frontend/data/boot/*.mpg

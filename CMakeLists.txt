@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.20)
 project(echo-ps1-emulator)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
@@ -20,48 +20,77 @@ endif()
 
 list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew" "/usr/local")
 
-find_package(SDL2 REQUIRED)
+find_package(SDL3 REQUIRED CONFIG)
 
-# Everything that makes up the emulated console. Both the emulator and the headless test runner link this.
+# libchdr reads CHD disc images. Its own tests are not part of our build.
+# CACHE ... FORCE: libchdr declares its option with an older CMake policy, which would otherwise ignore a plain set().
+set(CHDR_WANT_TESTS OFF CACHE BOOL "Build libchdr tests" FORCE)
+add_subdirectory(thirdParty/libchdr EXCLUDE_FROM_ALL)
+
+
+# Compiles a file into a target as a byte array (extern const unsigned char <symbol>[] and <symbol>Size)
+function(embed_file target file symbol)
+    set(out ${CMAKE_BINARY_DIR}/generated/${symbol}.cpp)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
+    if(${file} IS_NEWER_THAN ${out})
+        file(READ ${file} hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+        file(WRITE ${out}
+            "#include <cstddef>\n"
+            "extern const unsigned char ${symbol}[] = {${bytes}};\n"
+            "extern const std::size_t ${symbol}Size = sizeof(${symbol});\n")
+    endif()
+    target_sources(${target} PRIVATE ${out})
+endfunction()
+
+
+# Everything that makes up the emulated console, with no window of its own (PlayStation::runFrame, VideoOutput).
+# The Echo app (frontend/) and the headless test runner both link this.
 add_library(echo_core STATIC
-    src/cdrom/Disc.cpp
-    src/cdrom/CDROM.cpp
+    emulator/cdrom/Disc.cpp
+    emulator/cdrom/CDROM.cpp
 
-    src/core/Bus.cpp
-    src/core/DMA.cpp
-    src/core/Timers.cpp
+    emulator/core/Bus.cpp
+    emulator/core/DMA.cpp
+    emulator/core/PlayStation.cpp
+    emulator/core/Timers.cpp
+    emulator/core/VideoOutput.cpp
 
-    src/cpu/CPU.cpp
-    src/cpu/GTE.cpp
+    emulator/cpu/CPU.cpp
+    emulator/cpu/GTE.cpp
 
-    src/gpu/GPU.cpp
-    src/gpu/Rasterizer.cpp
+    emulator/gpu/GPU.cpp
+    emulator/gpu/Rasterizer.cpp
 
-    src/io/DualShock.cpp
-    src/io/SIO0.cpp
-    src/io/SIO1.cpp
+    emulator/io/DualShock.cpp
+    emulator/io/SIO0.cpp
+    emulator/io/SIO1.cpp
+    emulator/io/MemoryCard.cpp
 
-    src/mdec/MDEC.cpp
+    emulator/savedata/MemoryCardFormat.cpp
 
-    src/spu/SPU.cpp)
+    emulator/mdec/MDEC.cpp
 
-target_include_directories(echo_core PUBLIC src)
-target_link_libraries(echo_core PUBLIC SDL2::SDL2)
+    emulator/spu/SPU.cpp
+    
+    emulator/core/EmulatorFatal.cpp)
 
-# The emulator itself (window, input, frame pacing)
-add_executable(echo
-    src/main.cpp
-    src/core/PlayStation.cpp)
-target_link_libraries(echo PRIVATE echo_core)
 
-# Windowless runner used by ps1-unit-tester/run_tests.py
-add_executable(echo-headless ps1-unit-tester/runner/echo_headless.cpp)
+embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/io/gamecontrollerdb.txt kGameControllerDb)
+embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/core/openbios/openbios.bin kOpenBios)
+embed_file(echo_core ${CMAKE_SOURCE_DIR}/emulator/core/openbios/OPENBIOS-LICENSE.txt kOpenBiosLicense)
+
+target_include_directories(echo_core PUBLIC emulator)
+target_link_libraries(echo_core PUBLIC SDL3::SDL3 chdr-static)
+
+# Windowless runner used by unitTester/run_tests.py
+add_executable(echo-headless unitTester/runner/echo_headless.cpp)
 target_link_libraries(echo-headless PRIVATE echo_core)
 
-# Component tests: every ps1-unit-tester/echo-tests/*.cpp becomes its own executable (echo-test-<name>) linked against echo_core.
+# Component tests: every unitTester/echo-tests/*.cpp becomes its own executable (echo-test-<name>) linked against echo_core.
 # They are not part of the normal build; run_tests.py builds them through the `echo-tests` target and runs them.
 # Adding a test is just adding a .cpp file there (CMake notices on the next build).
-file(GLOB ECHO_UNIT_TEST_SOURCES CONFIGURE_DEPENDS ps1-unit-tester/echo-tests/*.cpp)
+file(GLOB ECHO_UNIT_TEST_SOURCES CONFIGURE_DEPENDS unitTester/echo-tests/*.cpp)
 set(ECHO_UNIT_TEST_TARGETS)
 foreach(unitTestSource ${ECHO_UNIT_TEST_SOURCES})
     get_filename_component(unitTestName ${unitTestSource} NAME_WE)
@@ -79,7 +108,41 @@ if(ECHO_UNIT_TEST_TARGETS)
     add_dependencies(echo-tests ${ECHO_UNIT_TEST_TARGETS})
 endif()
 
-set_target_properties(echo echo-headless PROPERTIES
+set_target_properties(echo-headless PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "/opt/homebrew/lib;/usr/local/lib;/Library/Frameworks"
 )
+
+# The app: the dashboard and the emulator in one window. Without this there is no way to play, so it's on by default.
+option(ECHO_BUILD_DASHBOARD "Build the Echo app (SDL3 dashboard + emulator)" ON)
+if(ECHO_BUILD_DASHBOARD)
+    # SDL3_image and SDL3_ttf are built from source and linked into Echo, instead of using Homebrew's copies. That drops Homebrew's whole chain of image and text libraries from the app.
+    # Echo only loads pictures (PNG comes from macOS ImageIO, SVG from NanoSVG inside SDL3_image), so every codec and every "save" option is off.
+    # CACHE ... FORCE for the same reason as CHDR_WANT_TESTS above: these projects declare their options with an older CMake policy.
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "Link SDL3_image and SDL3_ttf into Echo" FORCE)
+    set(SDLTTF_VENDORED ON CACHE BOOL "Build FreeType from source" FORCE)
+
+    foreach(sdlOption
+        SDLIMAGE_AVIF SDLIMAGE_TIF SDLIMAGE_WEBP SDLIMAGE_JXL SDLIMAGE_PNG_LIBPNG
+        SDLIMAGE_ANI_SAVE SDLIMAGE_AVIF_SAVE SDLIMAGE_BMP_SAVE SDLIMAGE_GIF_SAVE SDLIMAGE_JPG_SAVE SDLIMAGE_PNG_SAVE SDLIMAGE_TGA_SAVE SDLIMAGE_WEBP_SAVE
+        SDLTTF_HARFBUZZ SDLTTF_PLUTOSVG)
+        set(${sdlOption} OFF CACHE BOOL "" FORCE)
+    endforeach()
+
+    add_subdirectory(thirdParty/SDL_image EXCLUDE_FROM_ALL)
+    add_subdirectory(thirdParty/SDL_ttf EXCLUDE_FROM_ALL)
+
+    # FreeType's bundled zlib defines OS_CODE twice for macOS. Harmless, so hide it.
+    if(TARGET freetype)
+        target_compile_options(freetype PRIVATE -Wno-macro-redefined)
+    endif()
+
+    # Apple deprecated some of the type-identifier APIs that SDL_image's ImageIO backend uses. It's their code and it works, so hide the warnings.
+    foreach(thirdPartyTarget SDL3_image-static SDL3_image-shared)
+        if(TARGET ${thirdPartyTarget})
+            target_compile_options(${thirdPartyTarget} PRIVATE -Wno-deprecated-declarations)
+        endif()
+    endforeach()
+
+    add_subdirectory(frontend)
+endif()
