@@ -1,0 +1,56 @@
+name: Build macOS app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+# A newer push cancels the older build, to save Mac minutes
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # needed to create releases
+
+jobs:
+  bundle:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install SDL3
+        run: brew install sdl3
+
+      - name: Build Echo
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target Echo --parallel
+
+      - name: Make the app bundle
+        run: bash frontend/packaging/macos/make-bundle.sh
+
+      - name: Make the disk image
+        run: |
+          mkdir dmg
+          cp -R build/frontend/*.app dmg/
+          ln -s /Applications dmg/Applications # so the app can be dragged onto it
+          hdiutil create -volname Echo -srcfolder dmg -format UDZO Echo-macOS.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: Echo-Emulator.dmg
+          archive: false # upload the dmg itself, not zipped
+          if-no-files-found: error
+
+      - name: Draft a release for a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/frontend/*.app/Contents/Info.plist)
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version already has a release, leaving it alone"
+          else
+            gh release create "v$version" Echo-Emulator.dmg --draft --target "$GITHUB_SHA" --title "Echo $version" --generate-notes
+          fi
